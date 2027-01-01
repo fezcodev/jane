@@ -156,9 +156,15 @@ fn App.place_images(mut a: App) -> Vec<u8> needs { Gh, Mem } {
         }
     }
     a.drop_images(missing, mut out)
+    let began = now()
     for from in missing {
         if a.images.busy() { break }
         if a.images.held.any({ h => h.from == from }) { continue }
+        // All that goes in this frame is one slice. The next frame goes on.
+        if out.len() >= a.images.slice || now() - began >= SLICE_NS {
+            a.dirty = true
+            break
+        }
         a.start_image(from, mut out)
         // One that fits into a slice goes at once, and shows in this very frame.
         if a.images.sending is .Some(s) && s.data.len() <= a.images.slice { out.push_bytes(a.images.send(s.data.len())) }

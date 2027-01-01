@@ -180,3 +180,25 @@ test "a large image goes in slices, and a frame meanwhile neither sends the rest
         a.free()
     }
 }
+
+test "many small images share one slice in each frame" {
+    provide { std.Unsafe, Gh, Hooks, Mem, std.sys.Host } {
+        let a = with_panes(["t1"])
+        // 20 times 12,288 bytes of pixels.
+        for id in 1..21 { a.panes[0].vt.feed(image_of(id.to_u32(), 64)) }
+        let sent: u64 = 0
+        let frames: u64 = 0
+        a.dirty = true
+        while a.dirty {
+            a.dirty = false
+            let out = frame_of(mut a, 0)
+            assert out.len() < 150_000
+            sent += out.split("a=t,").len() - 1
+            frames += 1
+        }
+        assert sent == 20
+        assert frames > 2 && frames <= 20
+        assert frame_of(mut a, 0) == ""
+        a.free()
+    }
+}
