@@ -1,0 +1,139 @@
+/// Reaching the hc of another machine: what ssh runs there, how it is started, and what its errors mean.
+namespace jane
+
+priv const NOT_HERE: str = "herdr-core is not installed here"
+/// The far side says its process id after this, so that a new line can end it.
+const BRIDGE: str = "jane bridge "
+
+@derive(Copy, Eq)
+enum Trouble {
+    /// It may work the next time.
+    Line
+    /// ssh wants to ask something.
+    Login
+    Missing
+}
+
+/// Why this is no name for ssh, or nothing. What starts with a dash would be an option.
+fn bad_target(target: str) -> str {
+    if target == "" { return "--remote needs a name" }
+    if target.byte(0) == '-' { return "a remote cannot start with a dash" }
+    for i in 0..target.len() { if target.byte(i) <= ' ' || target.byte(i) == 127 { return "a remote has no spaces in its name" } }
+    ""
+}
+
+/// The name under which the preferences of a remote and a session are kept, as part of a file name.
+fn remote_name(target: str, session: str) -> str {
+    let host = "remote-${file_name(target, "remote")}"
+    if session == "" || session == "default" { host } else { "$host-${file_name(session, "default")}" }
+}
+
+/// A name as part of a file name.
+fn file_name(raw: str, fallback: str) -> str {
+    let out = ""
+    let dots = true
+    for c in raw.chars() {
+        let x = scalar(c)
+        let keeps = (x >= 'a' && x <= 'z') || (x >= 'A' && x <= 'Z') || (x >= '0' && x <= '9') || x == '-' || x == '_' || x == '.'
+        out.push_scalar(if keeps { x } else { '_' })
+        if x != '.' { dots = false }
+    }
+    if dots { fallback.clone() } else { out }
+}
+
+priv fn in_quotes(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+
+/// The command for the login shell over there. It looks for hc as hc itself does on another machine. The name of
+/// the session and the Perl come in as arguments, so the script never contains them.
+fn remote_command(session: str, packed: bool) -> str {
+    let find = r#"p=$(command -v herdr-core || command -v hc) || p=$HOME/.local/bin/herdr-core; [ -x "$p" ] || { echo "@" >&2; exit 127; }; "#.replace("@", NOT_HERE)
+    let export = if session == "" { "" } else { r#"export HC_SESSION="$1"; "# }
+    let tell = r#"echo "@$$" >&2; "#.replace("@", BRIDGE)
+    let pack = if packed { r#"command -v perl >/dev/null && echo @ && exec perl -e "$2" "$p"; "#.replace("@", HANDED) } else { "" }
+    let script = "$find$export$tell$pack${r#"exec "$p" connect"#}"
+    "sh -c '$script' -- ${in_quotes(session)} ${in_quotes(if packed { perl() } else { "" })}"
+}
+
+/// The program and its arguments. `asks` lets ssh ask in the terminal. `other` takes the place of ssh, and gets
+/// only the target and the command.
+fn ssh_command(other: str, target: str, command: str, asks: bool) -> Vec<str> {
+    if other != "" { return [other.clone(), target.clone(), command.clone()] }
+    let out: Vec<str> = ["ssh", "-T", "-e", "none", "-C"]
+    // A line of its own: what else goes to that machine must not share it.
+    let options = ["ControlMaster=no", "ControlPath=none", "ClearAllForwardings=yes", "IPQoS=af21", "ServerAliveInterval=10", "ServerAliveCountMax=3", if asks { "BatchMode=no" } else { "BatchMode=yes" }, if asks { "ConnectTimeout=20" } else { "ConnectTimeout=5" }]
+    for o in options {
+        out.push("-o")
+        out.push(o.clone())
+    }
+    out.push("--")
+    out.push(target.clone())
+    out.push(command.clone())
+    out
+}
+
+/// A program with one socket as its input and output and another as its errors.
+struct Child { pid: i32, io: std.os.Fd, errors: std.os.Fd }
+
+/// Starts a program. Returns it, or why not.
+fn spawn(argv: Vec<str>) -> Result<Child, str> needs { std.os.Libc } {
+    let io = try std.os.unix_pair_nonblocking()
+    let .Ok(one) = move io else { return .Err("cannot make a socket") }
+    let (here, there) = move one
+    let errors = try std.os.unix_pair_nonblocking()
+    let .Ok(two) = move errors else {
+        std.os.close_quiet(move here)
+        std.os.close_quiet(move there)
+        return .Err("cannot make a socket")
+    }
+    let (hear, tell) = move two
+    // A program does not expect an input that has nothing to read yet.
+    let _ = std.os.fcntl_nonblocking(there.borrow().raw_fd(), false) ?? ()
+    let _ = std.os.fcntl_nonblocking(tell.borrow().raw_fd(), false) ?? ()
+    let pid = std.sys.SpawnPid { value: 0 }
+    let code: i32 = 0
+    provide { std.sys.ProcSys } {
+        let actions = std.sys.SpawnActions { words: [0; 12] }
+        let attrs = std.sys.SpawnAttrs { words: [0; 48] }
+        let _ = std.sys.ProcSys.actions_init(mut actions)
+        let _ = std.sys.ProcSys.attrs_init(mut attrs)
+        let _ = std.sys.ProcSys.actions_dup(mut actions, there.borrow().raw_fd(), 0)
+        let _ = std.sys.ProcSys.actions_dup(mut actions, there.borrow().raw_fd(), 1)
+        let _ = std.sys.ProcSys.actions_dup(mut actions, tell.borrow().raw_fd(), 2)
+        // Signals are as usual in the program, whatever this one blocks or ignores.
+        let _ = std.sys.ProcSys.attrs_flags(mut attrs, 4 | 8)
+        let (blocked, usual) = (std.sys.SigSet { words: [0; 16] }, std.sys.SigSet { words: [0; 16] })
+        usual.words[0] = 1u64 << (std.sys.SIGPIPE - 1).to_u64()
+        let _ = std.sys.ProcSys.attrs_sigmask(mut attrs, mut blocked)
+        let _ = std.sys.ProcSys.attrs_sigdefault(mut attrs, mut usual)
+        code = std.sys.ProcSys.spawn_attrs(mut pid, argv[0], .Some(actions), .Some(attrs), argv, std.sys.inherited_env()) catch { std.os.Errno { code: c } => c }
+        let _ = std.sys.ProcSys.actions_destroy(mut actions)
+        let _ = std.sys.ProcSys.attrs_destroy(mut attrs)
+    }
+    std.os.close_quiet(move there)
+    std.os.close_quiet(move tell)
+    if code != 0 {
+        std.os.close_quiet(move here)
+        std.os.close_quiet(move hear)
+        return .Err(if code == std.os.ENOENT { "there is no program ${argv[0]}" } else { "cannot run ${argv[0]} (error $code)" })
+    }
+    .Ok(Child { pid: pid.value, io: move here, errors: move hear })
+}
+
+fn says_bridge(text: str) -> i32 {
+    for line in text.lines() {
+        if line.starts_with(BRIDGE) { return (std.num.parse_u64(line[BRIDGE.len()..line.len()].trim()) ?? 0).to_i32() }
+    }
+    0
+}
+
+/// What a failed line to `target` means, by the status of ssh and what it said. `ssh` says 255 for its own errors,
+/// and -1 stands for none.
+fn trouble(target: str, status: i32, said: str) -> (Trouble, str) {
+    if status == 127 || said.contains(NOT_HERE) { return (.Missing, "herdr-core is not installed on $target") }
+    let last = ""
+    for line in said.lines() { if line.trim() != "" && !line.starts_with(BRIDGE) { last = line.trim().clone() } }
+    if last == "" { last = "the connection closed" }
+    let denied = said.contains("Permission denied") && (said.contains("publickey") || said.contains("keyboard-interactive") || said.contains("password"))
+    if denied || said.contains("Too many authentication failures") || said.contains("Host key verification failed") { return (.Login, "cannot log in to $target: $last") }
+    (.Line, "cannot reach $target: $last")
+}

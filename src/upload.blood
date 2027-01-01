@@ -1,0 +1,238 @@
+/// Large things go to hc in pieces. All that jane sends shares one connection, so one message with a whole image
+/// would hold up every key typed after it until the line has carried it.
+///
+/// `put_file` is for files, such as an image that is pasted. Long text needs no call of its own: `App.input` brings
+/// it here. Each piece waits for the answer to an earlier one.
+namespace jane
+
+/// What is not longer goes in one message.
+const WHOLE: u64 = 131072
+priv const FIRST_PIECE: u64 = 65536
+priv const LEAST_PIECE: u64 = 8192
+/// What hc takes in one piece.
+priv const MOST_PIECE: u64 = 1 << 20
+/// How long a piece fills the line: one round trip within these, so that two keep it busy. A key waits for up to
+/// two pieces. With 50 ms, a line of 2 Mbit/s stood idle for a third of the time.
+priv const FILLS_LEAST: u64 = 75_000_000
+priv const FILLS_MOST: u64 = 250_000_000
+/// With a shorter round trip than this, the line is hardly idle between two pieces.
+priv const WORTH_TWO: u64 = 5_000_000
+
+/// How large the pieces are, by how fast the line carried the last few.
+@derive(Copy)
+struct Pace {
+    piece: u64 = FIRST_PIECE
+    /// The shortest one. 0 before the first.
+    trip: u64 = 0
+    /// When the last answer came. Without one, a piece goes alone.
+    answered: u64 = 0
+    /// Bytes, and the nanoseconds that they took. Older pieces count less and less.
+    priv bytes: f64 = 0.0
+    priv ns: f64 = 0.0
+}
+
+/// How many pieces may be on their way. A second one keeps the line busy during the round trip of the first.
+fn Pace.ahead(p: Pace) -> u64 { if p.answered > 0 && p.trip > WORTH_TWO { 2 } else { 1 } }
+
+fn Pace.carried(mut p: Pace, bytes: u64, sent: u64, at: u64) {
+    let took = std.num.max<u64>(at - sent, 1)
+    p.trip = if p.trip == 0 { took } else { std.num.min<u64>(p.trip, took) }
+    let from = std.num.max<u64>(sent + p.trip, p.answered)
+    // Two answers can arrive together, so one alone says little about the line.
+    p.bytes = p.bytes * 0.75 + bytes.to_f64()
+    p.ns = p.ns * 0.75 + (if at > from { (at - from).to_f64() } else { 0.0 })
+    let time = std.num.min<u64>(std.num.max<u64>(p.trip, FILLS_LEAST), FILLS_MOST).to_f64()
+    let fits = p.bytes * time / std.num.max<f64>(p.ns, 1000.0)
+    let most = std.num.min<u64>(p.piece * 2, MOST_PIECE)
+    p.piece = if fits >= most.to_f64() { most } else { std.num.max<u64>(fits.to_u64(), LEAST_PIECE) }
+    p.answered = at
+}
+
+/// A file on its way to the folder that hc keeps beside a terminal.
+struct Put {
+    address: str
+    name: str
+    data: Vec<u8>
+    /// Its name at hc while it goes in pieces.
+    priv id: str = ""
+    priv sent: u64 = 0
+    priv stored: u64 = 0
+    priv flying: u64 = 0
+    /// hc refused a piece that overtook the one before, so it goes again once the others have their answers.
+    priv again: bool = false
+    priv pace: Pace = Pace {}
+}
+
+/// Input for a terminal that is longer than fits into one message, and all that was typed there since.
+priv struct Text { address: str, parts: Vec<Bit>, pace: Pace = Pace {}, flying: u64 = 0 }
+
+priv struct Bit { kind: u8, data: Vec<u8>, at: u64 = 0 }
+
+/// The step of an upload that hc answered.
+enum Sent { Whole, Begun, Piece { bytes: u64 }, Finished, Text { address: str, bytes: u64 } }
+
+/// Files take turns, so they arrive in the order they were sent, and only one at a time fills the line.
+struct Uploads { priv puts: Vec<Put> = [], priv texts: Vec<Text> = [] }
+
+/// Sends a file, and pastes its path into the terminal once it is there.
+priv fn put_file(mut a: App, address: str, name: str, move data: Vec<u8>) needs { std.sys.Random } {
+    if !a.online {
+        a.fail_with("cannot paste the image: ${a.place()} is not connected")
+        return
+    }
+    a.uploads.puts.push(Put { address: address.clone(), name: name.clone(), data: move data })
+    if a.uploads.puts.len() == 1 {
+        a.busy("uploading the image")
+        a.start_put()
+    }
+}
+
+priv fn App.start_put(mut a: App) needs { std.sys.Random } {
+    if a.uploads.puts.len() == 0 {
+        a.busy("")
+        a.pulse.loading(0)
+        return
+    }
+    let (address, name, n) = (a.uploads.puts[0].address.clone(), a.uploads.puts[0].name.clone(), a.uploads.puts[0].data.len())
+    a.pulse.loading(now())
+    let head = "{\"terminal\":${quote(address)},\"name\":${quote(name)}"
+    // For a terminal on a linked machine the local hc makes the pieces.
+    if n <= WHOLE || !a.pieces || address.contains("/") {
+        let text = "$head,\"data\":\""
+        std.enc.push_base64(mut text, a.uploads.puts[0].data, n, .Standard)
+        text.push("\"}")
+        a.ask("terminal.put", text, .Upload { step: .Whole })
+        return
+    }
+    let id = a.fresh("")
+    a.uploads.puts[0].id = id.clone()
+    a.ask("terminal.put_begin", "$head,\"bytes\":$n,\"transfer\":\"$id\"}", .Upload { step: .Begun })
+}
+
+/// Sends as many pieces as the line takes now.
+priv fn App.push_put(mut a: App) {
+    loop {
+        let p = a.uploads.puts[0]
+        let (from, total) = (p.sent, p.data.len())
+        if p.again || from >= total || p.flying >= p.pace.ahead() { break }
+        let to = std.num.min<u64>(from + p.pace.piece, total)
+        let text = "{\"transfer\":\"${p.id}\",\"offset\":$from,\"data\":\""
+        std.enc.push_base64(mut text, p.data[from..to], to - from, .Standard)
+        text.push("\"}")
+        a.uploads.puts[0].sent = to
+        a.uploads.puts[0].flying += 1
+        a.ask("terminal.put_chunk", text, .Upload { step: .Piece { bytes: to - from } })
+    }
+    let p = a.uploads.puts[0]
+    if p.flying == 0 && p.stored >= p.data.len() {
+        let id = p.id.clone()
+        a.ask("terminal.put_finish", "{\"transfer\":\"$id\"}", .Upload { step: .Finished })
+    }
+}
+
+/// hc answered a step that went out at `sent`. `why` says what was wrong, and `kind` is hc's word for it.
+fn App.uploaded(mut a: App, step: Sent, sent: u64, why: str, kind: str, path: str) needs { Gh, std.sys.Random } {
+    let at = now()
+    if step is .Text { address, bytes } {
+        if a.uploads.texts.find_index({ t => t.address == address }) is .Some(t) {
+            a.uploads.texts[t].flying -= 1
+            a.uploads.texts[t].pace.carried(bytes, sent, at)
+            a.push_text(t)
+        }
+        return
+    }
+    if a.uploads.puts.len() == 0 { return }
+    a.pulse.loading(at)
+    if step is .Piece { bytes } {
+        a.uploads.puts[0].flying -= 1
+        if why == "" {
+            a.uploads.puts[0].stored += bytes
+            a.uploads.puts[0].pace.carried(bytes, sent, at)
+        } else if !a.uploads.puts[0].again {
+            // hc runs calls side by side, so it can see a piece before it is done with the last one, and refuses it.
+            // One that went alone is refused for another reason.
+            if kind != "invalid_params" || a.uploads.puts[0].pace.answered == 0 {
+                a.end_put("", why)
+                return
+            }
+            a.uploads.puts[0].again = true
+        }
+        if a.uploads.puts[0].again && a.uploads.puts[0].flying == 0 {
+            a.uploads.puts[0].again = false
+            a.uploads.puts[0].pace.answered = 0
+            a.uploads.puts[0].sent = a.uploads.puts[0].stored
+        }
+        a.push_put()
+        return
+    }
+    if why != "" || !(step is .Begun) {
+        a.end_put(path, why)
+        return
+    }
+    a.uploads.puts[0].pace.trip = std.num.max<u64>(at - sent, 1)
+    a.push_put()
+}
+
+priv fn App.end_put(mut a: App, path: str, why: str) needs { Gh, std.sys.Random } {
+    let .Some(p) = a.uploads.puts.try_remove(0) else { return }
+    if why != "" {
+        // Leaves no part of the file behind.
+        if p.id != "" { a.ask("terminal.put_abort", "{\"transfer\":\"${p.id}\"}", .Quiet) }
+        a.fail_with("cannot paste the image: $why")
+    } else { a.paste_into(p.address, std.bytes.of_str("$path ")) }
+    a.start_put()
+}
+
+/// Sends input to an attached pane. What is typed behind a long text waits for its turn there, and keys for other
+/// terminals go between the pieces.
+fn App.send_input(mut a: App, i: u64, kind: u8, data: [u8]) {
+    let waiting = a.uploads.texts.find_index { t => t.address == a.panes[i].address }
+    if waiting is .Some(t) {
+        a.uploads.texts[t].parts.push(Bit { kind, data: data.to_vec() })
+        return
+    }
+    if data.len() <= WHOLE || !a.away.remote {
+        let channel = a.panes[i].channel
+        a.frame(channel, kind, data)
+        return
+    }
+    let address = a.panes[i].address.clone()
+    a.uploads.texts.push(Text { address, parts: [Bit { kind, data: data.to_vec() }], pace: Pace { trip: a.pulse.trip } })
+    a.push_text(a.uploads.texts.len() - 1)
+}
+
+priv fn App.push_text(mut a: App, t: u64) {
+    let address = a.uploads.texts[t].address.clone()
+    let at = a.pane_at(address)
+    let channel = if at is .Some(i) { a.panes[i].channel } else { 0 }
+    while channel != 0 && a.uploads.texts[t].flying < a.uploads.texts[t].pace.ahead() {
+        let room = a.uploads.texts[t].pace.piece
+        let went: u64 = 0
+        // Small parts behind the long one go together.
+        while went < room && a.uploads.texts[t].parts.len() > 0 {
+            let p = a.uploads.texts[t].parts[0]
+            let (from, kind) = (p.at, p.kind)
+            let to = std.num.min<u64>(from + (room - went), p.data.len())
+            let piece = p.data[from..to].to_vec()
+            if to == p.data.len() { let _ = a.uploads.texts[t].parts.try_remove(0) } else { a.uploads.texts[t].parts[0].at = to }
+            a.frame(channel, kind, piece)
+            went += to - from
+        }
+        if went == 0 { break }
+        a.uploads.texts[t].flying += 1
+        // Any answer shows that the line has carried the piece.
+        a.ask("server.status", "{}", .Upload { step: .Text { address: address.clone(), bytes: went } })
+    }
+    if channel == 0 || a.uploads.texts[t].flying == 0 { let _ = a.uploads.texts.try_remove(t) }
+}
+
+/// The line is gone, and with it what was on its way.
+fn App.uploads_lost(mut a: App) {
+    // The rest of a long text counts as typed until now.
+    if a.uploads.texts.len() > 0 { a.pulse.typed = now() }
+    a.uploads.texts.clear()
+    if a.uploads.puts.len() == 0 { return }
+    a.uploads.puts.clear()
+    a.busy("")
+    a.fail_with("cannot paste the image: the connection was lost")
+}

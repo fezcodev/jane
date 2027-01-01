@@ -1,0 +1,77 @@
+/// One file descriptor that is readable as soon as any of several others is ready, so that the main loop waits
+/// on a single one. It is a kernel queue: epoll on Linux, kqueue on macOS.
+namespace jane
+
+/// Darwin's own number: return at once.
+priv const KEVENT_FLAG_IMMEDIATE: u32 = 1
+
+struct Ready { priv queue: Option<std.os.Fd> = .None, priv list: Vec<Watched> = [] }
+
+@derive(Copy)
+priv struct Watched { fd: i32, write: bool }
+
+fn Ready.open() -> Ready needs { std.os.Libc } {
+    let raw: i32 = -1
+    if std.os.target() is .MacOs { provide { std.os.KqueueSys } { raw = std.os.KqueueSys.kqueue() ?? -1 } }
+    if std.os.linux() { provide { std.os.EpollSys } { raw = std.os.EpollSys.epoll_create1(std.os.EPOLL_CLOEXEC) ?? -1 } }
+    if raw < 0 { return Ready {} }
+    Ready { queue: .Some(std.os.from_raw(raw)) }
+}
+
+fn Ready.close(move r: Ready) needs { std.os.Libc } {
+    let Ready { queue, .. } = r
+    if move queue is .Some(q) { std.os.close_quiet(move q) }
+}
+
+fn Ready.raw(r: Ready) -> i32 { if r.queue is .Some(q) { q.borrow().raw_fd() } else { -1 } }
+
+/// Watches `fd` for something to read and, with `write`, for room to write.
+fn Ready.watch(mut r: Ready, fd: i32, write: bool) needs { std.os.Libc } {
+    let q = r.raw()
+    if q < 0 || fd < 0 { return }
+    let at = r.list.find_index { w => w.fd == fd }
+    if at is .Some(i) && r.list[i].write == write { return }
+    if std.os.linux() {
+        provide { std.os.EpollSys } {
+            let events = std.os.EPOLLIN | (if write { std.os.EPOLLOUT } else { 0 })
+            let _ = std.os.ep_arm_for(std.os.host_cpu(), q, if at is .Some(_) { std.os.EPOLL_CTL_MOD } else { std.os.EPOLL_CTL_ADD }, fd, events, 0)
+        }
+    }
+    if std.os.target() is .MacOs {
+        if at is .None { change(q, fd, std.os.EVFILT_READ, std.os.EV_ADD) }
+        if write { change(q, fd, std.os.EVFILT_WRITE, std.os.EV_ADD) } else if at is .Some(_) { change(q, fd, std.os.EVFILT_WRITE, std.os.EV_DELETE) }
+    }
+    if at is .Some(i) { r.list[i].write = write } else { r.list.push(Watched { fd, write }) }
+}
+
+/// Call it before `fd` is closed.
+fn Ready.forget(mut r: Ready, fd: i32) needs { std.os.Libc } {
+    let .Some(i) = r.list.find_index({ w => w.fd == fd }) else { return }
+    let (q, write) = (r.raw(), r.list[i].write)
+    let _ = r.list.try_remove(i)
+    if std.os.linux() { provide { std.os.EpollSys } { let _ = std.os.ep_arm_for(std.os.host_cpu(), q, std.os.EPOLL_CTL_DEL, fd, 0, 0) } }
+    if std.os.target() is .MacOs {
+        change(q, fd, std.os.EVFILT_READ, std.os.EV_DELETE)
+        if write { change(q, fd, std.os.EVFILT_WRITE, std.os.EV_DELETE) }
+    }
+}
+
+/// Lets the queue look again at what it called ready. kqueue does that only when asked, and would otherwise stay
+/// readable after everything was read.
+fn Ready.settle(r: Ready) needs { std.os.Libc } {
+    if std.os.target() is .MacOs {
+        provide { std.os.KqueueSys } {
+            let none = std.os.ep_kevent(0, 0, 0, 0, 0)
+            let got = std.os.KeventBatch64 { items: [none; 64] }
+            let _ = std.os.KqueueSys.kevent64_64(r.raw(), .None, 0, mut got, 64, KEVENT_FLAG_IMMEDIATE, .None) ?? 0
+        }
+    }
+}
+
+priv fn change(q: i32, fd: i32, filter: i16, flags: u16) needs { std.os.Libc } {
+    provide { std.os.KqueueSys } {
+        let c = std.os.ep_kevent(fd.to_u64(), filter, flags, 0, 0)
+        let back = c
+        let _ = std.os.KqueueSys.kevent64_one(q, c, 1, mut back, 0, 0, .None) ?? 0
+    }
+}

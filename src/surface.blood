@@ -5,8 +5,12 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor 
     let look = a.config.theme
     let cursor = HostCursor {}
     let s = a.regions.surface
-    if a.tiles.tiles.len() == 0 {
-        let note = if !a.online { "no connection to hc; trying again" } else if !a.slot.ready { "loading the layout" } else { "${a.config.keys.prefix.label()} ${a.config.keys_of(.NewSpace)}  new workspace" }
+    if a.away.paused || a.tiles.tiles.len() == 0 {
+        if !a.online || !a.slot.ready {
+            a.draw_no_line(mut g)
+            return cursor
+        }
+        let note = "${a.config.keys.prefix.label()} ${a.config.keys_of(.NewSpace)}  new workspace"
         let _ = put(mut g, s.x + less(s.w, width_of(note)) / 2, s.y + s.h / 2, s.w, note, ink(look.overlay0))
         return cursor
     }
@@ -37,7 +41,7 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor 
             if a.picked.y >= bar.offset && a.picked.y < bar.offset + x.content.h.to_u64() {
                 recolor(mut g, x.content.x + a.picked.x, x.content.y + (a.picked.y - bar.offset).to_u16(), look.badge(look.accent))
             }
-        } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() {
+        } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() && !a.drops(i) {
             cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }
         }
     }

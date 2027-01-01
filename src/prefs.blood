@@ -58,5 +58,5 @@ fn App.save_view(a: App) needs { std.sys.Fs, std.os.Libc } {
     for (tab, pane) in a.focus.entries() { if a.zoomed.contains(pane) { zoomed.push(tab.clone()) } }
     zoomed.sort()
     let v = View { space: .Some(a.space.clone()), tabs: a.tabs.clone(), focus: a.focus.clone(), zoomed }
-    let _ = put_file(a.files.view, std.json.encode(v), false)
+    let _ = write_whole(a.files.view, std.json.encode(v), false)
 }

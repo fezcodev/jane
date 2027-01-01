@@ -1,0 +1,49 @@
+namespace jane
+
+priv fn is_ready(r: Ready) -> bool needs { terminal.TermWakeCtlSys, std.os.Libc } {
+    r.settle()
+    let wake = terminal.WakeChannel.open()
+    let got = wake.wait(-1, r.raw(), 0)
+    wake.close()
+    (got & terminal.WAIT_EXTRA) != 0
+}
+
+fn test_pair() -> (std.os.Fd, std.os.Fd) needs { std.os.Libc } {
+    loop {
+        let got = try std.os.unix_pair_nonblocking()
+        if move got is .Ok(p) { return move p }
+    }
+}
+
+test "one descriptor is readable while any of the others is ready" {
+    provide { std.os.Libc, terminal.TermWakeCtlSys } {
+        let r = Ready.open()
+        let (a, b) = test_pair()
+        let (c, d) = test_pair()
+        r.watch(a.borrow().raw_fd(), false)
+        r.watch(c.borrow().raw_fd(), false)
+        assert !is_ready(r)
+        let _ = std.os.send(d, b"x") ?? 0
+        assert is_ready(r)
+        let got = std.bytes.Bytes.new()
+        let n = got.read_from_fd(c, 10) ?? 0
+        assert n == 1
+        assert !is_ready(r)
+        // Room to write counts only while somebody waits for it.
+        r.watch(a.borrow().raw_fd(), true)
+        assert is_ready(r)
+        r.watch(a.borrow().raw_fd(), false)
+        assert !is_ready(r)
+        r.forget(c.borrow().raw_fd())
+        let _ = std.os.send(d, b"x") ?? 0
+        assert !is_ready(r)
+        // The end of the other side counts as something to read.
+        std.os.close_quiet(move b)
+        assert is_ready(r)
+        r.forget(a.borrow().raw_fd())
+        std.os.close_quiet(move a)
+        std.os.close_quiet(move c)
+        std.os.close_quiet(move d)
+        r.close()
+    }
+}

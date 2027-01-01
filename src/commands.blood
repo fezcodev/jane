@@ -29,7 +29,7 @@ fn reset_keys(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock,
         backup = "$stem-$n"
     }
     for f in [(backup.clone(), text), (path.clone(), next)] {
-        let why = put_file(f.0, f.1, true)
+        let why = write_whole(f.0, f.1, true)
         if why != "" { return failed("cannot reset keys: $why") }
     }
     put_out("reset keys in $path; backup at $backup\n")
