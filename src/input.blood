@@ -11,7 +11,11 @@ fn App.host_event(mut a: App, ev: terminal.Event) needs { Gh, std.sys.Random } {
             a.dirty = true
         }
         .Resize { cols, rows, width, height, .. } => a.resized(cols.to_u16(), rows.to_u16(), width, height)
-        .Background { rgb, .. } => { if rgb is .Some(c) { a.colored(a.fg.clone(), hex(c)) } }
+        .Background { light, rgb } => {
+            // What the host says about its mode counts more than what its background looks like.
+            if rgb is .Some(c) { a.colored(a.fg.clone(), hex(c)) } else { a.mode_told = true }
+            if rgb is .None || !a.mode_told { a.light = .Some(light) }
+        }
         .Foreground { rgb } => a.colored(hex(rgb), a.bg.clone())
         _ => ()
     }

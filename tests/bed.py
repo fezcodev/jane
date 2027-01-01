@@ -20,7 +20,7 @@ class Bed:
         os.mkdir(self.root + "/bin")
         for name in ("afplay", "paplay", "terminal-notifier", "osascript", "notify-send", "gdbus"):
             with open(f"{self.root}/bin/{name}", "w") as f:
-                f.write(f'#!/bin/sh\n{{ printf %s {name}; printf "|%s" "$@"; echo; }} >>"{self.root}/told"\nfor f; do :; done\n[ ! -f "$f" ] || cp "$f" "{self.root}/played"\n[ ! -e "{self.root}/no-{name}" ]\n')
+                f.write(f'#!/bin/sh\nline=$(printf "|%s" "$@")\necho "{name}$line" >>"{self.root}/told"\nfor f; do :; done\n[ ! -f "$f" ] || cp "$f" "{self.root}/played"\n[ ! -e "{self.root}/no-{name}" ]\n')
                 os.fchmod(f.fileno(), 0o755)
 
     def core(self, *args):

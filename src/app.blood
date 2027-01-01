@@ -53,6 +53,9 @@ struct App {
     cell_h: u32 = 0
     fg: str = ""
     bg: str = ""
+    /// Whether the host terminal is in light mode, once it is known, and whether it said so itself.
+    light: Option<bool> = .None
+    mode_told: bool = false
 
     // upkeep.blood
     checking: Vec<str> = []
