@@ -436,7 +436,8 @@ priv fn Wire.watch_line(mut w: Wire, mut a: App, at: u64) needs { Gh, std.sys.Cl
     if a.pulse.is_busy() || w.dialing > 0 || w.at(.Spare) is .Some(_) || !a.pulse.probing { return }
     let failed = w.spare_failed > 0 && w.spare_failed == std.num.max<u64>(a.pulse.heard, 1)
     if failed && w.spare_useless { return }
-    let from = std.num.max<u64>(asked + std.num.max<u64>(SPARE_AFTER, a.pulse.trip * 3), if failed { w.spare_from + SPARE_EVERY } else { 0 })
+    // A line that just said something is given as long again: its answer may be right behind.
+    let from = std.num.max<u64>(std.num.max<u64>(asked, a.pulse.heard) + std.num.max<u64>(SPARE_AFTER, a.pulse.trip * 3), if failed { w.spare_from + SPARE_EVERY } else { 0 })
     if at < from { w.soon(from); return }
     w.second = true
     w.second_woke = a.pulse.woke
