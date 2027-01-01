@@ -22,7 +22,7 @@ jane is unofficial and not affiliated with Herdr.
 - Tells you when an agent waits for you or is done, with a sound, and as a notification if you turn that on
 - hc goes away and comes back: jane connects again
 
-**Not yet:** a settings window, more themes, other machines (`--remote`), images, worktrees, updates. [docs/parity.md](docs/parity.md) has the whole list.
+**Not yet:** a settings window, other machines (`--remote`), images, worktrees, updates. [docs/parity.md](docs/parity.md) has the whole list.
 
 ## Build and try it
 
@@ -56,7 +56,10 @@ prefix = "backtick"                       # instead of ctrl+b
 new_tab = ["prefix+c", "ctrl+alt+t"]      # the names are in src/bindings.blood
 zoom = ""                                 # no key
 
-[theme.custom]                            # the names are in src/theme.blood
+[theme]
+name = "tokyo-night"                      # catppuccin by default; the names are in src/themes.blood
+
+[theme.custom]                            # single colors on top; the names are in src/theme.blood
 accent = "#ff8000"
 
 [ui]
@@ -74,6 +77,8 @@ request_path = "waits.mp3"                # your own sounds, beside this file
 [ui.sound.agents]
 codex = "off"
 ```
+
+`name = "terminal"` takes the 16 colors of your terminal. A value of the wrong kind, such as a text where a number belongs, makes jane use its defaults for everything, and it says so.
 
 `ctrl+b o` opens the pane that the card on the screen is about.
 

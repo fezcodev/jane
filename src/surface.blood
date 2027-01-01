@@ -6,7 +6,7 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor 
     let cursor = HostCursor {}
     let s = a.regions.surface
     if a.tiles.tiles.len() == 0 {
-        let note = if !a.online { "no connection to hc; trying again" } else if !a.slot.ready { "loading the layout" } else { "${a.config.prefix.label()} ${a.config.keys_of(.NewSpace)}  new workspace" }
+        let note = if !a.online { "no connection to hc; trying again" } else if !a.slot.ready { "loading the layout" } else { "${a.config.keys.prefix.label()} ${a.config.keys_of(.NewSpace)}  new workspace" }
         let _ = put(mut g, s.x + less(s.w, width_of(note)) / 2, s.y + s.h / 2, s.w, note, ink(look.overlay0))
         return cursor
     }

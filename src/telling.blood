@@ -38,82 +38,47 @@ priv fn agents_with_sound() -> Vec<(str, str)> {
     ]
 }
 
-/// Reads `[ui.toast]`, `[ui.sound]` and `ui.window_title`. What makes no sense keeps its default, and is told.
-fn Config.read_telling(mut c: Config, ui: toml.Value) {
-    if ui.get("toast") is .Some(v) { c.read_toast(v) }
-    if ui.get("sound") is .Some(v) { c.read_sound(v) }
-    if ui.get("window_title") is .Some(v) {
-        if v is .Str { v: text } {
-            let t = WindowTitle.read(text)
-            if t.why == "" { c.window_title = move t } else {
-                c.problems.push("config: ui.window_title ${t.why}; jane leaves the title alone")
-                c.window_title = WindowTitle {}
-            }
-        } else { c.problems.push("config: ui.window_title must be a text") }
-    }
+/// `ui.window_title`. One that makes no sense leaves the title alone, as an empty one does.
+fn Section.window_title(mut s: Section) -> WindowTitle {
+    let t = WindowTitle.read(s.text("window_title", WINDOW_TITLE))
+    if t.why == "" { return t }
+    s.note("window_title", "${t.why}; jane leaves the title alone")
+    WindowTitle {}
 }
 
-priv fn Config.read_flag(mut c: Config, v: toml.Value, name: str, old: bool) -> bool {
-    if v is .Bool { v: on } { return on }
-    c.problems.push("config: $name must be true or false")
-    old
-}
-
-priv fn Config.read_corner(mut c: Config, v: toml.Value, name: str, centers: bool, old: Corner) -> Corner {
-    if v is .Str { v: text } && Corner.read(text) is .Some(at) && (centers || !(at is .TopCenter | .BottomCenter)) { return at }
-    c.problems.push("config: $name must be ${if centers { "top-left, top-center, top-right, bottom-left, bottom-center" } else { "top-left, top-right, bottom-left" }} or bottom-right")
-    old
-}
-
-priv fn Config.read_toast(mut c: Config, v: toml.Value) {
-    let .Table { entries } = v else { c.problems.push("config: ui.toast must be a table"); return }
+fn Toasts.read(mut s: Section) -> Toasts {
     // The old way to turn them on, which counts only without `delivery`.
-    if v.get("delivery") is .None && v.get("enabled") is .Some(on) { c.toasts.delivery = if c.read_flag(on, "ui.toast.enabled", false) { .Herdr } else { .Off } }
-    for e in entries {
-        match e.key {
-            "enabled" => ()
-            "delivery" => {
-                let found: Option<Delivery> = if e.value is .Str { v: name } { Delivery.read(name) } else { .None }
-                if found is .Some(d) { c.toasts.delivery = d } else { c.problems.push("config: ui.toast.delivery must be off, herdr, terminal or system") }
-            }
-            "delay_seconds" => { if e.value is .Int { v: n } && n >= 0 && n <= 3600 { c.toasts.delay = n.to_u64() } else { c.problems.push("config: ui.toast.delay_seconds must be between 0 and 3600") } }
-            "herdr" => { if e.value.get("position") is .Some(at) { c.toasts.corner = c.read_corner(at, "ui.toast.herdr.position", false, c.toasts.corner) } }
-            "clipboard" => {
-                if e.value.get("enabled") is .Some(on) { c.toasts.copied = c.read_flag(on, "ui.toast.clipboard.enabled", true) }
-                if e.value.get("position") is .Some(at) { c.toasts.copy_corner = c.read_corner(at, "ui.toast.clipboard.position", true, c.toasts.copy_corner) }
-            }
-            _ => c.problems.push("config: jane does not know ui.toast.${e.key}")
-        }
+    let old = s.flag("enabled", false)
+    let corners = ["top-left", "top-right", "bottom-left", "bottom-right"]
+    let more = ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"]
+    let (card, copy) = (s.table("herdr"), s.table("clipboard"))
+    let t = Toasts {
+        delivery: [Delivery.Off, Delivery.Herdr, Delivery.Terminal, Delivery.System][s.choice("delivery", ["off", "herdr", "terminal", "system"], if old { 1 } else { 0 })]
+        delay: s.number("delay_seconds", 1, 0, 3600)
+        corner: Corner.read(corners[card.choice("position", corners, 3)]) ?? .BottomRight
+        copied: copy.flag("enabled", true)
+        copy_corner: Corner.read(more[copy.choice("position", more, 4)]) ?? .BottomCenter
     }
+    s.join(move card)
+    s.join(move copy)
+    t
 }
 
-priv fn Config.read_sound(mut c: Config, v: toml.Value) {
-    let .Table { entries } = v else { c.problems.push("config: ui.sound must be a table"); return }
-    for e in entries {
-        match e.key {
-            "enabled" => { c.sounds.enabled = c.read_flag(e.value, "ui.sound.enabled", true) }
-            "path" | "done_path" | "request_path" => {
-                let .Str { v: path } = e.value else { c.problems.push("config: ui.sound.${e.key} must be a text"); continue }
-                if !std.text.ascii_lower_str(path).ends_with(".mp3") { c.problems.push("config: ui.sound.${e.key} must be an mp3 file; jane plays its own sound"); continue }
-                if e.key == "path" { c.sounds.path = path.clone() } else if e.key == "done_path" { c.sounds.done_path = path.clone() } else { c.sounds.request_path = path.clone() }
-            }
-            "agents" => c.read_agent_sounds(e.value)
-            _ => c.problems.push("config: jane does not know ui.sound.${e.key}")
-        }
+fn Sounds.read(mut s: Section) -> Sounds {
+    let out = Sounds { enabled: s.flag("enabled", true), path: s.sound_file("path"), done_path: s.sound_file("done_path"), request_path: s.sound_file("request_path") }
+    let agents = s.table("agents")
+    for a in agents_with_sound() {
+        let off = agents.choice(a.0, ["default", "on", "off"], if out.silent.contains(a.1) { 2 } else { 0 }) == 2
+        out.silent.retain { x => x != a.1 }
+        if off { out.silent.push(a.1.clone()) }
     }
+    s.join(move agents)
+    out
 }
 
-priv fn Config.read_agent_sounds(mut c: Config, v: toml.Value) {
-    let .Table { entries } = v else { c.problems.push("config: ui.sound.agents must be a table"); return }
-    for e in entries {
-        let name = ""
-        for a in agents_with_sound() { if a.0 == e.key { name = a.1.clone() } }
-        if name == "" { c.problems.push("config: jane does not know ui.sound.agents.${e.key}"); continue }
-        let word = if e.value is .Str { v: text } { text.clone() } else { "" }
-        match word {
-            "off" => { if !c.sounds.silent.contains(name) { c.sounds.silent.push(name) } }
-            "on" | "default" => c.sounds.silent.retain { s => s != name }
-            _ => c.problems.push("config: ui.sound.agents.${e.key} must be default, on or off")
-        }
-    }
+priv fn Section.sound_file(mut s: Section, key: str) -> str {
+    let path = s.text(key, "")
+    if path == "" || std.text.ascii_lower_str(path).ends_with(".mp3") { return path }
+    s.note(key, "must be an mp3 file; jane plays its own sound")
+    ""
 }

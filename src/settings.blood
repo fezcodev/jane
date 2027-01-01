@@ -1,0 +1,124 @@
+/// The sections of the config file, each with the names and defaults of Herdr's, and a place for every setting.
+/// Some settings change nothing in jane; the file may have them all the same.
+namespace jane
+
+/// How a new terminal finds its shell, its folder and its images.
+struct TerminalSettings {
+    /// Empty: the shell that hc starts by itself.
+    default_shell: str = ""
+    shell_mode: ShellMode = .Auto
+    new_cwd: NewFolder = .Follow
+    kitty_graphics: Option<bool> = .None
+}
+
+@derive(Copy, Eq)
+enum ShellMode { Auto, Login, NonLogin }
+
+/// Where new terminals start: where the focused one is, at home, where jane was started, or in a folder by name.
+enum NewFolder { Follow, Home, Current, Path { path: str } }
+
+fn TerminalSettings.read(mut s: Section) -> TerminalSettings {
+    let folder = s.text("new_cwd", "follow")
+    TerminalSettings {
+        default_shell: s.text("default_shell", "")
+        shell_mode: [ShellMode.Auto, ShellMode.Login, ShellMode.NonLogin][s.choice("shell_mode", ["auto", "login", "non_login"], 0)]
+        new_cwd: match folder.trim() { "" | "follow" => .Follow, "home" => .Home, "current" => .Current, _ => .Path { path: folder } }
+        kitty_graphics: s.maybe_flag("kitty_graphics")
+    }
+}
+
+@derive(Copy, Eq)
+enum HostCursorMode { Auto, Native, Drawn }
+
+/// What of `[ui]` has no file of its own.
+struct Ui {
+    mouse_capture: bool = true
+    copy_on_select: bool = true
+    host_cursor: HostCursorMode = .Auto
+    /// Held with a right click, it goes to the program. 0 turns it off.
+    right_click_passthrough_modifier: u8 = 0
+    redraw_on_focus_gained: bool = true
+    mouse_scroll_lines: u64 = 3
+    confirm_close: bool = true
+    prompt_new_tab_name: bool = true
+    prompt_new_workspace_name: bool = false
+    /// The old place of `theme.custom.accent`. `cyan` was its default, and changes nothing.
+    accent: str = "cyan"
+}
+
+fn Ui.read(mut s: Section) -> Ui {
+    let held = s.text("right_click_passthrough_modifier", "")
+    let mods = read_passthrough(held)
+    if mods is .None { s.fail("right_click_passthrough_modifier", "must be empty, \"off\", or ctrl, alt, cmd, meta or hyper, joined with +") }
+    Ui {
+        mouse_capture: s.flag("mouse_capture", true)
+        copy_on_select: s.flag("copy_on_select", true)
+        host_cursor: [HostCursorMode.Auto, HostCursorMode.Native, HostCursorMode.Drawn][s.choice("host_cursor", ["auto", "native", "drawn"], 0)]
+        right_click_passthrough_modifier: mods ?? 0
+        redraw_on_focus_gained: s.flag("redraw_on_focus_gained", true)
+        mouse_scroll_lines: s.number("mouse_scroll_lines", 3, 1, 10000)
+        confirm_close: s.flag("confirm_close", true)
+        prompt_new_tab_name: s.flag("prompt_new_tab_name", true)
+        prompt_new_workspace_name: s.flag("prompt_new_workspace_name", false)
+        accent: s.text("accent", "cyan")
+    }
+}
+
+priv fn read_passthrough(text: str) -> Option<u8> {
+    let all = std.text.ascii_lower_str(text.trim())
+    if all is "" | "off" | "none" | "disabled" { return .Some(0) }
+    let mods: u8 = 0
+    for part in all.split("+") {
+        match part.trim() {
+            "ctrl" | "control" => { mods |= terminal.MOD_CTRL }
+            "alt" | "option" => { mods |= terminal.MOD_ALT }
+            "cmd" | "command" | "super" => { mods |= terminal.MOD_SUPER }
+            "meta" => { mods |= terminal.MOD_META }
+            "hyper" => { mods |= terminal.MOD_HYPER }
+            _ => return .None
+        }
+    }
+    .Some(mods)
+}
+
+@derive(Copy)
+struct UpdateSettings { preview: bool = false, version_check: bool = true, manifest_check: bool = true }
+
+struct WorktreeSettings { directory: str = "~/.herdr/worktrees" }
+
+@derive(Copy)
+struct AdvancedSettings { scrollback_limit_bytes: u64 = 10_000_000 }
+
+/// hc does what these ask for, so jane only accepts them.
+@derive(Copy)
+struct CoreSettings {
+    onboarding: Option<bool> = .None
+    resume_agents_on_restore: bool = true
+    startup_per_agent_delay_ms: u64 = 100
+    headless_cols: u64 = 120
+    headless_rows: u64 = 40
+    manage_ssh_config: bool = true
+}
+
+struct ExperimentalSettings {
+    allow_nested: bool = false
+    kitty_graphics: Option<bool> = .None
+    pane_history: bool = false
+    reveal_hidden_cursor_for_cjk_ime: bool = false
+    cjk_ime_agents: Vec<str> = []
+    cjk_ime_cursor_shape: terminal.CursorShape = .Block
+    switch_ascii_input_source_in_prefix: bool = false
+}
+
+fn ExperimentalSettings.read(mut s: Section) -> ExperimentalSettings {
+    let shapes = [terminal.CursorShape.BlockBlink, terminal.CursorShape.Block, terminal.CursorShape.UnderlineBlink, terminal.CursorShape.Underline, terminal.CursorShape.BarBlink, terminal.CursorShape.Bar]
+    ExperimentalSettings {
+        allow_nested: s.flag("allow_nested", false)
+        kitty_graphics: s.maybe_flag("kitty_graphics")
+        pane_history: s.flag("pane_history", false)
+        reveal_hidden_cursor_for_cjk_ime: s.flag("reveal_hidden_cursor_for_cjk_ime", false)
+        cjk_ime_agents: s.texts("cjk_ime_agents")
+        cjk_ime_cursor_shape: shapes[s.choice("cjk_ime_cursor_shape", ["block", "steady_block", "underline", "steady_underline", "bar", "steady_bar"], 1)]
+        switch_ascii_input_source_in_prefix: s.flag("switch_ascii_input_source_in_prefix", false)
+    }
+}

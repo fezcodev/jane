@@ -2,7 +2,7 @@
 import random, subprocess, sys, time
 from bed import PREFIX, Bed
 
-KEYS = [PREFIX + k for k in "?bagcvtzro[hHjJkKlLnNpP123xXwWDT-\t" + PREFIX]
+KEYS = [PREFIX + k for k in "?bagcvtzro[smRGehHjJkKlLnNpP123xXwWDT-	" + PREFIX]
 KEYS += ["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[5~", "\x1b[6~", "\x1b", "\r", *"qvyjkhlGg0$w", "é", "漢", "\x03", "\x1b[24~"]
 KEYS += ["seq 1 300\r", "ls --color /usr\r", "\x1b[200~pasted\ntext\x1b[201~", "clear\r", "exit\r", "less /etc/services\r"]
 KEYS += ["printf '\\033]7501;state=blocked:app=pi\\033\\\\'\r", "printf '\\033]7501;state=working:app=pi\\033\\\\'\r", "printf '\\033[3J'\r"]

@@ -1,0 +1,150 @@
+namespace jane
+
+priv fn keys_config(text: str) -> Config { Config.read(std.bytes.of_str("[keys]\n$text")) }
+
+/// What is told about the keys, without the words in front.
+priv fn told_keys(text: str) -> Vec<str> { keys_config(text).problems.map({ p => if p.starts_with("config: keys.") { p[13..p.len()].clone() } else { p.clone() } }) }
+
+priv fn tap(code: u32, mods: u8) -> Press { Press { code, mods, kind: terminal.KEY_PRESS, key: 0 } }
+
+priv fn bind_label(text: str) -> str { if Bind.read(text, .None) is .Some(b) { b.label() } else { "" } }
+
+priv fn chord_hits(text: str, code: u32, mods: u8) -> bool { if Chord.read(text) is .Some(c) { c.matches(tap(code, mods)) } else { false } }
+
+priv const CTRL: u8 = terminal.MOD_CTRL
+priv const ALT: u8 = terminal.MOD_ALT
+priv const SHIFT: u8 = terminal.MOD_SHIFT
+
+test "keys as the config writes them" {
+    for x in [
+        ("ctrl+x", "ctrl+x"), ("control+x", "ctrl+x"), (" Ctrl + x ", "ctrl+x"), ("option+x", "alt+x"), ("meta+x", "alt+x"), ("cmd+x", "super+x"), ("hyper+x", "hyper+x")
+        ("shift+alt+ctrl+x", "ctrl+alt+shift+x"), ("x+ctrl", "ctrl+x"), ("CTRL+X", "ctrl+shift+x"), ("N", "shift+n"), ("tab+shift", "shift+tab"), ("+", "+"), ("ctrl++", "ctrl++")
+        ("ctrl+alt++", "ctrl+alt++"), ("ctrl+plus", "ctrl++"), ("minus", "-"), ("BS", "backspace"), ("return", "enter"), ("escape", "esc"), ("double-quote", "\""), ("backtick", "`"), ("F12", "f12")
+        ("f35", "f35"), ("é", "é"), ("space", "space"), ("prefix+shift+n", "prefix+shift+n"), ("prefix+?", "prefix+?"), ("prefix+alt+shift+1", "prefix+alt+shift+1")
+    ] { assert bind_label(x.0) == x.1 }
+    for text in ["", "ctrl+", "+ctrl", "++", "a+b", "ctrl+a+b", "ctrl", "ctrl+shift", "delete", "home", "pageup", "insert", "f0", "f36", "fx", "foo", "x++", "ctrl+ +x", "prefix+"] { assert Bind.read(text, .None) is .None }
+}
+
+test "modifiers must be the same, however the terminal says shift" {
+    assert chord_hits("ctrl+x", 'x', CTRL) && !chord_hits("ctrl+x", 'x', CTRL | ALT) && !chord_hits("ctrl+x", 'x', 0) && !chord_hits("ctrl+f", 'F', CTRL)
+    assert chord_hits("f5", terminal.KEY_F1 + 4, 0) && !chord_hits("f5", terminal.KEY_F1 + 4, SHIFT)
+    assert chord_hits("shift+h", 'H', 0) && chord_hits("shift+h", 'H', SHIFT) && chord_hits("shift+h", 'h', SHIFT) && !chord_hits("shift+h", 'h', 0)
+    assert chord_hits("h", 'h', 0) && !chord_hits("h", 'H', 0) && !chord_hits("h", 'h', SHIFT)
+    assert chord_hits("alt+shift+1", '!', ALT) && !chord_hits("alt+1", '!', ALT) && chord_hits("ctrl+shift+slash", '?', CTRL)
+    assert chord_hits("?", '?', 0) && chord_hits("?", '?', SHIFT) && !chord_hits("/", '/', SHIFT) && !chord_hits("[", '[', SHIFT)
+    // The lock keys are no modifiers.
+    assert chord_hits("h", 'h', 64) && chord_hits("ctrl+x", 'x', CTRL | 128)
+}
+
+test "one key, a list of keys, or none" {
+    let c = keys_config("new_tab = \"\"\nclose_tab = []\nsplit_vertical = [\"prefix+v\", \"prefix+|\", \"\"]\nhelp = [\"prefix+?\", \"ctrl+alt+h\"]")
+    assert c.problems.len() == 0
+    assert c.keys_of(.NewTab) == "" && c.keys_of(.CloseTab) == ""
+    assert c.whole_keys_of(.SplitRight) == "prefix+v / prefix+|" && c.whole_keys_of(.Help) == "prefix+? / ctrl+alt+h" && c.keys_of(.Help) == "? / ctrl+alt+h"
+    assert keys_config("fullscreen = \"prefix+f\"").keys_of(.Zoom) == "f"
+}
+
+test "numbered keys" {
+    let c = keys_config("switch_tab = \"ctrl+alt+1..9\"\nswitch_workspace = [\"prefix+shift+1..9\", \"prefix+0\"]\nfocus_agent = \"prefix+alt+3\"")
+    assert c.whole_keys_of(.TabNumber { n: 0 }) == "ctrl+alt+1..9" && c.whole_keys_of(.SpaceNumber { n: 0 }) == "prefix+shift+1..9" && c.whole_keys_of(.AgentNumber { n: 0 }) == "prefix+alt+3"
+    assert c.act(tap('3', ALT), true) == Act.AgentNumber { n: 2 } && c.act(tap('9', CTRL | ALT), false) == Act.TabNumber { n: 8 }
+    // Shift and a digit arrives as a sign, or as the digit.
+    assert c.act(tap('!', 0), true) == Act.SpaceNumber { n: 0 } && c.act(tap('1', SHIFT), true) == Act.SpaceNumber { n: 0 } && c.act(tap('(', 0), true) == Act.SpaceNumber { n: 8 }
+    assert c.problems.len() == 1 && c.problems[0] == "config: keys.switch_workspace cannot be \"prefix+0\": it must end in a digit from 1 to 9"
+    assert told_keys("new_tab = \"prefix+1..9\"") == ["new_tab cannot be \"prefix+1..9\": only switch_tab, switch_workspace and focus_agent take 1..9"]
+    assert told_keys("navigate_pane_left = \"1..9\"").len() == 1 && told_keys("switch_tab = \"prefix+1..9+1..9\"").len() == 1 && told_keys("switch_tab = \"1..9\"").len() == 1
+}
+
+test "the older form of numbered keys" {
+    let c = keys_config("[keys.indexed]\ntabs = \"ctrl\"\nagents = \"ctrl+shift\"")
+    assert c.problems.len() == 0
+    assert c.whole_keys_of(.TabNumber { n: 0 }) == "ctrl+1..9" && c.whole_keys_of(.AgentNumber { n: 0 }) == "ctrl+shift+1..9"
+    assert c.act(tap('4', CTRL), false) == Act.TabNumber { n: 3 } && c.act(tap('1', 0), true) == Act.None
+    assert keys_config("switch_tab = \"prefix+1..9\"\n[keys.indexed]\ntabs = \"alt\"").whole_keys_of(.TabNumber { n: 0 }) == "prefix+1..9 / alt+1..9"
+    assert told_keys("[keys.indexed]\ntabs = \"ctrl+x\"") == ["indexed.tabs cannot be \"ctrl+x\": it takes modifiers alone, such as \"ctrl+alt\""]
+}
+
+test "several prefixes" {
+    let c = keys_config("prefix = [\"ctrl+a\", \"ctrl+a\", \"backtick\"]\nextra_prefixes = \"ctrl+space\"")
+    assert c.problems.len() == 0 && c.keys.extra_prefixes.len() == 2
+    assert c.is_prefix(tap('a', CTRL)) && c.is_prefix(tap('`', 0)) && c.is_prefix(tap(' ', CTRL)) && !c.is_prefix(tap('b', CTRL))
+    assert keys_config("extra_prefixes = \"f12\"").keys.prefix.label() == "f12"
+    assert told_keys("prefix = [\"ctrl+a\", \"bogus+x\"]") == ["prefix cannot be \"bogus+x\""]
+    let none = keys_config("prefix = []\nhelp = \"prefix+h\"")
+    assert none.problems.len() == 1 && none.is_prefix(tap('b', CTRL)) && none.keys_of(.Help) == "h"
+}
+
+test "a key that is wanted twice" {
+    // The user comes before a default, and the first action of the list before another.
+    assert told_keys("help = \"prefix+c\"").len() == 0 && keys_config("help = \"prefix+c\"").keys_of(.NewTab) == ""
+    assert told_keys("new_tab = \"prefix+t\"\nhelp = \"prefix+t\"") == ["new_tab goes without prefix+t, which keys.help has"]
+    assert told_keys("toggle_sidebar = \"ctrl+alt+s\"\ncopy_mode = \"ctrl+alt+s\"\nswitch_tab = \"ctrl+alt+1..9\"\nfocus_agent = \"ctrl+alt+1\"") == [
+        "switch_tab goes without ctrl+alt+1, which keys.focus_agent has", "toggle_sidebar goes without ctrl+alt+s, which keys.copy_mode has"
+    ]
+    assert told_keys("new_tab = \"prefix+t\"\n[[keys.command]]\ncommand = \"x\"\nkey = \"prefix+t\"") == ["command.0.key goes without prefix+t, which keys.new_tab has"]
+}
+
+test "the prefix is nobody else's" {
+    assert told_keys("help = \"ctrl+b\"") == ["help cannot be \"ctrl+b\", which is the prefix"]
+    assert told_keys("help = \"prefix+ctrl+b\"") == ["help cannot be \"prefix+ctrl+b\": the prefix pressed twice goes to the program"]
+    // A default gives way to the user's own prefix in silence.
+    let c = keys_config("prefix = \"c\"")
+    assert c.problems.len() == 0 && c.keys_of(.NewTab) == ""
+}
+
+test "a key that types text needs the prefix" {
+    assert told_keys("help = \"shift+a\"") == ["help cannot be \"shift+a\", because you could not type it any more; write \"prefix+shift+a\""]
+    assert told_keys("help = [\"ctrl+a\", \"f2\", \"alt+?\", \"enter\"]").len() == 0
+    assert told_keys("navigate_pane_left = \"a\"").len() == 0
+}
+
+test "navigate mode" {
+    let c = keys_config("[[keys.command]]\ncommand = \"x\"\nkey = \"prefix+y\"")
+    assert c.step(tap(terminal.KEY_ESCAPE, 0)) == Step.Leave && c.step(tap('b', CTRL)) == Step.Leave && c.step(tap('[', CTRL)) == Step.Leave
+    assert c.step(tap(terminal.KEY_UP, 0)) == Step.Stay { act: .NavUp } && c.step(tap(terminal.KEY_DOWN, 0)) == Step.Stay { act: .NavDown }
+    assert c.step(tap(terminal.KEY_ENTER, 0)) == Step.Open && c.step(tap('4', 0)) == Step.Run { act: .SpaceNumber { n: 3 } }
+    assert c.step(tap(terminal.KEY_TAB, 0)) == Step.Run { act: .CycleNext } && c.step(tap(terminal.KEY_TAB, SHIFT)) == Step.Run { act: .CyclePrevious }
+    assert c.step(tap(terminal.KEY_LEFT, 0)) == Step.Stay { act: .FocusLeft } && c.step(tap('j', 0)) == Step.Stay { act: .FocusDown }
+    assert c.step(tap('c', 0)) == Step.Run { act: .NewTab } && c.step(tap('L', 0)) == Step.Run { act: .SwapRight } && c.step(tap('y', 0)) == Step.Run { act: .Command { n: 0 } }
+    assert c.step(tap('u', 0)) == Step.None
+    let moved = keys_config("navigate_pane_left = \"ctrl+h\"\nswitch_workspace = \"prefix+alt+1..9\"")
+    assert moved.step(tap('h', 0)) == Step.None && moved.step(tap('h', CTRL)) == Step.Stay { act: .FocusLeft } && moved.step(tap('2', ALT)) == Step.Run { act: .SpaceNumber { n: 1 } }
+}
+
+test "the rules of keys in navigate mode" {
+    assert told_keys("navigate_pane_left = \"prefix+h\"") == ["navigate_pane_left cannot be \"prefix+h\": it works without the prefix, so leave that out"]
+    for key in ["esc", "enter", "tab", "shift+tab", "left", "right", "5", "ctrl+b"] { assert told_keys("navigate_pane_up = \"$key\"") == ["navigate_pane_up cannot be \"$key\", which has a fixed meaning there"] }
+    assert told_keys("navigate_pane_left = \"x\"\nnavigate_pane_right = \"x\"") == ["navigate_pane_right goes without x, which keys.navigate_pane_left has"]
+    let c = keys_config("navigate_pane_down = \"k\"")
+    assert c.problems.len() == 0 && c.navigate_keys_of(.FocusUp) == "" && c.navigate_keys_of(.FocusDown) == "k" && c.keys_of(.FocusDown) == "j"
+    assert keys_config("prefix = \"up\"").problems.len() == 0
+}
+
+test "commands of the user" {
+    let c = keys_config("
+[[keys.command]]
+key = \"prefix+alt+g\"
+command = \"lazygit\"
+type = \"popup\"
+description = \"git\"
+width = \"80%\"
+height = 20
+[[keys.command]]
+key = [\"ctrl+alt+t\", \"prefix+T\"]
+command = \"top\"
+type = \"pane\"
+width = 3
+[[keys.command]]
+key = \"\"
+command = \"unbound\"
+")
+    assert c.problems == ["config: keys.command.1.width and height count only for type = \"popup\""]
+    assert c.keys.commands.len() == 2
+    let (git, top) = (c.keys.commands[0].clone(), c.keys.commands[1].clone())
+    assert git.command == "lazygit" && git.kind == CommandKind.Popup && git.description == "git" && git.width == .Some(.Percent { n: 80 }) && git.height == .Some(.Cells { n: 20 })
+    assert top.kind == CommandKind.Pane && top.width is .None
+    assert c.act(tap('t', CTRL | ALT), false) == Act.Command { n: 1 } && c.whole_keys_of(.Command { n: 1 }) == "ctrl+alt+t / prefix+shift+t"
+    assert keys_config("[[keys.command]]\ncommand = \"x\"\nkey = \"prefix+c\"").keys_of(.NewTab) == ""
+    assert told_keys("[[keys.command]]\ncommand = \"\"\nkey = \"prefix+alt+x\"\n[[keys.command]]\ncommand = \"do\"\ntype = \"plugin_action\"\nkey = \"prefix+alt+p\"").len() == 2
+    assert told_keys("[[keys.command]]\ncommand = \"x\"\nkey = \"prefix+1..9\"").len() == 1
+}
