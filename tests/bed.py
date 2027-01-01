@@ -30,11 +30,11 @@ class Bed:
     def terminals(self):
         return json.loads(self.hc("ls"))["terminals"]
 
-    def start(self, cols=120, rows=34, args=()):
+    def start(self, cols=120, rows=34, args=(), home=None):
         """Starts jane. The one before, if any, is closed."""
         self.leave()
         jane = os.environ.get("JANE", HERE + "/jane")
-        self.app = Screen([CORE, "run", self.root, jane, "--socket", self.socket, *args], cols, rows)
+        self.app = Screen([CORE, "run", self.root, "env", f"HOME={home or self.root}", jane, "--socket", self.socket, *args], cols, rows)
         return self.app
 
     def ready(self, **size):

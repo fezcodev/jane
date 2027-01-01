@@ -63,3 +63,14 @@ def test_the_config_changes_the_keys(t):
     t.see(r"^.{35,50} 3 ")
     t.send("`?")
     t.see("t / ctrl\\+alt\\+t")
+
+
+def test_a_home_behind_a_link_is_still_home(t):
+    import os
+
+    os.makedirs(t.root + "/real/home")
+    os.symlink("real/../real/home", t.root + "/link")
+    t.start(home=t.root + "/link")
+    t.see(r"[$#%]$", 15)
+    t.send("cd -P " + t.root + "/link\r")
+    t.see(r"^ . ~$")

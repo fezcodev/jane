@@ -1,14 +1,24 @@
 /// Names and states of what runs, as the sidebar, the wall and the finder show them.
 namespace jane
 
+/// The last part of a path, or `~` for the home folder.
+fn App.folder_name(a: App, path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    let short = path[0..end].clone()
+    if short == "" || short == a.home || short == a.real_home { return "~" }
+    let last = base_name(short)
+    if last == "" { "/" } else { last }
+}
+
 fn App.space_name(a: App, i: u64) -> str {
     let s = a.slot.doc.spaces[i]
     if s.name != "" { return s.name.clone() }
     for t in s.tabs {
         let terms = terms_in(t.root)
-        if terms.len() > 0 && a.term_at(terms[0]) is .Some(k) && a.terms[k].folder() != "" { return folder_name(a.terms[k].folder(), a.home) }
+        if terms.len() > 0 && a.term_at(terms[0]) is .Some(k) && a.terms[k].folder() != "" { return a.folder_name(a.terms[k].folder()) }
     }
-    folder_name(s.folder, a.home)
+    a.folder_name(s.folder)
 }
 
 fn App.tab_name(a: App, i: u64, j: u64) -> str {

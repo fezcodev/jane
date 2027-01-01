@@ -110,12 +110,3 @@ fn Term.agent(t: Term) -> str {
     if t.app != "" { return if t.app == "claude-code" { "claude" } else { t.app.clone() } }
     if t.live_name != "" { t.live_name.clone() } else { base_name(t.program) }
 }
-
-fn folder_name(path: str, home: str) -> str {
-    let end = path.len()
-    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
-    let short = path[0..end].clone()
-    if short == "" || short == home { return "~" }
-    let last = base_name(short)
-    if last == "" { "/" } else { last }
-}

@@ -80,7 +80,7 @@ def test_wide_characters_and_clusters(t):
 
 def test_a_flood_ends_with_the_right_screen(t):
     t.ready()
-    t.send("seq 1 3000000; echo DO''NE\r")
+    t.send("seq -f %.0f 1 3000000; echo DO''NE\r")
     t.see(r"^.{26}3000000 *[▐▕]?\n.{26}DONE", 60)
 
 
