@@ -6,39 +6,65 @@ const ERROR_NS: u64 = 5_000_000_000
 @derive(Copy, Eq)
 enum Mode { Terminal, Prefix, Navigate, Resize, Copy }
 
+/// Something that needs more than a field or two gets a struct in its own file, and one line here.
 struct App {
+    config: Config
+    /// From the environment.
+    home: str = ""
+
+    // loop.blood
     /// Bytes for hc and for the host terminal, which the main loop sends.
     out: std.bytes.Bytes
     host_out: Vec<u8> = []
+    /// The layout must be worked out again before the next frame.
+    stale: bool = true
+    dirty: bool = true
+    quit: bool = false
+
+    // timers.blood
+    timers: Timers = Timers {}
+
+    // jobs.blood
+    jobs: Jobs = Jobs {}
+
+    // talk.blood
     next_id: u64 = 1
-    next_serial: u64 = 1
     asks: Map<u64, Ask> = Map.new()
     early: Vec<Early> = []
     online: bool = false
     core: str = ""
     automatic: bool = false
+
+    // events.blood
     events_channel: u32 = 0
     events_owed: u64 = 0
     event_text: std.bytes.Bytes
     seq: u64 = 0
     terms_ready: bool = false
     terms: Vec<Term> = []
-    slot: Slot = Slot {}
-    panes: Vec<Pane> = []
-    checking: Vec<str> = []
-    killing: Vec<str> = []
-    places: Map<str, str> = Map.new()
-    seen: Map<str, u64> = Map.new()
-    home: str = ""
-    ids: u64 = 0
 
-    cols: u16 = 80
-    rows: u16 = 24
+    // panes.blood
+    next_serial: u64 = 1
+    panes: Vec<Pane> = []
+    killing: Vec<str> = []
+    /// What the host terminal said about itself. Programs hear it through hc.
     cell_w: u32 = 0
     cell_h: u32 = 0
     fg: str = ""
     bg: str = ""
 
+    // upkeep.blood
+    checking: Vec<str> = []
+    places: Map<str, str> = Map.new()
+    seen: Map<str, u64> = Map.new()
+
+    // git.blood
+    branches: Map<str, Branch> = Map.new()
+
+    // doc.blood and view.blood
+    slot: Slot = Slot {}
+    cols: u16 = 80
+    rows: u16 = 24
     space: str = ""
     space_at: u64 = 0
     tabs: Map<str, str> = Map.new()
@@ -46,39 +72,60 @@ struct App {
     focus: Map<str, str> = Map.new()
     last_pane: str = ""
     zoomed: Vec<str> = []
+    host_focused: bool = true
+    collapsed: bool = false
+    regions: Regions = Regions {}
+    tiles: Tiles = Tiles {}
+
+    // input.blood
+    keys: Keys
     mode: Mode = .Terminal
     nav: str = ""
-    overlay: Overlay = .None
+
+    // mouse.blood
     drag: Drag = .None
-    picked: Picked = Picked {}
+    hits: Vec<Hit> = []
     pressed_ns: u64 = 0
     pressed_x: u16 = 0
     pressed_y: u16 = 0
+
+    // copying.blood
+    picked: Picked = Picked {}
+
+    // overlays.blood
+    overlays: Vec<Overlay> = []
+    /// Where the top one is.
+    window: Box4 = Box4 { x: 0, y: 0, w: 0, h: 0 }
     wall_columns: u64 = 1
-    host_focused: bool = true
-    collapsed: bool = false
+
+    // draw.blood
     error: str = ""
-    error_until: u64 = 0
-    regions: Regions = Regions {}
-    tiles: Tiles = Tiles {}
-    hits: Vec<Hit> = []
-    /// The layout must be worked out again before the next frame.
-    stale: bool = true
-    dirty: bool = true
-    quit: bool = false
-    keys: Keys
+}
+
+fn App.new(move config: Config, home: str) -> App needs { Gh } {
+    App { config: move config, home: home.clone(), out: std.bytes.Bytes.new(), event_text: std.bytes.Bytes.new(), keys: Keys.open() }
+}
+
+/// Gives back what Ghostty holds for it.
+fn App.free(mut a: App) needs { Gh } {
+    for p in mut a.panes {
+        p.vt.free()
+        p.load.free()
+    }
+    a.keys.free()
 }
 
 fn now() -> u64 { std.perf.now_ns() }
 
+/// Shows a problem at the bottom for some seconds.
 fn App.fail_with(mut a: App, why: str) {
     a.error = why.clone()
-    a.error_until = now() + ERROR_NS
+    a.timers.set(.ErrorGone, now() + ERROR_NS)
     a.dirty = true
 }
 
-fn App.fresh(a: App, prefix: str) -> str needs { std.sys.Random } {
-    let _ = a.ids
+/// A new id for something in the layout.
+fn App.fresh(_a: App, prefix: str) -> str needs { std.sys.Random } {
     let bytes = std.sys.Random.bytes(16) catch { std.os.Errno { .. } => [] }
     "$prefix${std.text.to_hex(bytes)}"
 }

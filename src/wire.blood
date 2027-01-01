@@ -1,8 +1,60 @@
-/// The connection to hc.
+/// The connection to hc: how it is made, what goes through, and making it again.
+///
+/// Another way to reach an hc, such as through ssh, is another `Target` that ends up with a file descriptor
+/// which reads and writes hc's stream. Nothing outside this file knows which one it is.
 namespace jane
 
-/// Sends what waits. False when the connection is gone.
-fn send(fd: std.os.Fd, mut out: std.bytes.Bytes) -> bool needs { std.os.Libc } {
+const REDIAL_NS: u64 = 1_000_000_000
+
+enum Target { Socket { path: str } }
+
+/// What came of reading.
+enum Heard { Fine, Gone, Refused { why: str } }
+
+struct Wire {
+    to: Target
+    priv fd: Option<std.os.Fd> = .None
+    priv inbox: std.bytes.Bytes
+    /// hc answered the hello.
+    priv greeted: bool = false
+}
+
+fn Wire.new(move to: Target) -> Wire { Wire { to: move to, inbox: std.bytes.Bytes.new() } }
+
+/// Connects and starts the talk. Returns why it did not work, or nothing.
+fn Wire.dial(mut w: Wire, mut a: App) -> str needs { std.os.Libc } {
+    w.greeted = false
+    w.inbox.clear()
+    match w.to {
+        .Socket { path } => {
+            let fd = std.os.unix_connect_nonblocking(path) catch { std.os.Errno { code } => return "cannot connect to $path (error $code)" }
+            let old = std.mem.replace(mut w.fd, Option.Some(move fd))
+            if move old is .Some(o) { std.os.close_quiet(move o) }
+        }
+    }
+    a.hello()
+    ""
+}
+
+/// What the main loop waits on, or -1.
+fn Wire.raw(w: Wire) -> i32 { if w.fd is .Some(f) { f.borrow().raw_fd() } else { -1 } }
+
+fn Wire.hang_up(mut w: Wire) needs { std.os.Libc } {
+    let old = std.mem.replace(mut w.fd, Option<std.os.Fd>.None)
+    if move old is .Some(f) { std.os.close_quiet(move f) }
+    w.greeted = false
+    w.inbox.clear()
+}
+
+/// Ends it for good.
+fn Wire.close(move w: Wire) needs { std.os.Libc } {
+    let Wire { fd, .. } = w
+    if move fd is .Some(f) { std.os.close_quiet(move f) }
+}
+
+/// Sends as much as goes without waiting. False when the connection is gone.
+fn Wire.send(w: Wire, mut out: std.bytes.Bytes) -> bool needs { std.os.Libc } {
+    let .Some(fd) = w.fd else { return true }
     while out.len() > 0 {
         let n = std.os.send(fd, out.view_of()) catch { std.os.Errno { code } => return code == std.os.EINTR || code == std.os.EAGAIN }
         out.consume(n)
@@ -10,8 +62,25 @@ fn send(fd: std.os.Fd, mut out: std.bytes.Bytes) -> bool needs { std.os.Libc } {
     true
 }
 
-/// Reads what is there. False when the connection is gone.
-fn read_socket(fd: std.os.Fd, mut inbox: std.bytes.Bytes) -> bool needs { std.os.Libc } {
-    let n = inbox.read_from_fd(fd, 262144) catch { std.os.Errno { code } => return code == std.os.EINTR || code == std.os.EAGAIN }
-    n > 0
+/// Reads what is there and gives it to the program.
+fn Wire.read(mut w: Wire, mut a: App) -> Heard needs { Gh, Hooks, std.sys.Random, std.os.Libc } {
+    let .Some(fd) = w.fd else { return .Fine }
+    let n = w.inbox.read_from_fd(fd, 262144) catch { std.os.Errno { code } => return if code == std.os.EINTR || code == std.os.EAGAIN { .Fine } else { .Gone } }
+    if n == 0 { return .Gone }
+    if !w.greeted {
+        let end = std.bytes.find_byte(w.inbox.view_of(), 0, w.inbox.len(), '\n')
+        if end >= w.inbox.len() { return .Fine }
+        let why = a.greeted(w.inbox.view_range(0, end))
+        if why != "" { return .Refused { why } }
+        w.greeted = true
+        w.inbox.consume(end + 1)
+    }
+    if a.receive(mut w.inbox) { .Fine } else { .Gone }
+}
+
+/// The connection broke: everything that hung on it goes, and a new one comes soon.
+fn Wire.broke(mut w: Wire, mut a: App) needs { std.os.Libc } {
+    w.hang_up()
+    a.lost()
+    a.timers.set(.Redial, now() + REDIAL_NS)
 }

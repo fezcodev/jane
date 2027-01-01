@@ -2,6 +2,40 @@
 namespace jane
 
 /// The panes that match what was typed: (pane, label).
+fn App.goto_key(mut a: App, query: str, at: u64, p: Press) {
+    let found = a.goto_rows(query)
+    if p.code == terminal.KEY_ENTER {
+        if at < found.len() { a.show_pane(found[at].0) }
+        return
+    }
+    let down = p.code == terminal.KEY_DOWN || (p.code == 'n' && (p.mods & terminal.MOD_CTRL) != 0)
+    let up = p.code == terminal.KEY_UP || (p.code == 'p' && (p.mods & terminal.MOD_CTRL) != 0)
+    if down { a.open(.Goto { query: query.clone(), at: if at + 1 < found.len() { at + 1 } else { at } }) }
+    else if up { a.open(.Goto { query: query.clone(), at: if at > 0 { at - 1 } else { 0 } }) }
+    else { a.open(.Goto { query: edited(query, p), at: 0 }) }
+}
+
+fn App.draw_goto(mut a: App, mut g: terminal.Grid, query: str, at: u64) -> HostCursor {
+    let look = a.config.theme
+    let inner = a.draw_window(mut g, 80, 20, "go to")
+    let lead = put(mut g, inner.x, inner.y + 1, 2, "> ", on(bold(look.accent), look.panel_bg))
+    let x = put(mut g, lead, inner.y + 1, less(inner.w, 3), query, on(ink(look.text), look.panel_bg))
+    let rows = a.goto_rows(query)
+    let room = less(inner.h, 3).to_u64()
+    let start = if at >= room { at + 1 - room } else { 0 }
+    for i in 0..room {
+        if start + i >= rows.len() { break }
+        let y = inner.y + 3 + i.to_u16()
+        let here = start + i == at
+        let bg = if here { look.active_row_bg } else { look.panel_bg }
+        let row = Box4 { x: inner.x, y, w: inner.w, h: 1 }
+        fill(mut g, row, bg)
+        let _ = put(mut g, inner.x + 1, y, less(inner.w, 1), rows[start + i].1, on(ink(if here { look.text } else { look.subtext0 }), bg))
+        a.hit(row, .Pane { id: rows[start + i].0.clone() })
+    }
+    HostCursor { x, y: inner.y + 1, shown: true, shape: .BarBlink }
+}
+
 fn App.goto_rows(a: App, query: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     let want = std.text.ascii_lower_str(query)

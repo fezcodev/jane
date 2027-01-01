@@ -5,10 +5,6 @@ const ADOPT_AFTER_MS: u64 = 2000
 
 /// Four times a second: terminals that came or went without this program, and labels for others.
 fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
-    if a.error != "" && now() >= a.error_until {
-        a.error = ""
-        a.dirty = true
-    }
     // Scrollback that nobody reads takes less room.
     for p in a.panes { let _ = p.vt.compress() }
     if !a.online || !a.terms_ready || !a.slot.ready { return }
@@ -36,6 +32,7 @@ fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
     }
     a.tell_places()
     a.tell_seen()
+    a.ask_branches()
 }
 
 fn App.tell_places(mut a: App) {
@@ -59,7 +56,7 @@ fn App.tell_places(mut a: App) {
 
 /// A finished agent in the focused pane counts as seen.
 fn App.tell_seen(mut a: App) {
-    if !a.host_focused || !(a.overlay is .None) { return }
+    if !a.host_focused || a.covered() { return }
     let address = a.focused()
     let .Some(i) = a.term_at(address) else { return }
     let (turn, seen) = (a.terms[i].turn, a.terms[i].seen)

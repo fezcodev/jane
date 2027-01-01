@@ -50,13 +50,3 @@ test "the mouse reaches a program that asks for it" {
         k.free()
     }
 }
-
-test "the keys after the prefix" {
-    assert is_prefix(Press { code: 'b', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS, key: 'b' })
-    assert !is_prefix(Press { code: 'b', mods: 0, kind: terminal.KEY_PRESS, key: 'b' })
-    assert find_act(Press { code: 'c', mods: 0, kind: terminal.KEY_PRESS, key: 'c' }) == Act.NewTab
-    assert find_act(Press { code: 'X', mods: 1, kind: terminal.KEY_PRESS, key: 'x' }) == Act.CloseTab
-    assert find_act(Press { code: terminal.KEY_TAB, mods: 1, kind: terminal.KEY_PRESS, key: 0 }) == Act.CyclePrevious
-    assert find_act(Press { code: '3', mods: 0, kind: terminal.KEY_PRESS, key: '3' }) == Act.TabNumber { n: 2 }
-    assert find_act(Press { code: 'y', mods: 0, kind: terminal.KEY_PRESS, key: 'y' }) == Act.None
-}

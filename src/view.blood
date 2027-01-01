@@ -130,7 +130,7 @@ fn App.show_space(mut a: App, id: str) {
     a.dirty = true
 }
 
-fn App.sidebar_width(a: App) -> u16 { if a.collapsed { COMPACT } else if a.cols <= 64 { 0 } else { SIDEBAR } }
+fn App.sidebar_width(a: App) -> u16 { if a.collapsed { COMPACT } else if a.cols <= 64 { 0 } else { a.config.sidebar } }
 
 /// Works out where everything goes, tells hc the new sizes, and attaches what is not attached yet.
 fn App.relayout(mut a: App) needs { Gh, Hooks } {

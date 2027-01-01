@@ -2,6 +2,7 @@
 namespace jane
 
 fn App.draw_tabs(mut a: App, mut g: terminal.Grid) {
+    let look = a.config.theme
     if a.space == "" { return }
     let bar = a.regions.tabs
     let names: Vec<str> = []
@@ -28,8 +29,8 @@ fn App.draw_tabs(mut a: App, mut g: terminal.Grid) {
         if w == 0 { break }
         let area = Box4 { x, y: bar.y, w, h: 1 }
         let named = a.slot.doc.spaces[a.space_at].tabs[j].name != ""
-        let style = if j == a.tab_at { if named { badge(ACCENT) } else { terminal.style_fg_bg(SURFACE_DIM, ACCENT) } }
-            else { terminal.style_fg_bg(if named { OVERLAY1 } else { OVERLAY0 }, SURFACE0) }
+        let style = if j == a.tab_at { if named { look.badge(look.accent) } else { terminal.style_fg_bg(look.surface_dim, look.accent) } }
+            else { terminal.style_fg_bg(if named { look.overlay1 } else { look.overlay0 }, look.surface0) }
         fill(mut g, area, style.bg)
         let pad = less(w, width_of(names[j])) / 2
         let _ = put(mut g, x + pad, bar.y, less(w, pad), names[j], style)
@@ -38,7 +39,7 @@ fn App.draw_tabs(mut a: App, mut g: terminal.Grid) {
     }
     if x + 3 <= bar.right() + 1 {
         let at = std.num.min<u16>(x, less(bar.right(), 3))
-        let _ = put(mut g, at + 1, bar.y, 1, "+", ink(OVERLAY1))
+        let _ = put(mut g, at + 1, bar.y, 1, "+", ink(look.overlay1))
         a.hit(Box4 { x: at, y: bar.y, w: 3, h: 1 }, .NewTab)
     }
 }

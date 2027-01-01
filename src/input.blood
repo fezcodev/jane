@@ -19,7 +19,7 @@ fn App.host_event(mut a: App, ev: terminal.Event) needs { Gh, std.sys.Random } {
 
 fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
     if p.kind == terminal.KEY_RELEASE {
-        if a.mode == Mode.Terminal && a.overlay is .None && types_text(p.code) == false { a.forward(p) }
+        if a.mode == Mode.Terminal && !a.covered() && types_text(p.code) == false { a.forward(p) }
         return
     }
     // Shift, ctrl and such on their own.
@@ -28,24 +28,25 @@ fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
         a.error = ""
         a.dirty = true
     }
-    if !(a.overlay is .None) {
+    if a.covered() {
         a.overlay_key(p)
         a.dirty = true
         return
     }
     match a.mode {
         .Terminal => {
-            if is_prefix(p) {
+            if a.config.is_prefix(p) {
                 a.mode = .Prefix
                 a.dirty = true
                 return
             }
-            a.forward(p)
+            let act = a.config.act(p, false)
+            if act != Act.None { a.run(act) } else { a.forward(p) }
         }
         .Prefix => {
             a.mode = .Terminal
             a.dirty = true
-            if is_prefix(p) { a.forward(p) } else if p.code != terminal.KEY_ESCAPE { a.run(find_act(p)) }
+            if a.config.is_prefix(p) { a.forward(p) } else if p.code != terminal.KEY_ESCAPE { a.run(a.config.act(p, true)) }
         }
         .Navigate => a.navigate_key(p)
         .Resize => a.resize_key(p)
@@ -71,7 +72,9 @@ fn App.forward(mut a: App, p: Press) needs { Gh } {
 }
 
 fn App.paste(mut a: App, text: [u8]) needs { Gh, std.sys.Random } {
-    if a.overlay is .Rename { .. } || a.overlay is .Goto { .. } {
+    if a.covered() {
+        // Only a window with a field takes text.
+        if !a.has_field() { return }
         let s = std.text.from_utf8_lossy(text)
         for c in s.chars() { if types_text(scalar(c)) { a.overlay_key(Press { code: scalar(c), mods: 0, kind: terminal.KEY_PRESS, key: 0 }) } }
         a.dirty = true
@@ -96,7 +99,7 @@ fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
     if p.code == terminal.KEY_TAB { a.step_pane(if (p.mods & 1) != 0 { -1 } else { 1 }); return }
     a.mode = .Terminal
     if p.code == terminal.KEY_ENTER && n > 0 { a.show_space(a.nav.clone()); return }
-    if p.code != terminal.KEY_ESCAPE && !is_prefix(p) { a.run(find_act(p)) }
+    if p.code != terminal.KEY_ESCAPE && !a.config.is_prefix(p) { a.run(a.config.act(p, true)) }
 }
 
 fn App.resize_key(mut a: App, p: Press) needs { Gh } {

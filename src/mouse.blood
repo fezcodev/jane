@@ -10,23 +10,15 @@ enum Drag {
 }
 
 /// Something on the screen that a click does.
-enum Click { Tab { id: str }, Space { id: str }, Pane { id: str }, NewTab, NewSpace, Help, Sidebar }
+enum Click { Tab { id: str }, Space { id: str }, Pane { id: str }, NewTab, NewSpace, Help, Sidebar, Close }
 
 struct Hit { area: Box4, click: Click }
 
 fn App.hit(mut a: App, area: Box4, move click: Click) { a.hits.push(Hit { area, click: move click }) }
 
 fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {
-    if !(a.overlay is .None) {
-        if kind == terminal.MOUSE_PRESS {
-            let wall = a.overlay is .Wall { .. }
-            a.overlay = .None
-            a.dirty = true
-            if wall && a.hits.find_index({ h => h.area.has(x, y) }) is .Some(h) {
-                let what = a.hits[h].click.clone()
-                if move what is .Pane { id } { a.show_pane(id) }
-            }
-        }
+    if a.covered() {
+        a.overlay_mouse(kind, x, y)
         return
     }
     if kind == terminal.MOUSE_DRAG || kind == terminal.MOUSE_RELEASE {
@@ -81,7 +73,10 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
     }
     let .Some(h) = a.hits.find_index({ h => h.area.has(x, y) }) else { return }
     a.dirty = true
-    let what = a.hits[h].click.clone()
+    a.click(a.hits[h].click.clone())
+}
+
+fn App.click(mut a: App, move what: Click) needs { Gh, std.sys.Random } {
     match what {
         .Tab { id } => a.show_tab(id)
         .Space { id } => a.show_space(id)
@@ -89,6 +84,7 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
         .NewTab => a.new_tab()
         .NewSpace => a.new_space(a.new_folder(), [])
         .Help => a.run(.Help)
+        .Close => ()
         .Sidebar => a.run(.Sidebar)
     }
 }

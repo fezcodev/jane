@@ -1,0 +1,111 @@
+/// The settings. Everything reads them from `App.config`; nothing else reads the file.
+namespace jane
+
+struct Config {
+    theme: Theme
+    prefix: Chord
+    binds: Vec<Bind>
+    /// How wide the sidebar is when it is open.
+    sidebar: u16 = 26
+    /// What is wrong in the file, in the words that the user sees.
+    problems: Vec<str> = []
+}
+
+fn Config.standard() -> Config {
+    let c = Config { theme: Theme.terminal(), prefix: Chord { code: 'b', mods: terminal.MOD_CTRL }, binds: [] }
+    c.bind_rest([])
+    c
+}
+
+/// Where the file is, unless `--config` names another.
+fn config_path(home: str) -> str needs { std.sys.Env } { "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"}/jane/config.toml" }
+
+/// Reads the file. Without one, or where it makes no sense, the defaults count.
+fn Config.load(path: str) -> Config needs { std.sys.Fs } {
+    let text = std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind, .. } => {
+            let c = Config.standard()
+            if kind != std.sys.IoKind.NotFound { c.problems.push("cannot read $path") }
+            return c
+        }
+    }
+    Config.read(text)
+}
+
+fn Config.read(text: [u8]) -> Config {
+    let c = Config.standard()
+    let v = toml.parse_bytes(text) catch {
+        toml.Error { line, msg, .. } => {
+            c.problems.push("config line $line: $msg")
+            return c
+        }
+    }
+    let toml.Value.Table { entries } = v else { return c }
+    for e in entries {
+        match e.key {
+            "theme" => c.read_theme(e.value)
+            "keys" => c.read_keys(e.value)
+            "ui" => c.read_ui(e.value)
+            _ => c.problems.push("config: jane does not know [${e.key}]")
+        }
+    }
+    c
+}
+
+priv fn Config.read_theme(mut c: Config, v: toml.Value) {
+    if v.get_str("name") is .Some(name) {
+        if Theme.named(name) is .Some(t) { c.theme = t } else { c.problems.push("config: there is no theme $name") }
+    }
+    if v.get_table("custom") is .Some(custom) && custom is .Table { entries } {
+        for e in entries {
+            let .Str { v: text } = e.value else { c.problems.push("config: theme.custom.${e.key} must be a text"); continue }
+            let .Some(color) = read_color(text) else { c.problems.push("config: $text is no color"); continue }
+            if !c.theme.set(e.key, color) { c.problems.push("config: there is no color ${e.key}") }
+        }
+    }
+}
+
+priv fn Config.read_ui(mut c: Config, v: toml.Value) {
+    if v.get_int("sidebar_width") is .Some(n) { c.sidebar = std.num.min<i64>(std.num.max<i64>(n, 18), 60).to_u16() }
+}
+
+/// What the user binds comes first; a default that wants the same key gives way.
+priv fn Config.read_keys(mut c: Config, v: toml.Value) {
+    let .Table { entries } = v else { return }
+    let all = all_known()
+    let set: Vec<str> = []
+    c.binds.clear()
+    for e in entries {
+        let keys: Vec<str> = []
+        match e.value {
+            .Str { v: one } => keys.push(one.clone())
+            .Array { items } => { for x in items { if x is .Str { v: one } { keys.push(one.clone()) } } }
+            _ => { c.problems.push("config: keys.${e.key} must be a text or a list of texts"); continue }
+        }
+        if e.key == "prefix" {
+            if keys.len() == 1 && Chord.read(keys[0]) is .Some(chord) && !chord.prefixed { c.prefix = chord } else { c.problems.push("config: keys.prefix must be one key") }
+            continue
+        }
+        let .Some(i) = all.find_index({ k => k.name == e.key }) else { c.problems.push("config: there is no action ${e.key}"); continue }
+        set.push(e.key.clone())
+        for k in keys {
+            if read_binds(all[i].act, k) is .Some(made) { for b in made { c.bind(b, e.key) } } else { c.problems.push("config: keys.${e.key} cannot be $k") }
+        }
+    }
+    c.bind_rest(set)
+}
+
+priv fn Config.bind(mut c: Config, b: Bind, name: str) {
+    if c.binds.any({ x => x.chord == b.chord }) { c.problems.push("config: keys.$name wants ${b.chord.label()}, which is taken") } else { c.binds.push(b) }
+}
+
+/// Gives every action that is not in `set` its default keys, as far as they are free.
+priv fn Config.bind_rest(mut c: Config, set: [str]) {
+    for k in all_known() {
+        if has(set, k.name) { continue }
+        for b in read_binds(k.act, k.keys) ?? [] {
+            let free = !c.binds.any({ x => x.chord == b.chord }) && !(b.chord.code == c.prefix.code && b.chord.mods == c.prefix.mods)
+            if free { c.binds.push(b) }
+        }
+    }
+}

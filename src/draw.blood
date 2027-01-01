@@ -12,34 +12,34 @@ fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs 
     if a.regions.tabs.h > 0 { a.draw_tabs(mut g) }
     let cursor = a.draw_panes(mut g, mut l)
     a.draw_bar(mut g)
-    let over = if a.overlay is .Wall { at } { a.draw_wall(mut g, mut l, at) } else { a.draw_overlay(mut g) }
-    if a.overlay is .None { cursor } else { over }
+    if a.covered() { a.draw_overlays(mut g, mut l) } else { cursor }
 }
 
 fn App.draw_bar(mut a: App, mut g: terminal.Grid) {
+    let look = a.config.theme
     let error = if a.online { a.error.clone() } else { "the connection to hc is gone; trying again" }
     if a.mode == Mode.Terminal && error == "" { return }
     let s = a.regions.surface
     if s.h == 0 { return }
     let bar = Box4 { x: s.x, y: s.bottom() - 1, w: s.w, h: 1 }
-    fill(mut g, bar, NONE)
+    fill(mut g, bar, terminal.Color.Default)
     if error != "" {
-        let x = put(mut g, bar.x, bar.y, bar.w, " ERROR ", badge(ACCENT))
-        let _ = put(mut g, x + 1, bar.y, less(bar.right(), x + 1), error, ink(OVERLAY0))
+        let x = put(mut g, bar.x, bar.y, bar.w, " ERROR ", look.badge(look.accent))
+        let _ = put(mut g, x + 1, bar.y, less(bar.right(), x + 1), error, ink(look.overlay0))
         return
     }
     let parts: Vec<(str, str)> = match a.mode {
         .Terminal => []
-        .Prefix => [("", " PREFIX "), ("esc", "cancel"), ("ctrl+b", "send prefix"), ("w", "workspace nav"), ("?", "keybinds")]
-        .Navigate => [("", " NAVIGATE "), ("esc", "back"), ("↑/↓", "workspace"), ("enter", "go"), ("tab", "pane"), ("?", "keybinds")]
+        .Prefix => [("", " PREFIX "), ("esc", "cancel"), (a.config.prefix.label(), "send prefix"), (a.config.keys_of(.Navigate), "workspace nav"), (a.config.keys_of(.Help), "keybinds")]
+        .Navigate => [("", " NAVIGATE "), ("esc", "back"), ("↑/↓", "workspace"), ("enter", "go"), ("tab", "pane"), (a.config.keys_of(.Help), "keybinds")]
         .Resize => [("", " RESIZE "), ("h/l", "width"), ("j/k", "height"), ("esc", "done")]
         .Copy => [("", " COPY "), ("h/j/k/l 0 $ g G ^u ^d", "move"), ("v/space", if a.picked.active { "selecting" } else { "select" }), ("y/enter", "copy"), ("q", "exit")]
     }
     let x = bar.x
     for p in parts {
-        if p.0 == "" { x = put(mut g, x, bar.y, less(bar.right(), x), p.1, badge(if a.mode == Mode.Resize { MAUVE } else { ACCENT })) + 1 } else {
-            x = put(mut g, x, bar.y, less(bar.right(), x), p.0, bold(ACCENT)) + 1
-            x = put(mut g, x, bar.y, less(bar.right(), x), p.1, ink(OVERLAY0)) + 2
+        if p.0 == "" { x = put(mut g, x, bar.y, less(bar.right(), x), p.1, look.badge(if a.mode == Mode.Resize { look.mauve } else { look.accent })) + 1 } else {
+            x = put(mut g, x, bar.y, less(bar.right(), x), p.0, bold(look.accent)) + 1
+            x = put(mut g, x, bar.y, less(bar.right(), x), p.1, ink(look.overlay0)) + 2
         }
     }
 }

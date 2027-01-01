@@ -67,6 +67,13 @@ fn App.close(mut a: App, move e: Edit, terms: Vec<str>) needs { Gh, std.sys.Rand
     if last { a.new_space(a.home.clone(), []) }
 }
 
+fn App.close_space(mut a: App, space: str) needs { Gh, std.sys.Random } {
+    let .Some(i) = a.slot.doc.space_index(space) else { return }
+    let terms: Vec<str> = []
+    for t in a.slot.doc.spaces[i].tabs { for x in terms_in(t.root) { terms.push(x.clone()) } }
+    a.close(.CloseSpace { space: space.clone() }, terms)
+}
+
 fn terms_in(n: Node) -> Vec<str> {
     let panes: Vec<(str, str)> = []
     n.panes(mut panes)

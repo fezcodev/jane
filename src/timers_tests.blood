@@ -1,0 +1,16 @@
+namespace jane
+
+test "timers come due in order, and setting one again moves it" {
+    let t = Timers {}
+    assert t.next(99) == 99
+    t.set(.Tick, 20)
+    t.set(.Redial, 10)
+    t.set(.ErrorGone, 30)
+    t.set(.Tick, 5)
+    assert t.next(99) == 5
+    assert t.take(4).len() == 0
+    let due = t.take(10)
+    assert due.len() == 2 && due[0] == Due.Tick && due[1] == Due.Redial
+    t.stop(.ErrorGone)
+    assert t.next(99) == 99
+}

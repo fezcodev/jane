@@ -129,3 +129,33 @@ def test_the_wall_shows_every_terminal(t):
     t.send("k\x1b[D\r")
     t.gone("SECOND")
     t.see("FIRST")
+
+
+def test_help_opens_over_the_wall_and_gives_it_back(t):
+    t.ready()
+    t.act("a")
+    t.see(r"^.{26}┌ . ~ / 1")
+    t.send("?")
+    t.see("keybinds")
+    t.send("\x1b")
+    t.gone("keybinds")
+    t.see(r"^.{26}┌ . ~ / 1")
+    t.send("\x1b")
+    t.gone(r"^.{26}┌ . ~ / 1")
+
+
+def test_a_click_beside_a_window_closes_it_and_one_on_a_row_goes_there(t):
+    t.ready()
+    t.send("echo FI''RST\r")
+    t.act("c")
+    t.gone("FIRST")
+    t.act("g")
+    t.see("go to")
+    t.click(1, 30)
+    t.gone("go to")
+    t.act("g")
+    t.see("go to")
+    x, y = t.find("~ / 1")
+    t.click(x, y)
+    t.see("FIRST")
+    t.gone("go to")

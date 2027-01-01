@@ -1,0 +1,55 @@
+/// What is due later. The main loop sleeps until the next of them.
+///
+/// Something new that comes back or ends by itself needs a variant in `Due`, its line in `App.due`, and a `set`
+/// that starts it. Setting one again moves it. There is no list of repeating timers: one that repeats sets itself.
+namespace jane
+
+const TICK_NS: u64 = 250_000_000
+
+@derive(Copy, Eq)
+enum Due { Tick, ErrorGone, Redial }
+
+@derive(Copy)
+priv struct Timer { what: Due, at: u64 }
+
+struct Timers { priv list: Vec<Timer> = [] }
+
+fn Timers.set(mut t: Timers, what: Due, at: u64) {
+    t.stop(what)
+    t.list.push(Timer { what, at })
+}
+
+fn Timers.stop(mut t: Timers, what: Due) { t.list.retain { x => x.what != what } }
+
+/// When the next one is due, or `none`.
+fn Timers.next(t: Timers, none: u64) -> u64 {
+    let out = none
+    for x in t.list { out = std.num.min<u64>(out, x.at) }
+    out
+}
+
+/// Takes those that are due, the oldest first.
+fn Timers.take(mut t: Timers, at: u64) -> Vec<Due> {
+    let due: Vec<Timer> = []
+    for x in t.list { if x.at <= at { due.push(x) } }
+    if due.len() == 0 { return [] }
+    t.list.retain { x => x.at > at }
+    due.sort_by { (x: Timer, y: Timer) -> Ordering => x.at.cmp(y.at) }
+    let out: Vec<Due> = []
+    for x in due { out.push(x.what) }
+    out
+}
+
+fn App.due(mut a: App, mut w: Wire, what: Due) needs { Gh, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    match what {
+        .Tick => {
+            a.timers.set(.Tick, now() + TICK_NS)
+            a.tick()
+        }
+        .ErrorGone => {
+            a.error = ""
+            a.dirty = true
+        }
+        .Redial => { if w.dial(mut a) != "" { a.timers.set(.Redial, now() + REDIAL_NS) } }
+    }
+}

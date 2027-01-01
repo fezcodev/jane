@@ -1,14 +1,49 @@
-/// The window that lists the keys.
+/// The window that lists the keys, as they are bound now.
 namespace jane
 
-/// The lines of the help window: a heading when the key is empty. The keys follow the prefix.
-fn help_lines() -> Vec<(str, str)> {
-    [
-        ("", "after ctrl+b"), ("?", "this help"), ("q", "leave (the terminals keep running)"), ("a", "all terminals at once, live"), ("g", "go to a pane"), ("b", "narrow or wide sidebar"), ("ctrl+b", "type a ctrl+b")
-        ("", "workspaces"), ("w", "pick a workspace"), ("shift+n", "new workspace"), ("shift+w", "rename workspace"), ("shift+d", "close workspace")
-        ("", "tabs"), ("c", "new tab"), ("shift+t", "rename tab"), ("n / p", "next or previous tab"), ("1..9", "go to tab"), ("shift+x", "close tab")
-        ("", "panes"), ("v", "split to the right"), ("minus", "split below"), ("x", "close pane"), ("h/j/k/l", "focus another pane")
-        ("shift+h/j/k/l", "swap with another pane"), ("tab / shift+tab", "next or previous pane"), ("z", "zoom"), ("r", "resize"), ("[", "copy mode"), ("shift+p", "name the pane")
-        ("", "mouse"), ("drag", "select and copy, or move a border"), ("wheel", "scroll back"), ("double click", "copy a word")
-    ]
+/// The lines: a heading when the key is empty.
+fn App.help_lines(a: App) -> Vec<(str, str)> {
+    let prefix = a.config.prefix.label()
+    let out: Vec<(str, str)> = [("", "after $prefix"), (prefix, "type a $prefix")]
+    let group = "general"
+    for k in all_known() {
+        let keys = a.config.keys_of(k.act)
+        if keys == "" { continue }
+        if k.group != group {
+            group = k.group.clone()
+            out.push(("", group.clone()))
+        }
+        out.push((keys, k.says.clone()))
+    }
+    for x in [("", "mouse"), ("drag", "select and copy, or move a border"), ("wheel", "scroll back"), ("double click", "copy a word")] { out.push((x.0.clone(), x.1.clone())) }
+    out
+}
+
+fn App.help_key(mut a: App, top: u64, p: Press) {
+    let to = if p.code == 'j' || p.code == terminal.KEY_DOWN { top + 1 }
+        else if p.code == 'k' || p.code == terminal.KEY_UP { if top > 0 { top - 1 } else { 0 } }
+        else if p.code == terminal.KEY_PAGE_DOWN { top + 8 }
+        else if p.code == terminal.KEY_PAGE_UP { if top > 8 { top - 8 } else { 0 } }
+        else if p.code == terminal.KEY_ENTER || p.code == 'q' { return }
+        else { top }
+    let n = a.help_lines().len()
+    a.open(.Help { top: std.num.min<u64>(to, if n > 0 { n - 1 } else { 0 }) })
+}
+
+fn App.draw_help(mut a: App, mut g: terminal.Grid, top: u64) -> HostCursor {
+    let look = a.config.theme
+    let inner = a.draw_window(mut g, 76, 26, "keybinds")
+    let lines = a.help_lines()
+    let room = less(inner.h, 2).to_u64()
+    let start = std.num.min<u64>(top, if lines.len() > room { lines.len() - room } else { 0 })
+    for i in 0..room {
+        if start + i >= lines.len() { break }
+        let y = inner.y + 2 + i.to_u16()
+        let line = lines[start + i]
+        if line.0 == "" { let _ = put(mut g, inner.x + 1, y, less(inner.w, 1), line.1, on(bold(look.accent), look.panel_bg)) } else {
+            let _ = put(mut g, inner.x + 1, y, std.num.min<u16>(20, less(inner.w, 1)), line.0, on(bold(look.mauve), look.panel_bg))
+            let _ = put(mut g, inner.x + 22, y, less(inner.w, 22), line.1, on(ink(look.text), look.panel_bg))
+        }
+    }
+    HostCursor {}
 }

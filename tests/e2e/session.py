@@ -1,4 +1,4 @@
-"""jane and its core: agents, leaving, and a core that goes away."""
+"""jane and its core: agents, leaving, settings, and a core that goes away."""
 from bed import Failed
 
 
@@ -40,3 +40,26 @@ def test_a_layout_made_elsewhere_shows(t):
     if t.app.ended:
         raise Failed("jane ended")
     t.see(r"ready>")
+
+
+def test_the_sidebar_shows_the_git_branch(t):
+    t.ready()
+    t.send("git init -q -b some-branch work && cd work\r")
+    t.see(r"^   some-branch", 15)
+
+
+def test_the_config_changes_the_keys(t):
+    import os
+
+    os.makedirs(t.root + "/config/jane")
+    with open(t.root + "/config/jane/config.toml", "w") as f:
+        f.write('[keys]\nprefix = "backtick"\nnew_tab = ["prefix+t", "ctrl+alt+t"]\nfly = "prefix+f"\n')
+    t.start()
+    t.see("there is no action fly")
+    t.see(r"[$#%]$", 15)
+    t.send("`t")
+    t.see(r"^.{27,40} 2 ")
+    t.send("\x1b\x14")
+    t.see(r"^.{35,50} 3 ")
+    t.send("`?")
+    t.see("t / ctrl\\+alt\\+t")

@@ -2,11 +2,12 @@
 namespace jane
 
 fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs { Gh } {
+    let look = a.config.theme
     let cursor = HostCursor {}
     let s = a.regions.surface
     if a.tiles.tiles.len() == 0 {
-        let note = if !a.online { "no connection to hc; trying again" } else if !a.slot.ready { "loading the layout" } else { "ctrl+b shift+n  new workspace" }
-        let _ = put(mut g, s.x + less(s.w, width_of(note)) / 2, s.y + s.h / 2, s.w, note, ink(OVERLAY0))
+        let note = if !a.online { "no connection to hc; trying again" } else if !a.slot.ready { "loading the layout" } else { "${a.config.prefix.label()} ${a.config.keys_of(.NewSpace)}  new workspace" }
+        let _ = put(mut g, s.x + less(s.w, width_of(note)) / 2, s.y + s.h / 2, s.w, note, ink(look.overlay0))
         return cursor
     }
     let focused = a.pane()
@@ -15,26 +16,26 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor 
         let x = a.tiles.tiles[t].clone()
         let here = x.id == focused
         if many && x.rect.w > 1 && x.rect.h > 1 {
-            let _ = frame(mut g, x.rect, ink(if here { ACCENT } else { OVERLAY0 }))
+            let _ = frame(mut g, x.rect, ink(if here { look.accent } else { look.overlay0 }))
             let label = if x.title != "" { x.title.clone() } else if a.term_at(x.term) is .Some(k) { a.terms[k].agent() } else { "" }
             if label != "" && x.rect.w > 4 {
-                let _ = put(mut g, x.rect.x + 1, x.rect.y, x.rect.w - 2, " $label ", if here { bold(ACCENT) } else { ink(OVERLAY0) })
+                let _ = put(mut g, x.rect.x + 1, x.rect.y, x.rect.w - 2, " $label ", if here { bold(look.accent) } else { ink(look.overlay0) })
             }
         }
         let .Some(i) = a.pane_at(x.term) else {
-            let _ = put(mut g, x.content.x, x.content.y, x.content.w, if x.term == "" { "layout block" } else { "waiting for the terminal" }, ink(OVERLAY0))
+            let _ = put(mut g, x.content.x, x.content.y, x.content.w, if x.term == "" { "layout block" } else { "waiting for the terminal" }, ink(look.overlay0))
             continue
         }
         if !a.panes[i].vt.is_open() || x.content.w == 0 || x.content.h == 0 { continue }
-        let c = a.panes[i].vt.draw(mut g, x.content.area(), mut l, badge(ACCENT), 0)
+        let c = a.panes[i].vt.draw(mut g, x.content.area(), mut l, look.badge(look.accent), 0)
         if a.panes[i].link == Link.Ended {
-            let _ = put(mut g, x.content.x, x.content.bottom() - 1, x.content.w, "[${if a.panes[i].why == "" { "ended" } else { a.panes[i].why.clone() }}]", ink(RED))
+            let _ = put(mut g, x.content.x, x.content.bottom() - 1, x.content.w, "[${if a.panes[i].why == "" { "ended" } else { a.panes[i].why.clone() }}]", ink(look.red))
         }
         let bar = a.panes[i].vt.bar()
-        if x.gutter { draw_scrollbar(mut g, Box4 { x: x.content.right(), y: x.content.y, w: 1, h: x.content.h }, bar, here) }
+        if x.gutter { draw_scrollbar(mut g, look, Box4 { x: x.content.right(), y: x.content.y, w: 1, h: x.content.h }, bar, here) }
         if a.mode == Mode.Copy && a.picked.address == x.term {
             if a.picked.y >= bar.offset && a.picked.y < bar.offset + x.content.h.to_u64() {
-                recolor(mut g, x.content.x + a.picked.x, x.content.y + (a.picked.y - bar.offset).to_u16(), badge(ACCENT))
+                recolor(mut g, x.content.x + a.picked.x, x.content.y + (a.picked.y - bar.offset).to_u16(), look.badge(look.accent))
             }
         } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() {
             cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }
@@ -49,7 +50,7 @@ fn cursor_shape(c: VtCursor) -> terminal.CursorShape {
     else { if c.blink { .BlockBlink } else { .Block } }
 }
 
-fn draw_scrollbar(mut g: terminal.Grid, track: Box4, bar: Scrollbar, focused: bool) {
+fn draw_scrollbar(mut g: terminal.Grid, look: Theme, track: Box4, bar: Scrollbar, focused: bool) {
     let most = bar.most()
     if most == 0 || track.h == 0 { return }
     let h = track.h.to_u64()
@@ -58,6 +59,6 @@ fn draw_scrollbar(mut g: terminal.Grid, track: Box4, bar: Scrollbar, focused: bo
     let top = (bar.offset * (h - len) + most / 2) / most
     for i in 0..h {
         let in_thumb = i >= top && i < top + len
-        let _ = put(mut g, track.x, track.y + i.to_u16(), 1, if in_thumb && focused { "▐" } else { "▕" }, ink(if in_thumb { if focused { OVERLAY1 } else { OVERLAY0 } } else if focused { OVERLAY0 } else { SURFACE_DIM }))
+        let _ = put(mut g, track.x, track.y + i.to_u16(), 1, if in_thumb && focused { "▐" } else { "▕" }, ink(if in_thumb { if focused { look.overlay1 } else { look.overlay0 } } else if focused { look.overlay0 } else { look.surface_dim }))
     }
 }

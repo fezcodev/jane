@@ -1,24 +1,27 @@
 /// The program: its arguments.
 namespace jane
 
+const USAGE: str = "usage: jane --socket PATH [--config FILE]"
+
 pub fn main() -> u8 {
-    provide { Gh, Hooks, std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } { start() }
+    provide { Gh, Hooks, std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks = std.tasks.PoolTasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } { start() }
 }
 
 fn say(text: str) needs { std.os.Libc } { std.os.write_stderr(std.bytes.of_str("jane: $text\n")) }
 
-fn start() -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
-    let socket = ""
+priv fn start() -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? "/"
+    let (socket, file) = ("", config_path(home))
     let args = std.os.args()
     let i: u64 = 0
     while i < args.len() {
-        if args[i] == "--socket" && i + 1 < args.len() {
-            socket = args[i + 1].clone()
-            i += 2
-        } else {
-            say("usage: jane --socket PATH")
+        if args[i] == "--socket" && i + 1 < args.len() { socket = args[i + 1].clone() }
+        else if args[i] == "--config" && i + 1 < args.len() { file = args[i + 1].clone() }
+        else {
+            say(USAGE)
             return if args[i] is "-h" | "--help" { 0 } else { 2 }
         }
+        i += 2
     }
     if socket == "" {
         say("name the socket of an hc core with --socket PATH")
@@ -28,6 +31,13 @@ fn start() -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Clock, std.sys.Random, 
         say("this terminal belongs to that same hc; it would show itself in itself")
         return 2
     }
-    let a = App { out: std.bytes.Bytes.new(), event_text: std.bytes.Bytes.new(), home: std.sys.Env.var_non_empty("HOME") ?? "/", keys: Keys.open() }
-    run(mut a, socket)
+    let a = App.new(Config.load(file), home)
+    if a.config.problems.len() > 0 { a.fail_with(a.config.problems[0].clone()) }
+    let w = Wire.new(.Socket { path: socket })
+    let why = w.dial(mut a)
+    let code: u8 = 1
+    if why == "" { code = run(mut a, mut w) } else { say(why) }
+    w.close()
+    a.free()
+    code
 }
