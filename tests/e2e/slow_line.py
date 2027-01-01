@@ -18,7 +18,7 @@ def test_keys_for_another_terminal_pass_a_long_paste(t):
     t.send("stty -echo; head -n 25000 > pasted; stty echo; echo all-$((40+2))\r")
     t.wait(0.5)
     t.act("c")
-    t.until("two terminals", lambda: len(t.terminals()) == 2)
+    t.see(r"^.{26}.*[$#%]$")
     t.send("PS1='other> '; clear\r")
     t.see(r"^.{26}other>")
     t.act("1")
