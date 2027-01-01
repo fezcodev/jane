@@ -106,13 +106,13 @@ fn App.ask_git(mut a: App) {
 priv fn Checkout.is_due(c: Checkout, at: u64, every: u64) -> bool { !c.asked && (c.read_ns == 0 || at >= c.read_ns + every) }
 
 /// What hc's answer to `machine.exec` says that the program printed.
-fn printed(r: std.json.Value) -> str { std.text.from_utf8_lossy(std.enc.base64_decode_vec(std.bytes.of_str(text_of(r, "stdout")), .Standard) ?? []) }
+fn exec_out(r: std.json.Value) -> str { std.text.from_utf8_lossy(std.enc.base64_decode_vec(std.bytes.of_str(text_of(r, "stdout")), .Standard) ?? []) }
 
 fn App.got_git(mut a: App, machine: str, folders: Vec<str>, slow: bool, r: std.json.Value) {
     let at = now()
     let late = flag_of(r, "timed_out")
     let quick = num_of(r, "ms") < GIT_QUICK_S * 1000
-    let read = read_git(printed(r), folders.len())
+    let read = read_git(exec_out(r), folders.len())
     for i in 0..folders.len() {
         for c in mut a.checkouts {
             if c.machine != machine || c.folder != folders[i] { continue }

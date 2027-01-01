@@ -147,6 +147,9 @@ fn App.home_of(a: App, id: str) -> str {
     ""
 }
 
+/// Whether the layout of the machine where hc is was read at least once.
+fn App.is_loaded(a: App) -> bool { a.machines.list[0].slot.ready }
+
 fn App.edited(a: App, e: Edit) -> str {
     if e is .Gone { term } {
         let pane = a.doc.pane_of(term)
@@ -192,7 +195,7 @@ fn App.fresh_on(a: App, machine: str, prefix: str) -> str needs { std.sys.Random
 
 /// Why the layout of a machine cannot change now, or nothing.
 fn App.refusal(a: App, machine: str) -> str {
-    if !a.online { return "no connection to hc" }
+    if !a.online { return "${a.place()} is not connected" }
     let .Some(i) = a.machine_at(machine) else { return "$machine is no machine of hc any more" }
     let m = a.machines.list[i]
     if !m.is_up() { return "$machine is not connected" }

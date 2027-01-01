@@ -92,16 +92,16 @@ test "what has its id twice is not closed" {
     assert d.pane_of("t2") == "p2"
 }
 
-priv fn trouble(text: str) -> str { trouble_in(std.json.Value.parse(text) ?? std.json.Value.Null) }
+priv fn trouble_of(text: str) -> str { trouble_in(std.json.Value.parse(text) ?? std.json.Value.Null) }
 
 test "a layout that nobody here can read is told" {
-    assert trouble("null") == ""
-    assert trouble("{}") == ""
-    assert trouble(sample("").write("")) == ""
-    assert trouble("[]") != ""
-    assert trouble("{\"spaces\":{}}") != ""
-    assert trouble("{\"spaces\":[{\"id\":7}]}") != ""
-    assert trouble("{\"spaces\":[{\"id\":\"a\",\"tabs\":[{\"id\":\"b\",\"root\":{\"id\":\"c\",\"type\":\"spiral\",\"children\":[]}}]}]}") != ""
+    assert trouble_of("null") == ""
+    assert trouble_of("{}") == ""
+    assert trouble_of(sample("").write("")) == ""
+    assert trouble_of("[]") != ""
+    assert trouble_of("{\"spaces\":{}}") != ""
+    assert trouble_of("{\"spaces\":[{\"id\":7}]}") != ""
+    assert trouble_of("{\"spaces\":[{\"id\":\"a\",\"tabs\":[{\"id\":\"b\",\"root\":{\"id\":\"c\",\"type\":\"spiral\",\"children\":[]}}]}]}") != ""
 }
 
 test "a fixed size stays fixed beside a split" {

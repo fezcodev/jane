@@ -180,11 +180,17 @@ fn Vt.unselect(v: Vt) needs { Gh } { let _ = Gh.set_raw(v.term, SET_SELECTION, 0
 fn Vt.selected_text(v: Vt) -> Vec<u8> needs { Gh } {
     let what = GridSelection {}
     if Gh.get_selection(v.term, GET_SELECTION, mut what) != 0 { return [] }
+    v.text_of(what, true)
+}
+
+/// The text from one cell to another. `unwrap` joins the rows of a long line.
+fn Vt.text_of(v: Vt, what: GridSelection, unwrap: bool) -> Vec<u8> needs { Gh } {
     let f: u64 = 0
     if Gh.format_new(0, mut f, v.term) != 0 { return [] }
     defer Gh.format_free(f)
     let on = true
-    let _ = Gh.format_flag(f, FORMAT_UNWRAP, mut on)
+    let joins = unwrap
+    let _ = Gh.format_flag(f, FORMAT_UNWRAP, mut joins)
     let _ = Gh.format_flag(f, FORMAT_TRIM, mut on)
     if Gh.format_selection(f, FORMAT_SELECTION, what) != 0 { return [] }
     let size: u64 = 4096

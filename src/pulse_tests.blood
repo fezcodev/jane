@@ -1,0 +1,73 @@
+namespace jane
+
+const S: u64 = 1_000_000_000
+
+test "an answer to an earlier request does not answer a key" {
+    let p = Pulse {}
+    p.renew(10 * S)
+    p.went(50, true, 2, 10 * S)
+    p.answered(1, 10 * S, 10 * S + 40 * MS)
+    assert p.trip == 40 * MS
+    p.went(1, false, 2, 20 * S)
+    p.input(20 * S)
+    p.typed = 20 * S
+    // 5 ms is too soon for an echo on this line.
+    p.heard_now(20 * S + 5 * MS)
+    p.lost()
+    assert p.take_unsure() && !p.take_unsure()
+
+    p.typed = 30 * S
+    p.heard_now(30 * S + 30 * MS)
+    p.lost()
+    assert !p.take_unsure()
+}
+
+test "a lot that was sent keeps the line busy until something behind it is answered" {
+    let p = Pulse {}
+    p.renew(S)
+    p.went(50, true, 5, S)
+    assert !p.is_busy()
+    p.went(20000, false, 5, 2 * S)
+    assert p.is_busy()
+    // This one went out before.
+    p.answered(4, S, 3 * S)
+    assert p.is_busy()
+    p.answered(5, 3 * S, 4 * S)
+    assert !p.is_busy()
+    // A large request ends it by itself.
+    p.went(20000, true, 7, 5 * S)
+    p.answered(6, 5 * S, 6 * S)
+    assert !p.is_busy()
+}
+
+test "typing that waits is counted from the first key, and an upload from its last piece" {
+    let p = Pulse {}
+    p.renew(S)
+    p.input(2 * S)
+    p.input(3 * S)
+    assert p.asked == 2 * S
+    p.heard_now(4 * S)
+    assert p.asked == 0
+    p.loading(5 * S)
+    assert p.uploads(14 * S) && !p.uploads(16 * S)
+    p.loading(0)
+    assert !p.uploads(6 * S)
+}
+
+test "when a second line may take over" {
+    let p = Pulse {}
+    p.renew(S)
+    p.trip = 20 * MS
+    p.input(10 * S)
+    p.probed = 11 * S
+    // Dialed 250 ms after the probe, in the usual time.
+    let began = 11 * S + 250 * MS
+    assert leave_at(p, Second { began, ready: began + 200 * MS, usual: 200 * MS }) == 10 * S + 2400 * MS
+    // It took long itself, so the break may end: both get the longer time.
+    assert leave_at(p, Second { began, ready: began + 1200 * MS, usual: 200 * MS }) == 15 * S
+    assert leave_at(p, Second { began, ready: began + 200 * MS, usual: 200 * MS, again: true }) == 15 * S
+    // The machine woke up, and only one last answer may still come.
+    assert leave_at(p, Second { began, ready: began + 200 * MS, usual: 200 * MS, woke: true }) == began + 250 * MS
+    p.trip = 300 * MS
+    assert leave_at(p, Second { began: 13 * S, ready: 14 * S, usual: S }) == 14 * S + 300 * MS
+}

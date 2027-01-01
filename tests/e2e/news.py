@@ -249,7 +249,7 @@ def test_news_from_while_the_connection_was_gone(t):
     a.prints(r"\033]52;c;b25jZQ==\007")
     t.until("the clipboard", lambda: b"b25jZQ==" in t.app.raw)
     line.cut()
-    t.see("connection to hc is gone", 10)
+    t.see("hc · reconnecting", 10)
     c.is_("blocked")
     # It was done before and nobody looked, and now it does one more turn.
     b.is_("working")
@@ -258,7 +258,7 @@ def test_news_from_while_the_connection_was_gone(t):
     t.wait(0.5)
     same(len(shown(t)), 2)
     line.mend()
-    t.gone("connection to hc is gone", 15)
+    t.gone("hc · reconnecting", 15)
     t.until("two more", lambda: len(shown(t)) == 4)
     t.wait(1.5)
     # Two that come together are shown in any order.

@@ -25,7 +25,7 @@ Measured against Herdr's own TUI, version 0.9.5, plus what a client of `hc` can 
 | Seen marks, shared with other clients | done | |
 | Terminals outlive jane | done | |
 | Several clients on one core | done | Changes made at the same time all count. `./dev twins` tests it at random. |
-| Named sessions | missing | `--socket PATH` only. |
+| Named sessions | part | With `--remote`. Missing: on this machine, where it is `--socket PATH` only. |
 | Linked machines | part | Their workspaces and agents show among those of this machine, each under a line for its machine, and work like them. A machine that is away keeps its last screens, faint. Missing: the windows to add, hide and repair machines. |
 
 ## Modes
@@ -85,7 +85,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | Popup terminals | missing | |
 | Toasts and banners | done | Cards for news, short notes, and lines at the top right for what lasts, such as a problem in the config. Errors show in the line at the bottom. |
 | Images in panes | missing | Programs hear that there are none. |
-| No connection | done | A note, and jane connects again by itself. |
+| No connection | done | The last screen stays, faded, until each pane has its new one. Keys are off meanwhile, and jane connects again by itself. |
 
 ## Windows
 
@@ -155,7 +155,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 |---|---|---|
 | `jane --socket PATH` | done | |
 | `jane` without arguments opens the default session, `--session NAME` | missing | |
-| `jane --remote HOST` | missing | |
+| `jane --remote HOST`, with `--session NAME` | done | Over ssh, compressed. Leaves a dead line after about 2.5 s. Missing: preferences for each machine, as there are none yet. |
 | `--default-config`, `config check`, `config reset-keys` | missing | |
 | Install script, releases, `jane update` | missing | |
 | Plugins, socket API, layout commands | not planned | `hc` covers programs, Herdr's app covers the layout. |

@@ -26,9 +26,9 @@ In a window as narrow as a phone's, one list leads everywhere:
 - A layout for phones and other narrow windows
 - `ctrl+b a`: all terminals at once, live, with those that wait for you marked
 - Tells you when an agent waits for you or is done, with a sound, and as a notification if you turn that on
-- hc goes away and comes back: jane connects again
+- `jane --remote HOST`: the terminals on another machine, over ssh. A dead line is left after about 2.5 seconds, and the last screen stays until the new one is there
 
-**Not yet:** a settings window, other machines (`--remote`), images, worktrees, updates. [docs/parity.md](docs/parity.md) has the whole list.
+**Not yet:** a settings window, images, worktrees, updates. [docs/parity.md](docs/parity.md) has the whole list.
 
 ## Build and try it
 
@@ -47,6 +47,15 @@ For your real session, build with `./dev build` and name the socket of your `hc`
 ```sh
 ./jane --socket PATH
 ```
+
+For an `hc` on another machine, name the host as you would for ssh, and a session if it is not the default one:
+
+```sh
+./jane --remote HOST
+./jane --remote HOST --session NAME
+```
+
+ssh asks for a password in the terminal when it needs one. Nothing is installed over there; `hc` has to be.
 
 The layout is shared with every other program on that `hc`. Closing a pane ends the program in it.
 

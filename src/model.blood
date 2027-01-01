@@ -112,7 +112,7 @@ fn App.machine_rows(a: App) -> Vec<MachineRow> {
         if a.hides(m.name) { continue }
         let status: MachineStatus = if m.name == "" { if a.online { .Online } else if m.slot.ready { .Reconnecting } else { .Connecting } }
             else if m.is_up() { .Online } else if m.state == "connecting" { .Connecting } else if m.state == "unreachable" { .Reconnecting } else { .Attention }
-        out.push(MachineRow { name: m.name.clone(), label: machine_label(m.name), status, auth: m.state == "needs_login", why: m.why.clone(), target: m.target.clone(), via: m.via, version: m.version.clone() })
+        out.push(MachineRow { name: m.name.clone(), label: if m.name == "" && a.away.remote { a.place() } else { machine_label(m.name) }, status, auth: m.state == "needs_login", why: m.why.clone(), target: m.target.clone(), via: m.via, version: m.version.clone() })
     }
     out
 }
@@ -261,11 +261,8 @@ fn App.tab_rows(a: App) -> Vec<TabRow> {
     out
 }
 
-/// Whether the connection to hc is gone. At the start it is only not there yet.
-fn App.is_lost(a: App) -> bool { !a.online && a.machines.list[0].slot.ready }
-
-/// Whether the sidebar has a row for each machine: there is another one, or hc is away.
-fn App.many_machines(a: App) -> bool { a.is_lost() || a.model.machines.any({ m => m.name != "" }) }
+/// Whether the sidebar has a row for each machine: there is another one, or the hc here is away.
+fn App.many_machines(a: App) -> bool { (!a.online && a.is_loaded() && !a.away.remote) || a.model.machines.any({ m => m.name != "" }) }
 
 fn App.machine_name(a: App, name: str) -> str { if a.model.machines.find_index({ m => m.name == name }) is .Some(i) { a.model.machines[i].label.clone() } else { name.clone() } }
 

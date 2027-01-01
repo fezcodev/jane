@@ -4,7 +4,7 @@ namespace jane
 fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs { Gh } {
     let look = a.config.theme
     let cursor = HostCursor {}
-    if a.tiles.tiles.len() == 0 {
+    if a.away.paused || a.tiles.tiles.len() == 0 {
         a.paint_splash(a.regions.surface, a.why_empty()).draw(mut g)
         return cursor
     }
@@ -28,7 +28,7 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor 
             if a.picked.y >= bar.offset && a.picked.y < bar.offset + x.content.h.to_u64() {
                 recolor(mut g, x.content.x + a.picked.x, x.content.y + (a.picked.y - bar.offset).to_u16(), look.badge(look.accent))
             }
-        } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() {
+        } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() && !a.drops(i) {
             cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }
         }
     }
@@ -37,10 +37,9 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor 
 
 /// What to say in the place of the panes.
 priv fn App.why_empty(a: App) -> Vec<str> {
-    if a.is_lost() { return ["no connection to hc; trying again"] }
+    if !a.online || !a.is_loaded() && a.machines.list[0].slot.trouble == "" { return a.no_line() }
     let slot = a.machines.list[0].slot
     if slot.trouble != "" { return ["cannot read the layout", slot.trouble.clone()] }
-    if !slot.ready || !a.online { return ["loading the layout"] }
     ["${a.config.keys.prefix.label()} ${a.config.keys_of(.NewSpace)}  new workspace"]
 }
 
