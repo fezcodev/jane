@@ -38,7 +38,15 @@ What keeps it fast, and should stay that way:
 
 The layout is one JSON document in `hc` that all clients share (`doc.blood`). A change is an `Edit`: applied here at once, queued, and sent with the version that it builds on. When somebody else was faster, jane reads the new version and applies its queue again. So an edit names things by id and does nothing when they are gone.
 
+Doing an edit twice must be the same as doing it once, because the answer to a write can get lost: then jane reads the layout, makes its edits again, and writes only if that still changes something. A layout that it cannot read it never writes. Closing ends programs, so `Doc.keeps` refuses it for an id that the layout has twice.
+
+A new pane is there before its terminal: the edit has a name in place of the address, and waits in the queue until `hc` has started it (`App.launch`, `App.settle`). What is typed meanwhile goes to the new terminal.
+
+`machines.blood` does this for each machine that `hc` links to, one request at a time for each, so that a machine that hangs holds up nothing else. `App.doc` puts the layouts of all shown machines together. In it the ids of a linked machine have its name in front, `box/p1`, as `hc` has it for terminals; `Doc.read` and `Doc.write` add and remove that.
+
 `layout.blood` turns the tree of a tab into rectangles. `view.blood` knows which workspace, tab and pane are shown, which is private to this client.
+
+`git.blood` asks git on each machine with one command for all folders there, through `hc`.
 
 ## Around the panes
 
@@ -72,6 +80,7 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 
 - **Unit** (`./dev unit`): beside the code, in `*_tests.blood`.
 - **End to end** (`./dev e2e`): `tests/screen.py` is a terminal around the real program, `tests/bed.py` adds an `hc` core that belongs to the test alone. Each file in `tests/e2e/` is found by itself.
+- **Several programs at once** (`./dev twins`): two janes and another client change one layout at random, and must agree in the end.
 - **Random actions** (`./dev fuzz`): keys, clicks, pastes and sizes down to one cell. It prints its seed.
 - **Freed memory** (`./dev asan`): the unit tests and the random actions with Clang's address sanitizer, which also watches the calls to C.
 

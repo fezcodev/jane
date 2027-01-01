@@ -53,6 +53,8 @@ jobs:
         run: ./dev e2e
       - name: Random keys, clicks and sizes
         run: ./dev fuzz 30
+      - name: Two programs on one layout
+        run: ./dev twins 20
       - name: Use of freed memory
         if: runner.os == 'Linux'
         run: ./dev asan 30

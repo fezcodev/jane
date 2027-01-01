@@ -108,7 +108,7 @@ fn Wire.read(mut w: Wire, mut a: App) -> Heard needs { Gh, Hooks, std.sys.Random
 }
 
 /// The connection broke: everything that hung on it goes, and a new one comes soon.
-fn Wire.broke(mut w: Wire, mut a: App) needs { std.os.Libc } {
+fn Wire.broke(mut w: Wire, mut a: App) needs { Gh, std.os.Libc } {
     w.hang_up()
     a.lost()
     a.timers.set(.Redial, now() + REDIAL_NS)

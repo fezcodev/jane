@@ -37,10 +37,10 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor 
 
 /// What to say in the place of the panes.
 priv fn App.why_empty(a: App) -> Vec<str> {
-    if !a.online { return ["no connection to hc; trying again"] }
+    if a.is_lost() { return ["no connection to hc; trying again"] }
     let slot = a.machines.list[0].slot
     if slot.trouble != "" { return ["cannot read the layout", slot.trouble.clone()] }
-    if !slot.ready { return ["loading the layout"] }
+    if !slot.ready || !a.online { return ["loading the layout"] }
     ["${a.config.keys.prefix.label()} ${a.config.keys_of(.NewSpace)}  new workspace"]
 }
 

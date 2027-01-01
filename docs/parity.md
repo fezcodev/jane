@@ -14,7 +14,7 @@ Measured against Herdr's own TUI, version 0.9.5, plus what a client of `hc` can 
 | | Status | Notes |
 |---|---|---|
 | Workspaces, tabs, panes from the shared layout | done | Members of the layout that jane does not know are kept. |
-| Workspace name | part | Own name, else the folder of its first terminal. Missing: the top folder of its git checkout. |
+| Workspace name | done | Own name, else the top folder of the git checkout of its first terminal, else the folder itself. |
 | Tab name | done | Own name, else its number. |
 | Last workspace closed | done | Closing it makes a new one. When another client closed it, the empty screen says how to begin. |
 | Name of a pane | done | |
@@ -24,9 +24,9 @@ Measured against Herdr's own TUI, version 0.9.5, plus what a client of `hc` can 
 | Child agents without a pane | part | They hang under the agent that started them, in the sidebar and in the narrow layout, and the most urgent one raises its parent. Missing: looking into one. |
 | Seen marks, shared with other clients | done | |
 | Terminals outlive jane | done | |
-| Several clients on one core | part | The layout follows other clients. Not tested with two people at once. |
+| Several clients on one core | done | Changes made at the same time all count. `./dev twins` tests it at random. |
 | Named sessions | missing | `--socket PATH` only. |
-| Linked machines | part | Their workspaces and agents show among those of this machine, each under a line for its machine, and work like them. A machine that is away keeps its last screens, faint. Missing: adding and repairing machines in jane. |
+| Linked machines | part | Their workspaces and agents show among those of this machine, each under a line for its machine, and work like them. A machine that is away keeps its last screens, faint. Missing: the windows to add, hide and repair machines. |
 
 ## Modes
 

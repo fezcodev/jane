@@ -2,12 +2,18 @@
 namespace jane
 
 const ADOPT_AFTER_MS: u64 = 2000
+const KEEP_UP_NS: u64 = 1_000_000_000
 const CHECK_NS: u64 = 5_000_000_000
 
 /// Four times a second: terminals that came or went without this program, and labels for others.
 fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
     // Scrollback that nobody reads takes less room.
     for p in a.panes { let _ = p.vt.compress() }
+    a.tell_seen()
+    // The rest goes over every terminal, for which once a second is enough when nothing happened.
+    if !a.moved && now() < a.kept_up_ns + KEEP_UP_NS { return }
+    a.moved = false
+    a.kept_up_ns = now()
     if !a.online || !a.terms_ready { return }
     let wall = std.sys.Clock.wall().ns.to_u64() / 1_000_000
     let orphans: Vec<u64> = []
@@ -27,17 +33,20 @@ fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
     }
     for p in 0..a.panes.len() {
         let address = a.panes[p].address.clone()
+        if a.panes[p].link == Link.Ended && address.contains("/") && now() >= a.panes[p].again_ns && a.is_up(machine_of(address)) && a.term_at(address) is .Some(i) && a.terms[i].is_live() {
+            a.panes[p].link = .Idle
+            a.stale = true
+        }
         let known = a.term_at(address)
         let gone = known is .None || (known is .Some(i) && a.terms[i].state == "finished")
-        if gone && a.panes[p].link != Link.Attached && now() >= (a.checked.get_cloned(address) ?? 0) + CHECK_NS && a.is_current(a.home_of(a.doc.pane_of(address))) {
+        if gone && !is_pending(address) && a.panes[p].link != Link.Attached && now() >= (a.checked.get_cloned(address) ?? 0) + CHECK_NS && a.is_current(a.home_of(a.doc.pane_of(address))) {
             a.checked.insert(address.clone(), now())
             a.ask("terminal.get", "{\"terminal\":${quote(address)}}", .Check { address })
         }
     }
     a.watch_machines()
     a.tell_places()
-    a.tell_seen()
-    a.ask_branches()
+    a.ask_git()
 }
 
 fn App.tell_places(mut a: App) {
@@ -62,7 +71,7 @@ fn App.tell_places(mut a: App) {
 
 /// A finished agent in the focused pane counts as seen.
 fn App.tell_seen(mut a: App) {
-    if !a.host_focused || a.covered() { return }
+    if !a.online || !a.terms_ready || !a.host_focused || a.covered() { return }
     let address = a.focused()
     let .Some(i) = a.term_at(address) else { return }
     let (turn, seen) = (a.terms[i].turn, a.terms[i].seen)

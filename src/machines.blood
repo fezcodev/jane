@@ -112,6 +112,17 @@ fn Slot.lost(mut s: Slot) {
     s.again_ns = 0
 }
 
+/// How many edits can go out: one that waits for its terminal holds back those after it.
+fn Slot.whole(s: Slot) -> u64 { s.queue.find_index({ e => is_pending(e.brings()) }) ?? s.queue.len() }
+
+/// The layout with the first `n` edits, as it is stored.
+fn Slot.text(s: Slot, machine: str, n: u64) -> str {
+    if n == s.queue.len() { return s.doc.write(machine) }
+    let d = Doc.read(std.json.Value.parse(s.base) ?? std.json.Value.Null, machine)
+    for i in 0..n { d.apply(machine, s.queue[i]) }
+    d.write(machine)
+}
+
 // ---- which machine ----
 
 fn App.machine_at(a: App, name: str) -> Option<u64> { a.machines.list.find_index { m => m.name == name } }
@@ -208,6 +219,27 @@ fn App.try_edit(mut a: App, move e: Edit) -> str needs { Gh } {
     ""
 }
 
+/// The terminal that `waiting` stood for is there, or with an empty `term` it will never be.
+fn App.settle(mut a: App, machine: str, waiting: str, term: str) needs { Gh } {
+    let .Some(i) = a.machine_at(machine) else { return }
+    let .Some(at) = a.machines.list[i].slot.queue.find_index({ e => e.brings() == waiting }) else { return }
+    if term == "" { let _ = a.machines.list[i].slot.queue.try_remove(at) } else {
+        let e = a.machines.list[i].slot.queue[at].with(term)
+        a.machines.list[i].slot.queue[at] = move e
+    }
+    a.machines.list[i].slot.rebase(machine)
+    a.gather()
+}
+
+/// Forgets the panes whose terminals were asked for on a line that is gone. Those that came after all are adopted.
+fn App.unsettle(mut a: App) needs { Gh } {
+    for m in mut a.machines.list {
+        m.slot.queue.retain { e => !is_pending(e.brings()) }
+        if m.slot.ready { m.slot.rebase(m.name.clone()) }
+    }
+    a.gather()
+}
+
 /// Puts the layouts of the shown machines together.
 fn App.gather(mut a: App) needs { Gh } {
     let d = Doc {}
@@ -216,6 +248,7 @@ fn App.gather(mut a: App) needs { Gh } {
         for s in m.slot.doc.spaces { d.spaces.push(s.clone()) }
     }
     a.doc = move d
+    a.moved = true
     a.laid_out()
 }
 
@@ -225,21 +258,22 @@ fn App.sync(mut a: App) {
     let at = now()
     for i in 0..a.machines.list.len() {
         let s = a.machines.list[i].slot
-        if s.reading || s.sent > 0 || (!s.stale && s.queue.len() == 0) || at < s.again_ns { continue }
+        if s.reading || s.sent > 0 || (!s.stale && s.whole() == 0) || at < s.again_ns { continue }
         if !a.machines.list[i].is_up() || a.hides(a.machines.list[i].name) { continue }
         let name = a.machines.list[i].name.clone()
         let there = if name == "" { "" } else { ",\"on\":${quote(name)}" }
         if !s.stale {
             if !s.ready || s.trouble != "" { continue }
-            let text = s.doc.write(name)
+            let n = s.whole()
+            let text = s.text(name, n)
             if text == s.plain {
-                a.machines.list[i].slot.queue.clear()
+                a.machines.list[i].slot.queue.drop_front(n)
                 continue
             }
             a.machines.turn += 1
             let turn = a.machines.turn
             a.machines.list[i].slot.turn = turn
-            a.machines.list[i].slot.sent = a.machines.list[i].slot.queue.len()
+            a.machines.list[i].slot.sent = n
             a.machines.list[i].slot.sent_text = text.clone()
             let version = a.machines.list[i].slot.version
             a.ask("doc.set", "{\"name\":\"$LAYOUT\",\"value\":$text,\"version\":$version$there}", .DocSet { machine: name, turn })
@@ -269,7 +303,7 @@ fn App.got_layout(mut a: App, machine: str, turn: u64, why: str, kind: str, r: s
     if !a.machines.list[i].slot.read(machine, move value, num_of(r, "version")) { return }
     if a.machines.list[i].slot.trouble != "" { a.fail_with(a.refusal(machine)) }
     a.gather()
-    if first && machine == "" && a.machines.list[i].slot.ready && a.doc.spaces.len() == 0 { a.new_space_on("", a.home_on(""), []) }
+    if first && machine == "" && a.machines.list[i].slot.ready && a.doc.spaces.len() == 0 { a.new_space_on("", a.home_on(""), "") }
 }
 
 fn App.wrote_layout(mut a: App, machine: str, turn: u64, why: str, kind: str, r: std.json.Value) needs { Gh } {
@@ -291,7 +325,8 @@ fn App.wrote_layout(mut a: App, machine: str, turn: u64, why: str, kind: str, r:
     a.fail_with("cannot save the layout: $why")
     if a.machines.list[i].slot.tries < 3 { return }
     a.machines.list[i].slot.tries = 0
-    a.machines.list[i].slot.queue.clear()
+    let n = a.machines.list[i].slot.whole()
+    a.machines.list[i].slot.queue.drop_front(n)
     a.machines.list[i].slot.rebase(machine)
     a.gather()
 }
@@ -305,6 +340,17 @@ fn App.layout_moved(mut a: App, machine: str, version: u64) {
 }
 
 // ---- the list of machines ----
+
+/// A terminal there says that its line is gone, which the list tells only later.
+fn App.line_lost(mut a: App, name: str) {
+    a.machines.asked_ns = 0
+    let .Some(i) = a.machine_at(name) else { return }
+    if !a.machines.list[i].is_up() { return }
+    a.machines.list[i].state = "connecting"
+    a.machines.list[i].slot.lost()
+    a.rows_old()
+    a.dirty = true
+}
 
 fn App.ask_machines(mut a: App) {
     if a.machines.asked { return }

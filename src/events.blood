@@ -50,7 +50,7 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
         if at is .Some(i) { let _ = a.terms.try_remove(i) }
         a.terms.push(Term.read(data))
         a.killing.retain { k => k != address }
-        if kind == "restarted" && a.pane_at(address) is .Some(p) && a.panes[p].link == Link.Ended { a.panes[p].link = .Idle }
+        if a.pane_at(address) is .Some(p) && a.panes[p].link == Link.Ended { a.panes[p].link = .Idle }
         a.stale = true
     } else if kind == "removed" {
         a.killing.retain { k => k != address }
@@ -77,6 +77,7 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
             a.agent_changed(address, mood)
         }
     }
+    a.moved = true
     a.rows_old()
     // Most of what an agent says changes no more than its row, and `freshen` looks at that. Windows over the screen have rows of their own.
     if a.covered() || !(kind is "title" | "status" | "turn" | "labels" | "keep" | "foreground") { a.dirty = true }

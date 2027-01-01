@@ -1,5 +1,5 @@
 """A test bed: an hc core of its own, and jane on it in a terminal of its own."""
-import base64, json, os, re, socket, subprocess
+import base64, json, os, re, socket, subprocess, sys
 from hc import Client
 from screen import Screen
 
@@ -27,8 +27,10 @@ class Bed:
                 os.fchmod(f.fileno(), 0o755)
         self.far = {}
 
-    def link(self, name):
-        """Starts a second core and links the first to it, as another machine. Returns its folder."""
+    def link(self, name, slow=0):
+        """Starts a second core and links the first to it, as another machine. Returns its folder.
+
+        With `slow`, everything on the line takes so many milliseconds each way."""
         far = self.core("start")
         self.far[name] = far
         os.mkdir(far + "/bin")
@@ -36,7 +38,10 @@ class Bed:
             os.symlink(os.environ["HC_BIN"], f"{far}/bin/{program}")
         where = " ".join([f"HOME={far}", f"PATH={far}/bin:/usr/local/bin:/usr/bin:/bin", "SHELL=/bin/bash", "HC_SETTLE_MS=0", "LANG=C.UTF-8", "BASH_SILENCE_DEPRECATION_WARNING=1"]
             + [f"XDG_{x}={far}/{y}" for x, y in (("RUNTIME_DIR", "run"), ("STATE_HOME", "state"), ("CONFIG_HOME", "config"))])
-        self.hc("machine", "add", "--via", f"env -i {where} sh -c", "--session", "t", "--name", name)
+        via = f"env -i {where} sh -c"
+        if slow:
+            via = f"{sys.executable} {HERE}/tests/slow.py {slow} {via}"
+        self.hc("machine", "add", "--via", via, "--session", "t", "--name", name)
         return far
 
     def kill_line(self, far):

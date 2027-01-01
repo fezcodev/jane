@@ -2,7 +2,7 @@ namespace jane
 
 test "a split halves, a close gives back" {
     let d = Doc {}
-    d.apply("", .NewSpace { space: "sp", folder: "/", tab: "tb", pane: "p1", term: "t1" })
+    d.apply("", .NewSpace { space: "sp", name: "", folder: "/", tab: "tb", pane: "p1", term: "t1" })
     d.apply("", .Split { target: "p1", column: false, pane: "p2", term: "t2", wrap: "s1" })
     assert d.spaces[0].tabs[0].root.kids[1].weight == 0.5
     d.apply("", .Split { target: "p2", column: true, pane: "p3", term: "t3", wrap: "s2" })
@@ -31,7 +31,7 @@ priv fn read(text: str, machine: str) -> Doc { Doc.read(std.json.Value.parse(tex
 /// Two tabs: the first with two panes side by side, the second with one.
 priv fn sample(machine: str) -> Doc {
     let d = Doc {}
-    d.apply(machine, .NewSpace { space: qualified(machine, "sp"), folder: "/w", tab: qualified(machine, "tb"), pane: qualified(machine, "p1"), term: qualified(machine, "t1") })
+    d.apply(machine, .NewSpace { space: qualified(machine, "sp"), name: "", folder: "/w", tab: qualified(machine, "tb"), pane: qualified(machine, "p1"), term: qualified(machine, "t1") })
     d.apply(machine, .Split { target: qualified(machine, "p1"), column: false, pane: qualified(machine, "p2"), term: qualified(machine, "t2"), wrap: qualified(machine, "s1") })
     d.apply(machine, .NewTab { space: qualified(machine, "sp"), tab: qualified(machine, "tc"), pane: qualified(machine, "p3"), term: qualified(machine, "t3"), after: qualified(machine, "tb") })
     d
@@ -39,7 +39,7 @@ priv fn sample(machine: str) -> Doc {
 
 test "the same change made twice is made once" {
     let edits: Vec<Edit> = [
-        .NewSpace { space: "sq", folder: "/", tab: "td", pane: "p9", term: "t9" }
+        .NewSpace { space: "sq", name: "", folder: "/", tab: "td", pane: "p9", term: "t9" }
         .NewTab { space: "sp", tab: "td", pane: "p9", term: "t9", after: "tb" }
         .Split { target: "p1", column: true, pane: "p9", term: "t9", wrap: "s9" }
         .ClosePane { pane: "p1" }, .ClosePane { pane: "p3" }, .CloseTab { tab: "tb" }, .CloseSpace { space: "sp" }, .Gone { term: "t2" }

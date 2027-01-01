@@ -5,7 +5,8 @@
 namespace jane
 
 /// What a program was run for, so that its answer finds its way.
-enum Errand { Branch { folder: str }, Forget }
+@derive(Copy)
+enum Errand { Forget }
 
 struct Job { id: u64, cmd: std.sys.Command }
 
@@ -28,7 +29,6 @@ fn App.start(mut a: App, move what: Errand, program: str, args: [str], seconds: 
 fn App.finished(mut a: App, move d: Done) {
     let .Some(what) = a.jobs.errands.remove(d.id) else { return }
     match what {
-        .Branch { folder } => a.got_branch(folder, d)
         .Forget => ()
     }
 }

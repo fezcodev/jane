@@ -51,7 +51,8 @@ def test_agents_show_with_what_they_started(t):
     fill(t, [("shop", [("", [says("working"), says("blocked", "claude-code")]), ("tests", [PLAIN])]), ("blog", [("", [says("idle", "codex")])])],
          [(1, "scout", says("working")), (1, "painter", says("blocked"))])
     t.start()
-    t.see("painter")
+    t.see("─ ● painter")
+    same(b"ERROR" in t.app.raw, False)
     at = t.find("agents")[1]
     same([x.strip() for x in side(t)[at + 2:at + 10]], ["● shop · 1", "pi", "├─ ● scout", "└─ ● painter", "● shop · 1", "claude", "○ blog", "codex"])
     # A click goes there, and the heading sorts by what is most urgent.

@@ -15,6 +15,7 @@ enum Ask {
     DocGet { machine: str, turn: u64 }
     DocSet { machine: str, turn: u64 }
     Machines
+    Git { machine: str, folders: Vec<str>, slow: bool }
     Attach { address: str, serial: u64 }
     Run { launch: Launch }
     Check { address: str }
@@ -48,7 +49,7 @@ fn App.hello(mut a: App) {
     a.out.push_str("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{\"generation\":1,\"framed\":true}}\n")
 }
 
-fn App.lost(mut a: App) {
+fn App.lost(mut a: App) needs { Gh } {
     a.online = false
     a.terms_ready = false
     a.events_channel = 0
@@ -62,7 +63,9 @@ fn App.lost(mut a: App) {
     a.launching.clear()
     a.forget_status()
     a.rows_old()
+    for c in mut a.checkouts { c.asked = false }
     for m in mut a.machines.list { m.slot.lost() }
+    a.unsettle()
     for p in mut a.panes {
         if p.link != Link.Ended { p.link = .Idle }
         p.channel = 0
@@ -198,14 +201,11 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
         }
         .DocGet { machine, turn } => a.got_layout(machine, turn, why, kind, r)
         .DocSet { machine, turn } => a.wrote_layout(machine, turn, why, kind, r)
+        .Git { machine, folders, slow } => a.got_git(machine, folders, slow, r)
         .Machines => a.got_machines(why, r)
         .Status { entry, line } => a.got_status(entry, line, why, r)
         .Attach { address, serial } => a.attached(address, serial, why, num_of(r, "channel").to_u32())
-        .Run { launch } => {
-            a.launching.retain { t => t != launch.tab }
-            if why != "" { a.fail_with("cannot start a shell: $why"); return }
-            a.launched(launch, r)
-        }
+        .Run { launch } => a.launched(launch, why, r)
         .Check { address } => {
             let reason = text_of(r, "reason")
             if kind == "not_found" || reason == "exited" || reason == "killed" { let _ = a.try_edit(.Gone { term: address }) }

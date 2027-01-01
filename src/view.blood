@@ -161,8 +161,10 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
             a.panes[i].vt.resize(cols, rows, a.cell_w, a.cell_h)
             a.panes[i].load.resize(cols, rows, a.cell_w, a.cell_h)
         }
+        // An empty screen until hc has the terminal, so that keys have a form from the start.
+        if is_pending(a.panes[i].address) && !a.panes[i].vt.is_open() { a.panes[i].vt.become(Vt.open(std.num.max<u16>(cols, 2), std.num.max<u16>(rows, 1))) }
         if !a.online || !a.terms_ready { continue }
-        if a.panes[i].link == Link.Idle { a.attach(i, false) }
+        if a.panes[i].link == Link.Idle && !is_pending(a.panes[i].address) { a.attach(i, false) }
         if a.panes[i].link != Link.Attached { continue }
         let channel = a.panes[i].channel
         if a.panes[i].shown {
