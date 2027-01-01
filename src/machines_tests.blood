@@ -1,0 +1,54 @@
+namespace jane
+
+const ONE: str = "{\"spaces\":[{\"id\":\"sp\",\"name\":\"\",\"folder\":\"/\",\"tabs\":[{\"id\":\"tb\",\"name\":\"\",\"root\":{\"id\":\"tb\",\"type\":\"row\",\"children\":[{\"id\":\"p1\",\"type\":\"block\",\"content\":{\"terminal\":\"t1\"}}]}}]}]}"
+
+test "a write without a clear end is settled by reading" {
+    let s = Slot {}
+    assert s.read("", ONE.clone(), 3)
+    assert s.ready
+    s.queue.push(.RenameTab { tab: "tb", name: "mine" })
+    s.rebase("")
+    let text = s.doc.write("")
+    assert text != s.plain
+    s.sent = 1
+    s.sent_text = text.clone()
+    s.lost()
+    assert s.queue.len() == 1
+    // It had arrived after all: nothing is left to write.
+    assert s.read("", text.clone(), 4)
+    assert s.doc.write("") == s.plain
+    // It had not, and somebody else wrote: the change is made on that.
+    let t = Slot {}
+    let _ = t.read("", ONE.clone(), 3)
+    t.queue.push(.RenameTab { tab: "tb", name: "mine" })
+    t.lost()
+    assert t.read("", ONE.replace("\"folder\":\"/\"", "\"folder\":\"/new\""), 5)
+    assert t.doc.spaces[0].folder == "/new"
+    assert t.doc.spaces[0].tabs[0].name == "mine"
+    assert t.doc.write("") != t.plain
+}
+
+test "edits made while a write is on its way stay" {
+    let s = Slot {}
+    let _ = s.read("", ONE.clone(), 1)
+    s.queue.push(.RenameTab { tab: "tb", name: "one" })
+    s.rebase("")
+    s.sent = 1
+    s.sent_text = s.doc.write("")
+    s.queue.push(.RenameSpace { space: "sp", name: "two" })
+    s.took("", 2)
+    assert s.queue.len() == 1
+    assert s.doc.spaces[0].name == "two"
+    assert s.doc.spaces[0].tabs[0].name == "one"
+    assert !s.stale
+}
+
+test "an unreadable layout leaves the last one on screen" {
+    let s = Slot {}
+    let _ = s.read("", ONE.clone(), 1)
+    let _ = s.read("", "{\"spaces\":7}", 2)
+    assert s.trouble != ""
+    assert s.doc.spaces.len() == 1
+    let _ = s.read("", ONE.clone(), 3)
+    assert s.trouble == ""
+}

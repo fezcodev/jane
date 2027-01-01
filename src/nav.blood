@@ -1,0 +1,144 @@
+/// Navigate mode: keys walk through the workspaces and the machines, in the order in which they show.
+namespace jane
+
+/// What the keys point at.
+@derive(Eq)
+enum Nav { Space { id: str }, Host { name: str } }
+
+/// What they point at, while the mode is on.
+fn App.pointed(a: App) -> Option<Nav> { if a.mode == Mode.Navigate { a.nav.clone() } else { .None } }
+
+fn App.navigate(mut a: App) {
+    a.mode = .Navigate
+    a.nav = if a.has_chosen() { .Some(.Host { name: a.target_machine() }) } else if a.space != "" { .Some(.Space { id: a.space.clone() }) } else { .None }
+    a.side.reveal = true
+    a.dirty = true
+}
+
+/// Whether the rows of the machines are there to walk through.
+fn App.walks_machines(a: App) -> bool { !a.regions.narrow && a.regions.sidebar.w > 0 && a.many_machines() }
+
+/// The workspaces in the order of the list. The narrow layout folds nothing.
+fn App.space_order(a: App) -> Vec<str> {
+    if a.collapsed() && !a.regions.narrow { return a.model.spaces.map { s => s.id.clone() } }
+    let out: Vec<str> = []
+    for l in a.list_spaces(a.regions.narrow) { if l.space != NOWHERE { out.push(a.model.spaces[l.space].id.clone()) } }
+    out
+}
+
+fn App.nav_order(a: App) -> Vec<Nav> {
+    if !a.walks_machines() { return a.space_order().map { id => Nav.Space { id: id.clone() } } }
+    let out: Vec<Nav> = []
+    if !a.collapsed() {
+        for l in a.model.space_lines { out.push(if l.space == NOWHERE { .Host { name: a.model.machines[l.machine].name.clone() } } else { .Space { id: a.model.spaces[l.space].id.clone() } }) }
+        return out
+    }
+    for m in a.model.machines {
+        out.push(.Host { name: m.name.clone() })
+        if a.side.folded_machines.contains(m.name) { continue }
+        for s in a.model.spaces { if s.machine == m.name { out.push(.Space { id: s.id.clone() }) } }
+    }
+    out
+}
+
+priv fn App.point(mut a: App, move to: Nav) {
+    // New work goes to the machine that the keys are on.
+    if to is .Host { name } { a.machines.picked = .Some(name.clone()) }
+    a.nav = .Some(move to)
+    a.side.reveal = true
+    a.dirty = true
+}
+
+fn App.step_nav(mut a: App, by: i64) {
+    let order = a.nav_order()
+    let n = order.len()
+    if n == 0 { return }
+    let at: Option<u64> = .None
+    if a.nav is .Some(now) {
+        at = order.find_index { x => x == now }
+        // One in a folded machine or group.
+        if at is .None && now is .Space { id } {
+            let home = a.home_of(id)
+            at = order.find_index { x => x is .Host { name } && name == home }
+        }
+    }
+    let to: u64 = 0
+    if at is .Some(i) {
+        to = if by > 0 { if i + 1 < n { i + 1 } else if a.regions.narrow { i } else { 0 } } else if i > 0 { i - 1 } else if a.regions.narrow { 0 } else { n - 1 }
+    }
+    a.point(order[to].clone())
+}
+
+fn App.leave_navigate(mut a: App) {
+    a.mode = .Terminal
+    a.nav = .None
+    a.dirty = true
+}
+
+/// Goes to what the keys point at. A machine without workspaces has nothing to show.
+fn App.open_nav(mut a: App) {
+    let to = a.nav.clone()
+    if to is .Some(.Host { name }) && !a.model.spaces.any({ s => s.machine == name }) { return }
+    a.leave_navigate()
+    match to {
+        .Some(.Space { id }) => a.show_space(id)
+        .Some(.Host { name }) => a.show_machine(name)
+        .None => ()
+    }
+}
+
+/// The group of worktrees that a line of the list can fold, or empty.
+fn App.group_at(a: App, id: str) -> str {
+    if a.collapsed() { return "" }
+    for l in a.model.space_lines { if l.space != NOWHERE && a.model.spaces[l.space].id == id { return l.fold.clone() } }
+    ""
+}
+
+/// Left folds what the keys are on, and goes from a workspace to its machine. Right unfolds. False when it means nothing here.
+priv fn App.nav_arrow(mut a: App, right: bool) -> bool {
+    if !a.walks_machines() { return false }
+    match a.nav.clone() {
+        .Some(.Host { name }) => { if a.side.folded_machines.contains(name) == right { a.fold_machine(name) } }
+        .Some(.Space { id }) => {
+            let group = a.group_at(id)
+            if group != "" { if a.side.folded.contains(group) == right { a.fold(group) } }
+            else if right { return false }
+            else { a.point(.Host { name: a.home_of(id) }) }
+        }
+        .None => return false
+    }
+    true
+}
+
+/// What the arrows do here, for the hints.
+fn App.nav_hint(a: App) -> (str, str) {
+    if !a.walks_machines() { return ("", "") }
+    match a.nav {
+        .Some(.Space { id }) if a.group_at(id) == "" => ("←", "machine")
+        .Some(_) => ("←/→", "fold")
+        .None => ("", "")
+    }
+}
+
+fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
+    a.dirty = true
+    if (p.code == terminal.KEY_LEFT || p.code == terminal.KEY_RIGHT) && p.mods == 0 && a.nav_arrow(p.code == terminal.KEY_RIGHT) { return }
+    match a.config.step(p) {
+        .None => ()
+        .Leave => a.leave_navigate()
+        .Open => a.open_nav()
+        .Stay { act } => a.run(act)
+        .Run { act } => {
+            // A number without its workspace, tab or agent is a slip, and the mode stays.
+            let there = match act {
+                .SpaceNumber(n) => n < a.space_order().len()
+                .TabNumber(n) => a.space != "" && n < a.doc.spaces[a.space_at].tabs.len()
+                .AgentNumber(n) => n < a.agent_order().len()
+                _ => true
+            }
+            if !there { return }
+            a.leave_navigate()
+            a.run(act)
+        }
+    }
+}

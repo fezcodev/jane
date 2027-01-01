@@ -2,31 +2,35 @@
 namespace jane
 
 const ADOPT_AFTER_MS: u64 = 2000
+const CHECK_NS: u64 = 5_000_000_000
 
 /// Four times a second: terminals that came or went without this program, and labels for others.
 fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
     // Scrollback that nobody reads takes less room.
     for p in a.panes { let _ = p.vt.compress() }
-    if !a.online || !a.terms_ready || !a.slot.ready { return }
+    if !a.online || !a.terms_ready { return }
     let wall = std.sys.Clock.wall().ns.to_u64() / 1_000_000
     let orphans: Vec<u64> = []
     for i in 0..a.terms.len() {
         let t = a.terms[i]
+        // Of one that was just started, hc tells before it answers, and the answer says where it goes.
+        if a.launching.contains(t.tab) || a.launching.contains(t.space) || !a.is_current(machine_of(t.address)) { continue }
         if t.is_live() && t.space != "" && wall > t.created_ms + ADOPT_AFTER_MS && a.pane_at(t.address) is .None && !a.killing.contains(t.address) { orphans.push(i) }
     }
     for i in orphans {
         let t = a.terms[i].clone()
         if !t.keep { a.ask("terminal.keep", "{\"terminal\":${quote(t.address)},\"keep\":true}", .Quiet) }
-        let tab = if t.tab != "" { t.tab.clone() } else { a.fresh("tb") }
-        let (pane, wrap, after) = (a.fresh("p"), a.fresh("s"), a.tab())
-        a.edit(.Adopt { space: t.space.clone(), tab, term: t.address.clone(), folder: t.folder(), pane, wrap, after })
+        let machine = machine_of(t.address)
+        let tab = if t.tab != "" { t.tab.clone() } else { a.fresh_on(machine, "tb") }
+        let (pane, wrap, after) = (a.fresh_on(machine, "p"), a.fresh_on(machine, "s"), a.tab())
+        let _ = a.try_edit(.Adopt { space: t.space.clone(), tab, term: t.address.clone(), folder: t.folder(), pane, wrap, after })
     }
     for p in 0..a.panes.len() {
         let address = a.panes[p].address.clone()
         let known = a.term_at(address)
         let gone = known is .None || (known is .Some(i) && a.terms[i].state == "finished")
-        if gone && !a.checking.contains(address) && a.panes[p].link != Link.Attached {
-            a.checking.push(address.clone())
+        if gone && a.panes[p].link != Link.Attached && now() >= (a.checked.get_cloned(address) ?? 0) + CHECK_NS && a.is_current(a.home_of(a.doc.pane_of(address))) {
+            a.checked.insert(address.clone(), now())
             a.ask("terminal.get", "{\"terminal\":${quote(address)}}", .Check { address })
         }
     }
@@ -34,6 +38,7 @@ fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
         a.popups_swept = true
         a.sweep_popups()
     }
+    a.watch_machines()
     a.tell_places()
     a.tell_seen()
     a.ask_branches()
@@ -41,11 +46,12 @@ fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
 
 fn App.tell_places(mut a: App) {
     let notes: Vec<(str, str)> = []
-    for i in 0..a.slot.doc.spaces.len() {
+    for i in 0..a.doc.spaces.len() {
+        if !a.is_current(a.doc.spaces[i].machine) { continue }
         let name = a.space_name(i)
-        for j in 0..a.slot.doc.spaces[i].tabs.len() {
+        for j in 0..a.doc.spaces[i].tabs.len() {
             let place = "$name / ${a.tab_name(i, j)}"
-            for term in terms_in(a.slot.doc.spaces[i].tabs[j].root) {
+            for term in terms_in(a.doc.spaces[i].tabs[j].root) {
                 if a.term_at(term) is .Some(k) && a.terms[k].is_live() && a.terms[k].place != place && (a.places.get_cloned(term) ?? "") != place {
                     notes.push((term.clone(), place.clone()))
                 }

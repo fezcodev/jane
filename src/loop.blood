@@ -48,12 +48,14 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
     let u = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, ws.ws_col, ws.ws_row)
     a.resized(ws.ws_col, ws.ws_row, ws.ws_xpixel.to_u32(), ws.ws_ypixel.to_u32())
     a.timers.set(.Tick, now() + TICK_NS)
+    a.start_status()
+    a.play(.Write { step: 0 })
     let keys: [u8; 65536] = [0; 65536]
     let shown = Shown {}
     while !a.quit {
         a.sync()
         if a.stale { a.relayout() }
-        if a.model.old { a.remodel() }
+        a.freshen()
         let held = a.held_until()
         if a.dirty && held == 0 && now() >= shown.at + FRAME_NS && !show(mut a, mut h, mut u, mut shown) { break }
         if !a.dirty || held > 0 { a.pay() }

@@ -1,92 +1,423 @@
-/// The list of workspaces and of agents.
+/// The sidebar: workspaces, with their machines when there are several, and agents with their children.
 namespace jane
 
-fn App.draw_sidebar(mut a: App, mut g: terminal.Grid) {
-    let look = a.config.theme
-    let s = a.regions.sidebar
-    let w = s.w - 1
-    fill(mut g, s, look.sidebar_bg)
-    let split = std.num.max<u16>(s.h / 2, 3)
-    let _ = put(mut g, 1, 0, w - 1, "jane", bold(look.accent))
-    // The spaces.
-    let end = split - 1
-    let n = a.slot.doc.spaces.len()
-    // A workspace has a second line when its folder is on a git branch. The shown one must fit.
-    let branches: Vec<str> = []
-    for i in 0..n { branches.push(a.branch(i)) }
-    let first: u64 = 0
-    loop {
-        let used: u16 = 2
-        for i in first..a.space_at + 1 { if i < n { used += if branches[i] == "" { 1 } else { 2 } } }
-        if used <= end || first >= a.space_at { break }
-        first += 1
+/// The look of a machine's state: glyph, word and color.
+fn MachineStatus.look(s: MachineStatus, look: Theme) -> (str, str, terminal.Color) {
+    match s {
+        .Online => ("●", "online", look.green)
+        .Connecting => ("◐", "connecting", look.yellow)
+        .Reconnecting => ("◐", "reconnecting", look.yellow)
+        .Attention => ("!", "attention", look.red)
+        .Disabled => ("·", "disabled", look.overlay0)
     }
-    let y: u16 = 2
-    for i in first..n {
-        if y >= end { break }
-        let id = a.slot.doc.spaces[i].id.clone()
-        let row = Box4 { x: 0, y, w, h: 1 }
-        let picked = a.mode == Mode.Navigate && a.nav == id
-        let here = id == a.space
-        let bg = if picked || (here && a.mode != Mode.Navigate) { look.active_row_bg } else { look.sidebar_bg }
-        fill(mut g, row, bg)
-        let mood = a.space_mood(i)
-        let at = put(mut g, 1, y, w, mood.icon(), on(ink(mood.color(look)), bg))
-        let _ = put(mut g, at + 1, y, less(w, at + 2), a.space_name(i), on(bold(if here { look.text } else { look.subtext0 }), bg))
-        a.hit(row, .Space { id: id.clone() })
-        y += 1
-        if branches[i] == "" || y >= end { continue }
-        let below = Box4 { x: 0, y, w, h: 1 }
-        fill(mut g, below, bg)
-        let _ = put(mut g, 3, y, less(w, 4), branches[i], on(ink(if here { look.mauve } else { look.overlay0 }), bg))
-        a.hit(below, .Space { id })
-        y += 1
-    }
-    let foot = split - 1
-    let _ = put(mut g, 1, foot, 3, "new", ink(look.overlay0))
-    a.hit(Box4 { x: 0, y: foot, w: 5, h: 1 }, .NewSpace)
-    put_right(mut g, Box4 { x: 0, y: 0, w, h: s.h }, foot, "help", ink(look.overlay0))
-    a.hit(Box4 { x: less(w, 5), y: foot, w: 5, h: 1 }, .Help)
-    // The agents.
-    let _ = put(mut g, 1, split + 1, 6, "agents", bold(look.overlay0))
-    put_right(mut g, Box4 { x: 0, y: 0, w, h: s.h }, split + 1, "priority", bold(look.overlay0))
-    y = split + 3
-    for m in a.agents() {
-        if y + 1 >= s.h { break }
-        let bg = if m.focused { look.active_row_bg } else { look.sidebar_bg }
-        let row = Box4 { x: 0, y, w, h: 1 }
-        fill(mut g, row, bg)
-        let tail = if m.tab == "" { "" } else { " · ${m.tab}" }
-        let word = m.mood.word()
-        let used = width_of(word) + width_of(tail) + 6
-        let at = put(mut g, 1, y, w, m.mood.icon(), on(ink(m.mood.color(look)), bg)) + 1
-        at = put(mut g, at, y, less(w, used), m.space, on(bold(if m.focused { look.text } else { look.subtext0 }), bg))
-        at = put(mut g, at, y, 3, " · ", on(ink(look.overlay0), bg))
-        at = put(mut g, at, y, less(w, at), word, on(faint(m.mood.color(look)), bg))
-        let _ = put(mut g, at, y, less(w, at), tail, on(ink(look.overlay0), bg))
-        a.hit(row, .Pane { id: m.pane.clone() })
-        y += 1
-    }
-    let _ = put(mut g, w - 1, s.h - 1, 1, "«", ink(look.overlay0))
-    a.hit(Box4 { x: w - 1, y: s.h - 1, w: 2, h: 1 }, .Sidebar)
 }
 
-fn App.draw_compact(mut a: App, mut g: terminal.Grid) {
+/// Whether there is something to say about the machine's state.
+fn MachineRow.ails(m: MachineRow) -> bool { m.name != "" && m.why != "" }
+
+/// How many rows the workspaces get of a sidebar this high.
+priv fn upper(h: u16, split: f64) -> u16 {
+    if h < 6 { return (h + 1) / 2 }
+    let rows = (h.to_f64() * std.num.min<f64>(std.num.max<f64>(split, 0.1), 0.9) + 0.5).to_u16()
+    std.num.min<u16>(std.num.max<u16>(rows, 3), h - 3)
+}
+
+/// What is under the row that navigate mode points at, and under the shown one.
+priv fn App.pointed_bg(a: App) -> terminal.Color { if a.config.theme.selection_bg == terminal.Color.Default { a.config.theme.active_row_bg } else { a.config.theme.selection_bg } }
+
+priv fn App.shown_bg(a: App) -> terminal.Color { if a.pointed() is .Some(_) && a.config.theme.selection_bg == terminal.Color.Default { a.config.theme.sidebar_bg } else { a.config.theme.active_row_bg } }
+
+/// What a row stands on, if not on the sidebar.
+priv fn App.space_bg(a: App, id: str, shown: bool) -> Option<terminal.Color> {
+    if a.pointed() is .Some(.Space { id: at }) && at == id { .Some(a.pointed_bg()) } else if shown { .Some(a.shown_bg()) } else { .None }
+}
+
+/// The workspace on the screen, or none while a machine without workspaces is chosen.
+priv fn App.shown_space(a: App) -> str { if a.has_chosen() { "" } else { a.space.clone() } }
+
+fn App.paint_sidebar(mut a: App) -> Picture {
     let look = a.config.theme
     let s = a.regions.sidebar
-    let y: u16 = 0
-    for i in 0..a.slot.doc.spaces.len() {
-        if y + 1 >= s.h { break }
-        let id = a.slot.doc.spaces[i].id.clone()
-        let bg = if id == a.space { look.active_row_bg } else { look.sidebar_bg }
-        let row = Box4 { x: 0, y, w: s.w - 1, h: 1 }
-        fill(mut g, row, bg)
-        let mood = a.space_mood(i)
-        let _ = put(mut g, 0, y, 1, "${(i + 1) % 10}", on(ink(if id == a.space { look.text } else { look.overlay0 }), bg))
-        let _ = put(mut g, 1, y, 1, mood.icon(), on(ink(mood.color(look)), bg))
-        a.hit(row, .Space { id })
-        y += 1
+    let p = Picture {}
+    p.stand(s, look.sidebar_bg)
+    p.pillar(s.right() - 1, s.y, s.h, "│", ink(look.surface_dim))
+    a.side.slots.clear()
+    a.side.spaces = Listing { start: a.side.spaces.start }
+    a.side.agents = Listing { start: a.side.agents.start }
+    let room = Box4 { w: s.w - 1, ..s }
+    if a.collapsed() && s.w <= COMPACT { a.paint_rail(mut p, room) } else {
+        let top = upper(s.h, a.side.split)
+        let (over, under) = (Box4 { h: top, ..room }, Box4 { y: s.y + top, h: s.h - top, ..room })
+        if s.w > 1 { p.handle(Box4 { x: s.right() - 2, y: s.bottom() - 1, w: 1, h: 1 }, .Sidebar) }
+        p.handle(Box4 { x: s.right() - 1, w: 1, ..s }, .Edge)
+        if s.h >= 6 { p.handle(Box4 { h: 1, ..under }, .Divide) }
+        a.paint_logo(mut p, over)
+        a.paint_spaces(mut p, over)
+        a.paint_foot(mut p, over)
+        a.paint_agents(mut p, under)
+        if s.w > 1 { let _ = p.write(s.right() - 2, s.bottom() - 1, 1, "«", ink(look.overlay0)) }
     }
-    let _ = put(mut g, 1, s.h - 1, 1, "»", ink(look.overlay0))
-    a.hit(Box4 { x: 0, y: s.h - 1, w: s.w - 1, h: 1 }, .Sidebar)
+    a.side.reveal = false
+    p
+}
+
+/// The rows above the workspaces: the wordmark, and an empty one when there is room.
+priv fn head_rows(h: u16) -> u16 { if h >= 4 { 2 } else { std.num.min<u16>(h, 1) } }
+
+priv fn App.paint_spaces(mut a: App, mut p: Picture, area: Box4) {
+    let head = head_rows(area.h)
+    let body = Box4 { y: area.y + head, h: less(area.h, head + 1), ..area }
+    a.side.foot = less(area.bottom(), 1)
+    let n = a.model.space_lines.len()
+    let sizes: Vec<Extent> = []
+    for l in a.model.space_lines { sizes.push(l.size) }
+    let start = a.side.spaces.start
+    if a.side.reveal && a.line_in_view() is .Some(i) { start = reveal(sizes, body.h, start, i) }
+    let m = metrics(sizes, body.h, start)
+    let wide = m.most == 0 || body.w < 2
+    a.side.spaces = Listing { start: m.start, body, bar: if wide { Box4 {} } else { Box4 { x: body.right() - 1, w: 1, ..body } }, m }
+    let w = if wide { body.w } else { body.w - 1 }
+    if !wide { p.handle(a.side.spaces.bar, .SpacesBar) }
+    let placed: Vec<(u64, Box4)> = []
+    let y = body.y
+    for i in m.start..n {
+        let row = Box4 { x: body.x, y, w, h: std.num.min<u16>(std.num.max<u16>(sizes[i].h, 1), body.h) }
+        if row.bottom() > body.bottom() { break }
+        placed.push((i, row))
+        y = row.bottom() + sizes[i].gap
+    }
+    a.find_slots(placed)
+    let active = a.active_machine()
+    let (dragged, drop) = a.dragged_space()
+    let nested = a.many_machines()
+    for (i, row) in placed {
+        if a.model.space_lines[i].space == NOWHERE { a.paint_machine(mut p, row, a.model.space_lines[i].machine) } else { a.paint_space(mut p, row, i, dragged, nested, active) }
+    }
+    if dragged != "" && !nested && drop > area.y && drop + 1 < area.bottom() { let _ = p.write(body.x, drop, body.w, "─".repeat(body.w.to_u64()), ink(a.config.theme.accent)) }
+    paint_bar(mut p, a.side.spaces, a.config.theme)
+}
+
+/// The line that must be in view: what the keys point at, or else what is shown.
+priv fn App.line_in_view(a: App) -> Option<u64> {
+    let want = a.pointed() ?? .Space { id: a.shown_space() }
+    for pass in 0..2 {
+        let found = a.model.space_lines.find_index { l =>
+            if l.space == NOWHERE { want is .Host { name } && a.model.machines[l.machine].name == name } else { want is .Space { id } && a.model.spaces[l.space].id == id }
+        }
+        if found is .Some(_) || pass == 1 { return found }
+        want = .Space { id: a.shown_space() }
+    }
+    .None
+}
+
+fn paint_bar(mut p: Picture, l: Listing, look: Theme) {
+    if l.bar.h == 0 { return }
+    let (top, len) = l.m.thumb(l.bar)
+    p.pillar(l.bar.x, l.bar.y, l.bar.h, "▕", ink(look.surface_dim))
+    p.pillar(l.bar.x, top, len, "▕", ink(look.overlay0))
+}
+
+priv fn App.paint_space(a: App, mut p: Picture, row: Box4, i: u64, dragged: str, nested: bool, active: str) {
+    let look = a.config.theme
+    let l = a.model.space_lines[i].clone()
+    let r = a.model.spaces[l.space].clone()
+    let shown = r.id == a.shown_space()
+    let held = r.id == dragged
+    let inner = if nested { Box4 { x: row.x + 2, w: less(row.w, 2), ..row } } else { row }
+    let bg = a.space_bg(r.id, shown)
+    if held && !(a.pointed() is .Some(.Space { id }) && id == r.id) { bg = .Some(look.surface1) }
+    if bg is .Some(c) { p.stand(inner, c) }
+    let away = r.stale || a.is_offline(r.machine)
+    if away { p.fade(.Some(look.overlay0)) }
+    let lines = a.space_lines(r, l, shown, shown || held)
+    let quiet = ink(look.overlay0)
+    for n in 0..lines.len() {
+        let y = inner.y + n.to_u16()
+        if y >= inner.bottom() { break }
+        let x = inner.x + if n == 0 { 1 } else { 3 }
+        if l.indented { x = p.write(inner.x, y, inner.w, if n == 0 { if l.last { "   └─ " } else { "   ├─ " } } else if l.last { "        " } else { "   │    " }, quiet) }
+        p.row(x, y, less(inner.right(), 2), lines[n], quiet)
+    }
+    p.fade(.None)
+    if l.fold != "" && row.w > 0 {
+        let at = Box4 { x: row.right() - 1, y: row.y, w: 1, h: 1 }
+        let _ = p.write(at.x, at.y, 1, if a.side.folded.contains(l.fold) { "▸" } else { "▾" }, ink(look.accent))
+        p.hit(at, .Fold { group: l.fold.clone() })
+    }
+    p.hit(row, .Space { id: r.id.clone() })
+    p.stand(Box4 {}, look.sidebar_bg)
+}
+
+fn App.is_offline(a: App, machine: str) -> bool { a.many_machines() && a.model.machines.any({ m => m.name == machine && m.status != MachineStatus.Online }) }
+
+/// What the row of a machine stands on. It is the active one when none of its rows shows it.
+priv fn App.machine_bg(a: App, m: MachineRow) -> Option<terminal.Color> {
+    if a.pointed() is .Some(.Host { name }) && name == m.name { return .Some(a.pointed_bg()) }
+    if a.target_machine() != m.name || (!a.has_chosen() && !a.side.folded_machines.contains(m.name) && a.space != "") { return .None }
+    .Some(a.shown_bg())
+}
+
+priv fn App.paint_machine(a: App, mut p: Picture, row: Box4, i: u64) {
+    let look = a.config.theme
+    let m = a.model.machines[i].clone()
+    if a.machine_bg(m) is .Some(c) { p.stand(row, c) }
+    let (glyph, word, color) = m.status.look(look)
+    let signal = if m.name == "" { "" } else if m.status == MachineStatus.Online { glyph } else if m.auth { "! auth" } else if m.status == MachineStatus.Attention { "! error" } else { "$glyph $word" }
+    let left = if signal == "" { row.w } else { less(row.w, std.num.min<u16>(width_of(signal), row.w) + 1) }
+    let arrow = if a.side.folded_machines.contains(m.name) { "▸" } else { "▾" }
+    let x = p.write(row.x, row.y, left, " $arrow ${m.label}", bold(if m.status == MachineStatus.Disabled { look.overlay0 } else { look.text }))
+    if signal != "" {
+        let from = std.num.min<u16>(x + 1, row.right())
+        x = p.write(from, row.y, row.right() - from, signal, a.badge_look(m, color))
+        if m.ails() { p.hit(Box4 { x: from, y: row.y, w: x - from, h: 1 }, .Why { machine: m.name.clone() }) }
+    }
+    let line = std.num.min<u16>(x + 1, row.right())
+    let _ = p.write(line, row.y, row.right() - line, "─".repeat((row.right() - line).to_u64()), ink(look.surface_dim))
+    if row.w > 1 { p.hit(Box4 { x: row.x + 1, y: row.y, w: 1, h: 1 }, .FoldMachine { name: m.name.clone() }) }
+    p.hit(row, .Machine { name: m.name.clone() })
+    p.stand(Box4 {}, look.sidebar_bg)
+}
+
+/// The state of a machine stands out when the mouse is on it and a click would say more.
+priv fn App.badge_look(a: App, m: MachineRow, color: terminal.Color) -> terminal.Style {
+    if m.ails() && a.side.hover == m.name { terminal.style_full(color, a.config.theme.active_row_bg, terminal.ATTR_REVERSE) } else { ink(color) }
+}
+
+priv fn App.paint_foot(a: App, mut p: Picture, area: Box4) {
+    if area.h == 0 || !a.takes_mouse() { return }
+    let look = a.config.theme
+    let quiet = ink(look.overlay0)
+    let y = area.bottom() - 1
+    let many = a.many_machines()
+    let label = if many { " new · ${a.machine_name(a.target_machine())}" } else { " new" }
+    let _ = p.write(area.x, y, area.w, label, quiet)
+    p.handle(Box4 { x: area.x, y, w: std.num.min<u16>(if many { width_of(label) } else { 5 }, area.w), h: 1 }, .NewSpace)
+    let wide: u16 = if a.side.attention { 8 } else { 6 }
+    p.handle(Box4 { x: less(area.right(), wide), y, w: std.num.min<u16>(wide, area.w), h: 1 }, .Menu)
+    if a.side.attention && !many { let _ = p.write(less(area.right(), 6), y, 2, "● ", bold(look.accent)) }
+    let _ = p.right(area, y, if a.side.attention && many { "● menu" } else { "menu" }, if a.side.attention && many { ink(look.accent) } else { quiet })
+}
+
+// ---- Agents ----
+
+priv fn App.paint_agents(mut a: App, mut p: Picture, area: Box4) {
+    if area.h == 0 { return }
+    let look = a.config.theme
+    let _ = p.write(area.x, area.y, area.w, "─".repeat(area.w.to_u64()), ink(look.surface_dim))
+    if area.h < 2 { return }
+    let _ = p.write(area.x, area.y + 1, area.w, " agents", bold(look.overlay0))
+    p.handle(p.right(area, area.y + 1, if a.sort() == Sort.Priority { "priority" } else { "grouped" }, bold(look.overlay0)), .Sort)
+    let body = Box4 { y: area.y + 3, h: less(area.h, 3), ..area }
+    if body.h == 0 { return }
+    let sizes: Vec<Extent> = []
+    for l in a.model.agent_lines { sizes.push(l.size) }
+    let m = metrics(sizes, body.h, a.side.agents.start)
+    let wide = m.most == 0 || body.w < 2
+    a.side.agents = Listing { start: m.start, body, bar: if wide { Box4 {} } else { Box4 { x: body.right() - 1, w: 1, ..body } }, m }
+    if !wide { p.handle(a.side.agents.bar, .AgentsBar) }
+    let quiet = ink(look.overlay0)
+    let pane = if a.has_chosen() { "" } else { a.pane() }
+    let y = body.y
+    for i in m.start..sizes.len() {
+        let l = a.model.agent_lines[i]
+        let row = Box4 { x: body.x, y, w: if wide { body.w } else { body.w - 1 }, h: std.num.min<u16>(std.num.max<u16>(sizes[i].h, 1), body.h) }
+        if row.bottom() > body.bottom() { break }
+        let r = a.model.agents[l.agent].clone()
+        if l.kid != NOWHERE {
+            let k = a.model.kids[l.kid].clone()
+            let x = p.write(row.x + 3, row.y, less(row.w, 3), k.lead, quiet)
+            p.row(x, row.y, less(row.right(), 1), a.kid_spans(k), quiet)
+            p.hit(row, .Agent { pane: r.pane.clone(), child: k.address.clone() })
+        } else {
+            let here = r.pane == pane && !r.stale
+            if here { p.stand(row, look.active_row_bg) }
+            if r.stale { p.fade(.Some(look.overlay0)) }
+            let lines = a.agent_lines(r, here)
+            for n in 0..std.num.min<u64>(lines.len(), row.h.to_u64()) { p.row(row.x + if n == 0 { 1 } else { 3 }, row.y + n.to_u16(), row.right(), lines[n], quiet) }
+            p.fade(.None)
+            p.stand(Box4 {}, look.sidebar_bg)
+            p.hit(row, .Agent { pane: r.pane.clone(), child: "" })
+        }
+        y = row.bottom() + sizes[i].gap
+    }
+    paint_bar(mut p, a.side.agents, look)
+}
+
+// ---- Dragging a workspace to another place ----
+
+/// Where a workspace can be dropped among the placed rows: before each that stands by itself or leads its group,
+/// and after the last one, unless that would part a group.
+priv fn App.find_slots(mut a: App, placed: Vec<(u64, Box4)>) {
+    let machine = a.target_machine()
+    let mine = placed.filter { x => a.model.space_lines[x.0].space != NOWHERE && a.model.spaces[a.model.space_lines[x.0].space].machine == machine }
+    let out: Vec<Slot4> = []
+    for x in mine {
+        let l = a.model.space_lines[x.0]
+        if l.indented || (l.fold != "" && !l.leads) { continue }
+        out.push(Slot4 { before: a.model.spaces[l.space].id.clone(), y: less(x.1.y, 1) })
+    }
+    if mine.len() > 0 {
+        let (at, row) = mine[mine.len() - 1]
+        let own = a.model.space_lines[at].fold.clone()
+        let (next, joined) = ("", false)
+        if at + 1 < a.model.space_lines.len() && a.model.space_lines[at + 1].space != NOWHERE {
+            let r = a.model.spaces[a.model.space_lines[at + 1].space]
+            next = r.id.clone()
+            joined = a.model.space_lines[at + 1].indented || (own != "" && r.group > 0 && a.model.groups[r.group - 1] == own)
+        }
+        if !joined && row.bottom() < a.side.foot { out.push(Slot4 { before: next, y: row.bottom() }) }
+    }
+    a.side.slots = move out
+}
+
+/// The place for something that is let go here.
+fn App.slot_at(a: App, x: u16, y: u16) -> Option<Slot4> {
+    let body = a.side.spaces.body
+    if body.h == 0 || y + 1 < body.y || y >= a.side.foot { return .None }
+    let machine = a.target_machine()
+    for h in a.pictures.sidebar.hits { if h.area.has(x, y) && h.click is .Space { id } && a.model.spaces.any({ s => s.id == id && s.machine != machine }) { return .None } }
+    let best: Option<Slot4> = .None
+    let least: u16 = 65535
+    for s in a.side.slots {
+        let far = if s.y > y { s.y - y } else { y - s.y }
+        if far < least {
+            least = far
+            best = .Some(s.clone())
+        }
+    }
+    best
+}
+
+/// Worktrees stay with their group, and only what is on the chosen machine can move.
+fn App.can_move(a: App, id: str) -> bool { a.model.spaces.any({ s => s.id == id && s.machine == a.target_machine() && !s.stale && !s.linked }) }
+
+/// The workspace that the mouse drags, and the line where it would go.
+priv fn App.dragged_space(a: App) -> (str, u16) {
+    let .Press { what: .Space { id }, x, y, to_x, to_y } = a.drag else { return ("", 0) }
+    if (x == to_x && y == to_y) || !a.can_move(id) { return ("", 0) }
+    if a.slot_at(to_x, to_y) is .Some(s) { (id.clone(), s.y) } else { ("", 0) }
+}
+
+// ---- The rail of four columns ----
+
+/// Below the letter of the wordmark: numbered workspaces over numbered agents, each with the glyph of its state.
+priv fn App.paint_rail(mut a: App, mut p: Picture, room: Box4) {
+    if room.w == 0 || room.h == 0 { return }
+    let look = a.config.theme
+    let whole = room.h < 7
+    let top = Box4 { h: if whole { room.h } else { (room.h + 1) / 2 }, ..room }
+    let bottom = if whole { Box4 {} } else { Box4 { y: top.bottom() + 1, h: room.h - top.h - 1, ..room } }
+    let at = Box4 { x: room.x + room.w / 2, y: room.bottom() - 1, w: 1, h: 1 }
+    p.handle(at, .Sidebar)
+    let head: u16 = if top.h > 2 { 2 } else if top.h == 2 { 1 } else { 0 }
+    if head > 0 { a.paint_initial(mut p, top) }
+    let body = Box4 { y: top.y + head, h: top.h - head, ..top }
+    if a.many_machines() { a.rail_machines(mut p, body) } else { a.rail_spaces(mut p, body) }
+    if !whole { let _ = p.write(top.x, top.bottom(), top.w, "─".repeat(top.w.to_u64()), ink(look.surface_dim)) }
+    a.rail_agents(mut p, bottom)
+    let _ = p.write(at.x, at.y, 1, "»", if a.side.attention && !a.many_machines() { bold(look.accent) } else { ink(look.overlay0) })
+}
+
+/// A number in two columns.
+priv fn short(n: u64) -> str { if n < 10 { "$n " } else { "$n" } }
+
+priv fn App.rail_spaces(a: App, mut p: Picture, body: Box4) {
+    let look = a.config.theme
+    for i in 0..std.num.min<u64>(a.model.spaces.len(), body.h.to_u64()) {
+        let r = a.model.spaces[i].clone()
+        let row = Box4 { y: body.y + i.to_u16(), h: 1, ..body }
+        let bg = a.space_bg(r.id, r.id == a.shown_space())
+        if bg is .Some(c) { p.stand(row, c) }
+        let pointed = a.pointed() is .Some(.Space { id }) && id == r.id
+        let _ = p.write(row.x, row.y, std.num.min<u16>(row.w, 2), short(i + 1), ink(if pointed { look.overlay1 } else if r.id == a.shown_space() { look.text } else { look.overlay0 }))
+        let _ = p.write(row.x + 2, row.y, less(row.w, 2), a.glyph(r.mood), ink(r.mood.color(look)))
+        p.hit(row, .Space { id: r.id.clone() })
+        p.stand(Box4 {}, look.sidebar_bg)
+    }
+}
+
+/// The same with the machines between them. Here a fold hides only what is on a machine.
+priv fn App.rail_machines(mut a: App, mut p: Picture, body: Box4) {
+    let look = a.config.theme
+    let rows: Vec<(u64, u64)> = []
+    for m in 0..a.model.machines.len() {
+        rows.push((m, 0))
+        if a.side.folded_machines.contains(a.model.machines[m].name) { continue }
+        let n: u64 = 0
+        for s in 0..a.model.spaces.len() {
+            if a.model.spaces[s].machine != a.model.machines[m].name { continue }
+            n += 1
+            rows.push((s, n))
+        }
+    }
+    let sizes: Vec<Extent> = []
+    for _r in rows { sizes.push(Extent {}) }
+    let start = a.side.spaces.start
+    if a.side.reveal {
+        let at: Option<u64> = match a.pointed() {
+            .Some(.Host { name }) => rows.find_index { r => r.1 == 0 && a.model.machines[r.0].name == name }
+            .Some(.Space { id }) => rows.find_index { r => r.1 > 0 && a.model.spaces[r.0].id == id }
+            .None => .None
+        }
+        if at is .Some(i) { start = reveal(sizes, body.h, start, i) }
+    }
+    let m = metrics(sizes, body.h, start)
+    a.side.spaces = Listing { start: m.start, body, m }
+    for i in m.start..m.start + m.visible {
+        let row = Box4 { y: body.y + (i - m.start).to_u16(), h: 1, ..body }
+        if rows[i].1 == 0 {
+            let host = a.model.machines[rows[i].0].clone()
+            if a.machine_bg(host) is .Some(c) { p.stand(row, c) }
+            let arrow = if a.side.folded_machines.contains(host.name) { "▸" } else { "▾" }
+            let _ = p.write(row.x, row.y, less(row.w, 1), "$arrow${if host.name == "" { "L" } else { "${rows[i].0 + 1}" }}", ink(if host.status == MachineStatus.Online { look.text } else { look.overlay0 }))
+            if host.name != "" {
+                let (glyph, _, color) = host.status.look(look)
+                let at = p.right(row, row.y, glyph, a.badge_look(host, color))
+                if host.ails() { p.hit(at, .Why { machine: host.name.clone() }) }
+            }
+            if row.w > 1 { p.hit(Box4 { w: 1, ..row }, .FoldMachine { name: host.name.clone() }) }
+            p.hit(row, .Machine { name: host.name.clone() })
+        } else {
+            let r = a.model.spaces[rows[i].0].clone()
+            let shown = r.id == a.shown_space()
+            if a.space_bg(r.id, shown) is .Some(c) { p.stand(row, c) }
+            let away = r.stale || a.is_offline(r.machine)
+            if away { p.fade(.Some(look.overlay0)) }
+            let x = p.write(row.x, row.y, row.w, " ${rows[i].1}", ink(if shown { look.text } else { look.overlay0 }))
+            let _ = p.write(x, row.y, less(row.right(), x), a.glyph(r.mood), ink(r.mood.color(look)))
+            p.fade(.None)
+            p.hit(row, .Space { id: r.id.clone() })
+        }
+        p.stand(Box4 {}, look.sidebar_bg)
+    }
+}
+
+/// The agents in the order of the list. With several machines each has the first letter of its own.
+priv fn App.rail_agents(a: App, mut p: Picture, body: Box4) {
+    let look = a.config.theme
+    let many = a.many_machines()
+    let room = if many { body.h } else { less(body.h, 1) }
+    let pane = if a.has_chosen() { "" } else { a.pane() }
+    let n: u64 = 0
+    for l in a.model.agent_lines {
+        if l.kid != NOWHERE { continue }
+        if n >= room.to_u64() { break }
+        let r = a.model.agents[l.agent].clone()
+        let row = Box4 { y: body.y + n.to_u16(), h: 1, ..body }
+        let here = r.pane == pane && !r.stale
+        n += 1
+        if here { p.stand(row, look.active_row_bg) }
+        if r.stale { p.fade(.Some(look.overlay0)) }
+        if many {
+            let label = a.machine_name(r.machine)
+            let first = if label == "" { "?" } else { label[0..std.text.decode_char(label, 0).len].clone() }
+            let _ = p.write(row.x, row.y, row.w, "$first${a.glyph(r.mood)}", ink(r.mood.color(look)))
+        } else {
+            let _ = p.write(row.x, row.y, std.num.min<u16>(row.w, 2), short(n), ink(if here { look.text } else { look.overlay0 }))
+            let _ = p.write(row.x + 2, row.y, less(row.w, 2), a.glyph(r.mood), ink(r.mood.color(look)))
+        }
+        p.fade(.None)
+        p.hit(row, .Agent { pane: r.pane.clone(), child: "" })
+        p.stand(Box4 {}, look.sidebar_bg)
+    }
 }

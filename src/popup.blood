@@ -13,7 +13,9 @@ enum After { @std.Default(default) Nothing }
 struct Popup {
     argv: Vec<str> = []
     env: Vec<(str, str)> = []
-    /// Empty is the folder of the focused pane.
+    /// The machine where it runs. Empty is this one.
+    machine: str = ""
+    /// Empty is the folder of the focused pane, if that is on the same machine.
     cwd: str = ""
     title: str = ""
     /// Without a size it is half of the room for panes.
@@ -51,7 +53,7 @@ fn App.popup_tile(a: App) -> Option<Tile> {
     if !a.has_popup() { return .None }
     let .Some(b) = popup_box(p.width, p.height, a.regions.surface) else { return .None }
     let plain = a.pane_at(p.term) is .Some(i) && a.panes[i].alternate
-    let t = tile("", p.term, p.title, b, TileLook { border: true, alternate: plain })
+    let t = tile(Framed { id: "", term: p.term.clone(), title: p.title.clone(), rect: b }, b, ALL_EDGES, plain, a.config.chrome)
     .Some(t)
 }
 
@@ -65,9 +67,8 @@ fn App.start_popup(mut a: App, move p: Popup) {
     let params = "{\"argv\":${json_list(p.argv)},\"env\":${json_map(p.env)},\"rm\":true,\"no_parent\":true,\"display\":${a.display()}"
     params.push(",\"labels\":{\"$POPUP_LABEL\":\"1\",\"$OWNER_LABEL\":${quote(a.popup_owner)}}")
     params.push(",\"size\":{\"cols\":${std.num.max<u16>(less(b.w, 3), 2)},\"rows\":${std.num.max<u16>(less(b.h, 2), 1)}}")
-    let folder = if p.cwd == "" { a.new_folder() } else { p.cwd.clone() }
-    if folder != "" { params.push(",\"cwd\":${quote(folder)}") }
-    params.push("}")
+    let folder = if p.cwd == "" { a.new_folder(p.machine) } else { p.cwd.clone() }
+    params.push("${in_folder(folder)}${on_machine(p.machine)}}")
     a.show_popup(move p)
     a.ask("terminal.run", params, .Popup { number: a.popup.number })
 }
@@ -82,6 +83,11 @@ priv fn App.show_popup(mut a: App, move p: Popup) {
     a.stale = true
     a.dirty = true
 }
+
+/// The parts of a request that say where something runs. Without a folder hc takes the home folder there.
+priv fn in_folder(folder: str) -> str { if folder == "" { "" } else { ",\"cwd\":${quote(folder)}" } }
+
+fn on_machine(machine: str) -> str { if machine == "" { "" } else { ",\"on\":${quote(machine)}" } }
 
 fn json_list(items: [str]) -> str {
     let out = "["
@@ -144,7 +150,7 @@ fn App.popup_over(mut a: App, _code: Option<i64>) needs { Gh } {
 /// A program ended by itself, or hc does not know its terminal any more.
 fn App.term_gone(mut a: App, term: str, code: Option<i64>) needs { Gh } {
     if term != "" && a.popup.term == term { a.popup_over(code) }
-    if a.slot.doc.pane_of(term) != "" { a.edit(.Gone { term: term.clone() }) }
+    if a.doc.pane_of(term) != "" { let _ = a.try_edit(.Gone { term: term.clone() }) }
 }
 
 /// The connection is gone. A popup whose start hc never answered goes with it. Others come back with the connection.
@@ -224,13 +230,14 @@ fn App.clear_pane(mut a: App) needs { Gh } {
 fn App.run_command(mut a: App, n: u64) needs { std.sys.Random } {
     if n >= a.config.keys.commands.len() { return }
     let c = a.config.keys.commands[n].clone()
+    let machine = a.active_machine()
     match c.kind {
         .Shell => {
-            let params = "{\"argv\":${json_list(["/bin/sh", "-lc", c.command.clone()])},\"cwd\":${quote(a.new_folder())},\"env\":${json_map(a.active_env())},\"timeout\":600}"
+            let params = "{\"argv\":${json_list(["/bin/sh", "-lc", c.command.clone()])},\"env\":${json_map(a.active_env())},\"timeout\":600${in_folder(a.new_folder(machine))}${on_machine(machine)}}"
             a.ask("machine.exec", params, .Exec { command: c.command.clone() })
         }
         .Pane => a.split_with(false, ["/bin/sh", "-c", c.command.clone()])
-        .Popup => a.start_popup(Popup { argv: ["/bin/sh", "-c", c.command.clone()], env: a.active_env(), title: c.description.clone(), width: c.width, height: c.height })
+        .Popup => a.start_popup(Popup { argv: ["/bin/sh", "-c", c.command.clone()], env: a.active_env(), machine, title: c.description.clone(), width: c.width, height: c.height })
     }
 }
 
@@ -255,12 +262,13 @@ priv const EDIT_TEXT: str = "f=$$1; eval \"$${EDITOR:-vi} \\\"\\$$f\\\"\"; s=$$?
 fn App.edit_scrollback(mut a: App) needs { Gh } {
     let .Some(i) = a.pane_at(a.focused()) else { return }
     let text = a.panes[i].vt.all_text()
+    let machine = a.active_machine()
     if text.len() == 0 || text[text.len() - 1] != '\n' { text.push('\n') }
-    let params = "{\"argv\":${json_list(["/bin/sh", "-c", KEEP_TEXT.clone()])},\"input\":\"${std.enc.base64_str(text, .Standard)}\",\"timeout\":30}"
-    a.ask("machine.exec", params, .KeptText)
+    let params = "{\"argv\":${json_list(["/bin/sh", "-c", KEEP_TEXT.clone()])},\"input\":\"${std.enc.base64_str(text, .Standard)}\",\"timeout\":30${on_machine(machine)}}"
+    a.ask("machine.exec", params, .KeptText { machine })
 }
 
-fn App.kept_text(mut a: App, r: std.json.Value, why: str) {
+fn App.kept_text(mut a: App, machine: str, r: std.json.Value, why: str) {
     let path = decoded(text_of(r, "stdout"))
     let wrong = if why != "" { why.clone() } else if path == "" { decoded(text_of(r, "stderr")).trim() } else { "" }
     if path == "" || wrong != "" {
@@ -269,7 +277,7 @@ fn App.kept_text(mut a: App, r: std.json.Value, why: str) {
     }
     let env = a.active_env()
     if a.editor != "" { env.push(("EDITOR", a.editor.clone())) }
-    a.start_popup(Popup { argv: ["/bin/sh", "-c", EDIT_TEXT.clone(), "sh", path], env, title: "scrollback", width: .Some(.Percent { n: 100 }), height: .Some(.Percent { n: 100 }) })
+    a.start_popup(Popup { argv: ["/bin/sh", "-c", EDIT_TEXT.clone(), "sh", path], env, machine: machine.clone(), title: "scrollback", width: .Some(.Percent { n: 100 }), height: .Some(.Percent { n: 100 }) })
 }
 
 priv fn decoded(text: str) -> str {

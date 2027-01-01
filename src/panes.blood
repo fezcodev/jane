@@ -55,7 +55,7 @@ fn App.input(mut a: App, address: str, data: [u8]) {
 fn App.kill(mut a: App, address: str) {
     if address == "" { return }
     a.killing.push(address.clone())
-    a.ask("terminal.kill", "{\"terminal\":${quote(address)}}", .Quiet)
+    a.ask("terminal.kill", "{\"terminal\":${quote(address)}}", .Kill { address: address.clone() })
 }
 
 fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
@@ -209,7 +209,7 @@ fn App.attached(mut a: App, address: str, serial: u64, why: str, channel: u32) n
     if why != "" {
         a.panes[i].link = .Ended
         a.panes[i].why = why.clone()
-        a.checking.retain { c => c != address }
+        let _ = a.checked.remove(address)
         a.dirty = true
         return
     }

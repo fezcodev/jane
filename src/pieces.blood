@@ -1,0 +1,190 @@
+/// The texts of one row in the sidebar, and how they share its width.
+namespace jane
+
+@derive(Copy, Eq)
+enum PieceKind { Icon, Git, Text }
+
+/// One token of a row. Only a text can be cut. Git's two numbers have a color each.
+struct Span { kind: PieceKind, text: str, style: terminal.Style, second: str = "", second_style: terminal.Style = terminal.default_style() }
+
+priv fn Span.width(s: Span) -> u64 { (width_of(s.text) + width_of(s.second)).to_u64() + (if s.text != "" && s.second != "" { 1 } else { 0 }) }
+
+priv fn between(a: PieceKind, b: PieceKind) -> str { if a == PieceKind.Icon || b == PieceKind.Git { " " } else { " · " } }
+
+/// The least width that the chosen spans need: a text can shrink to one column.
+priv fn least(spans: Vec<Span>, on: Vec<bool>) -> u64 {
+    let out: u64 = 0
+    let last: Option<PieceKind> = .None
+    for i in 0..spans.len() {
+        if !on[i] { continue }
+        if last is .Some(k) { out += width_of(between(k, spans[i].kind)).to_u64() }
+        out += if spans[i].kind == PieceKind.Text { 1 } else { spans[i].width() }
+        last = .Some(spans[i].kind)
+    }
+    out
+}
+
+/// Writes a row into the columns from `x` to `right`. What fits is shared out one column at a time, and when there
+/// is not even one for each, the first texts go.
+fn Picture.row(mut p: Picture, x: u16, y: u16, right: u16, spans: Vec<Span>, dots: terminal.Style) {
+    if x >= right { return }
+    let room = (right - x).to_u64()
+    let n = spans.len()
+    let on: Vec<bool> = Vec.filled(n, true)
+    if least(spans, on) > room {
+        for i in 0..n { on[i] = spans[i].kind != PieceKind.Text }
+        for k in 0..n {
+            let i = n - 1 - k
+            if on[i] { continue }
+            on[i] = true
+            if least(spans, on) > room { on[i] = false }
+        }
+    }
+    let widths: Vec<u64> = []
+    for i in 0..n { widths.push(if on[i] && spans[i].kind == PieceKind.Text { 1 } else { 0 }) }
+    let need = least(spans, on)
+    let left = if room > need { room - need } else { 0 }
+    loop {
+        let grew = false
+        for i in 0..n {
+            if left > 0 && widths[i] > 0 && widths[i] < spans[i].width() {
+                widths[i] += 1
+                left -= 1
+                grew = true
+            }
+        }
+        if !grew { break }
+    }
+    let at = x
+    let last: Option<PieceKind> = .None
+    for i in 0..n {
+        if !on[i] || at >= right { continue }
+        if last is .Some(k) { at = p.write(at, y, right - at, between(k, spans[i].kind), dots) }
+        last = .Some(spans[i].kind)
+        if spans[i].kind == PieceKind.Text {
+            at = p.write(at, y, less(right, at), shorten(spans[i].text, widths[i].to_u16()), spans[i].style)
+            continue
+        }
+        at = p.write(at, y, less(right, at), spans[i].text, spans[i].style)
+        if spans[i].second == "" { continue }
+        if spans[i].text != "" { at = p.write(at, y, less(right, at), " ", spans[i].style) }
+        at = p.write(at, y, less(right, at), spans[i].second, spans[i].second_style)
+    }
+}
+
+/// The glyph of a state, in the style that the config wants.
+fn App.glyph(a: App, m: Mood) -> str { if !a.config.chrome.symbols && m is .Blocked | .Done | .Working { "●" } else { m.icon() } }
+
+priv fn Mood.word_of_space(m: Mood) -> str { if m is .None | .Unknown { "unknown" } else { m.word() } }
+
+/// What a token of a workspace says, or nothing.
+priv fn SpaceRow.says(r: SpaceRow, t: Token, l: SpaceLine) -> str {
+    match t {
+        .Icon => "●"
+        .State => l.mood.word_of_space()
+        .Workspace => l.label.clone()
+        .Branch => { if l.indented { "" } else { r.branch.clone() } }
+        .Git => { if l.indented || r.ahead + r.behind == 0 { "" } else { "↑" } }
+        _ => ""
+    }
+}
+
+/// How many lines a workspace takes. A line on which no token says anything is left out.
+fn App.space_height(a: App, r: SpaceRow, l: SpaceLine) -> u16 {
+    let out: u16 = 0
+    for row in a.config.chrome.space_rows {
+        for x in row {
+            let text = r.says(x.token, l)
+            if text != "" && x.look_for(text) is .Some(_) {
+                out += 1
+                break
+            }
+        }
+    }
+    out
+}
+
+fn App.space_lines(a: App, r: SpaceRow, l: SpaceLine, here: bool, high: bool) -> Vec<Vec<Span>> {
+    let look = a.config.theme
+    let out: Vec<Vec<Span>> = []
+    for row in a.config.chrome.space_rows {
+        let line: Vec<Span> = []
+        for x in row {
+            let text = r.says(x.token, l)
+            if text == "" { continue }
+            let .Some(own) = x.look_for(text) else { continue }
+            match x.token {
+                .Icon => line.push(Span { kind: .Icon, text: a.glyph(l.mood), style: own.over(ink(l.mood.color(look))) })
+                .State => line.push(Span { kind: .Text, text, style: own.over(ink(l.mood.color(look))) })
+                .Workspace => line.push(Span { kind: .Text, text, style: own.over(if high { bold(look.text) } else { ink(look.subtext0) }) })
+                .Branch => line.push(Span { kind: .Text, text, style: own.over(ink(if here { look.mauve } else { look.overlay0 })) })
+                _ => line.push(Span {
+                    kind: .Git, text: if r.ahead > 0 { "↑${r.ahead}" } else { "" }, style: own.over(ink(look.green))
+                    second: if r.behind > 0 { "↓${r.behind}" } else { "" }, second_style: own.over(ink(look.red))
+                })
+            }
+        }
+        if line.len() > 0 { out.push(move line) }
+    }
+    out
+}
+
+/// What a token of an agent says, or nothing.
+priv fn App.agent_says(a: App, r: AgentRow, t: Token) -> str {
+    match t {
+        .Icon => "●"
+        .State => r.mood.word()
+        .Machine => { if a.many_machines() { a.machine_name(r.machine) } else { "" } }
+        .Workspace => r.workspace.clone()
+        .Tab => r.tab.clone()
+        .Pane => r.title.clone()
+        .Agent => r.agent.clone()
+        .RawTitle => { if a.model.at.get_cloned(r.term) is .Some(k) { clean_line(a.terms[k].title) } else { "" } }
+        .Title => { if a.model.at.get_cloned(r.term) is .Some(k) { clean_line(still(a.terms[k].title)) } else { "" } }
+        .Label { name } => { if a.model.at.get_cloned(r.term) is .Some(k) { clean_line(a.terms[k].tag(name)) } else { "" } }
+        .Branch | .Git => ""
+    }
+}
+
+fn App.agent_height(a: App, r: AgentRow) -> u16 {
+    let out: u16 = 0
+    for row in a.config.chrome.rows_for(r.agent) {
+        for x in row {
+            let text = a.agent_says(r, x.token)
+            if text != "" && x.look_for(text) is .Some(_) {
+                out += 1
+                break
+            }
+        }
+    }
+    std.num.max<u16>(out, 1)
+}
+
+fn App.agent_lines(a: App, r: AgentRow, here: bool) -> Vec<Vec<Span>> {
+    let look = a.config.theme
+    let out: Vec<Vec<Span>> = []
+    let quiet = ink(look.overlay0)
+    for row in a.config.chrome.rows_for(r.agent) {
+        let line: Vec<Span> = []
+        for x in row {
+            let text = a.agent_says(r, x.token)
+            if text == "" { continue }
+            let .Some(own) = x.look_for(text) else { continue }
+            match x.token {
+                .Icon => line.push(Span { kind: .Icon, text: a.glyph(r.mood), style: own.over(ink(r.mood.color(look))) })
+                .State => line.push(Span { kind: .Text, text, style: own.over(ink(r.mood.color(look))) })
+                .Workspace => line.push(Span { kind: .Text, text, style: own.over(bold(if here { look.text } else { look.subtext0 })) })
+                _ => line.push(Span { kind: .Text, text, style: own.over(quiet) })
+            }
+        }
+        if line.len() > 0 { out.push(move line) }
+    }
+    if out.len() == 0 { out.push([Span { kind: .Icon, text: a.glyph(r.mood), style: ink(r.mood.color(look)) }]) }
+    out
+}
+
+fn App.kid_spans(a: App, k: KidRow) -> Vec<Span> {
+    let look = a.config.theme
+    let out = [Span { kind: .Icon, text: a.glyph(k.mood), style: ink(k.mood.color(look)) }, Span { kind: .Text, text: k.name.clone(), style: ink(look.subtext0) }]
+    if k.title != "" && k.title != k.name { [out[0].clone(), out[1].clone(), Span { kind: .Text, text: k.title.clone(), style: ink(look.overlay0) }] } else { [out[0].clone(), out[1].clone()] }
+}

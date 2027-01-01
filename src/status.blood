@@ -1,0 +1,98 @@
+/// What the entries at the right end of the tab bar say. Each is looked at again when it is due, and not before.
+namespace jane
+
+const MIN_STRIP: u16 = 17
+
+struct Status {
+    /// The text of each entry, by its place in the config.
+    texts: Vec<str> = []
+    /// When each is due again, and whether its command still runs.
+    priv due: Vec<u64> = []
+    priv busy: Vec<bool> = []
+}
+
+/// Starts over: at the start, and after the config changed.
+fn App.start_status(mut a: App) {
+    let n = a.config.chrome.bar.len()
+    a.status = Status { texts: Vec.filled(n, ""), due: Vec.filled(n, 0), busy: Vec.filled(n, false) }
+    if n > 0 { a.timers.set(.Status, now()) }
+}
+
+/// Reads the clock and starts commands, as far as they are due.
+fn App.look_at_status(mut a: App) needs { std.sys.Clock } {
+    let at = now()
+    let soon: u64 = 0
+    for i in 0..std.num.min<u64>(a.status.due.len(), a.config.chrome.bar.len()) {
+        match a.config.chrome.bar[i].clone() {
+            .Clock { format } => {
+                if at >= a.status.due[i] {
+                    let stamp = std.sys.Clock.wall()
+                    let wall = stamp.ns
+                    let offset = std.sys.Clock.zone_offset(stamp) catch { std.sys.IoError { .. } => 0 }
+                    a.say_status(i, Moment.of(wall / 1_000_000_000, offset).say(format) ?? "")
+                    let every: i64 = if has_seconds(format) { 1_000_000_000 } else { 60_000_000_000 }
+                    // A little late rather than early, or it would show the old time until the next one.
+                    a.status.due[i] = at + (every - wall % every).to_u64() + 1_000_000
+                }
+            }
+            .Command { line, every, limit } => {
+                if at >= a.status.due[i] && !a.status.busy[i] {
+                    if a.online {
+                        let on = a.active_machine()
+                        let place = if on == "" { "" } else { ",\"on\":${quote(on)}" }
+                        a.status.busy[i] = true
+                        a.ask("machine.exec", "{\"argv\":[\"/bin/sh\",\"-lc\",${quote(line)}],\"timeout\":$limit$place}", .Status { entry: i, line })
+                    }
+                    a.status.due[i] = at + if a.online { every * 1_000_000_000 } else { TICK_NS }
+                }
+            }
+            _ => continue
+        }
+        if soon == 0 || a.status.due[i] < soon { soon = a.status.due[i] }
+    }
+    if soon > 0 { a.timers.set(.Status, std.num.max<u64>(soon, at + 1_000_000)) }
+}
+
+/// The answer of a command. Its last line with something in it counts, and nothing when it failed.
+fn App.got_status(mut a: App, i: u64, line: str, why: str, r: std.json.Value) {
+    // The config may have changed meanwhile.
+    if i >= a.config.chrome.bar.len() || !(a.config.chrome.bar[i] is .Command { line: l, .. } && l == line) { return }
+    a.status.busy[i] = false
+    let ok = why == "" && r.get_view("code") is .Some(c) && c.as_u64() == .Some(0) && !flag_of(r, "timed_out")
+    let text = ""
+    if ok {
+        let raw = std.enc.base64_decode_vec(std.bytes.of_str(text_of(r, "stdout")), .Standard) catch { std.Malformed { .. } => [] }
+        for l in std.text.from_utf8_lossy(raw).lines() {
+            let c = clean(l, 200)
+            if c != "" { text = c }
+        }
+    }
+    a.say_status(i, text)
+}
+
+/// The commands that ran are lost with the connection.
+fn App.forget_status(mut a: App) { for i in 0..a.status.busy.len() { a.status.busy[i] = false } }
+
+priv fn App.say_status(mut a: App, i: u64, text: str) {
+    if a.status.texts[i] == text { return }
+    a.status.texts[i] = text.clone()
+    a.pictures_old()
+}
+
+/// The texts at the right end, each with whether it stands out.
+fn App.status_parts(a: App, zoomed: bool) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    for i in 0..a.config.chrome.bar.len() {
+        let text = match a.config.chrome.bar[i] {
+            .Zoom => if zoomed { "ZOOM" } else { "" }
+            .Hostname => a.host_of(a.active_machine())
+            .Text { text } => text.clone()
+            _ => if i < a.status.texts.len() { a.status.texts[i].clone() } else { "" }
+        }
+        if text != "" { out.push((text, a.config.chrome.bar[i] is .Zoom)) }
+    }
+    out
+}
+
+/// What the machine calls itself.
+fn App.host_of(a: App, machine: str) -> str { if machine == "" { a.core.clone() } else { machine.clone() } }

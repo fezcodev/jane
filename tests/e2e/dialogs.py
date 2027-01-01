@@ -261,7 +261,7 @@ def test_menus_by_keys_and_mouse(t):
     t.see("copied to clipboard")
     right(t, 40, 10)
     press(t, "Swap with focused pane")
-    t.see(r"││ready>")
+    t.see(r"[$#%] *││ready>")
     right(t, 100, 10)
     press(t, "Close pane")
     t.gone("┐┌")
@@ -430,7 +430,7 @@ def test_the_wall_counts_states(t):
 def test_goto_stays_fast_with_200_tabs(t):
     t.ready()
     me = t.terminals()[0]["address"]
-    spaces = [{"id": f"s{i}", "name": f"space {i}", "folder": "/", "tabs": [{"id": f"s{i}t{j}", "name": f"tab {i}-{j}", "root": {"id": f"r{i}-{j}", "type": "row", "children": [{"id": f"p{i}-{j}", "type": "block"}]}} for j in range(10)]} for i in range(20)]
+    spaces = [{"id": f"s{i}", "name": f"space {i}", "folder": "/", "tabs": [{"id": f"s{i}t{j}", "name": f"tab {i}-{j}", "root": {"id": f"r{i}-{j}", "type": "row", "children": [{"id": f"p{i}-{j}", "type": "block", "content": {}}]}} for j in range(10)]} for i in range(20)]
     doc = t.call("doc.get", name="herdr-app")
     t.call("doc.set", name="herdr-app", version=doc["version"], value={"spaces": doc["value"]["spaces"] + spaces})
     t.see("space 1")

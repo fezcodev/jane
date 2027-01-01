@@ -43,8 +43,8 @@ fn App.spots(a: App) -> Vec<Spot> {
     let kids: Map<str, u64> = Map.new()
     for i in 0..a.model.agents.len() { if a.model.agents[i].kid_count > 0 { kids.insert(a.model.agents[i].term.clone(), i) } }
     let focused = a.pane()
-    for i in 0..a.slot.doc.spaces.len() {
-        let s = a.slot.doc.spaces[i]
+    for i in 0..a.doc.spaces.len() {
+        let s = a.doc.spaces[i]
         let known = i < a.model.spaces.len() && a.model.spaces[i].id == s.id
         let name = if known { a.model.spaces[i].name.clone() } else { a.space_name(i) }
         let branch = if known { a.model.spaces[i].branch.clone() } else { "" }

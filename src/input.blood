@@ -94,39 +94,6 @@ fn App.paste(mut a: App, text: [u8]) needs { Gh } {
     a.input(address, bytes)
 }
 
-fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
-    match a.config.step(p) {
-        .None => ()
-        .Leave => { a.mode = .Terminal }
-        .Open => {
-            a.mode = .Terminal
-            if a.slot.doc.space_index(a.nav) is .Some(_) { a.show_space(a.nav.clone()) }
-        }
-        .Stay { act } => a.run(act)
-        .Run { act } => {
-            // A number without its workspace, tab or agent is a slip, and the mode stays.
-            let there = match act {
-                .SpaceNumber(n) => n < a.slot.doc.spaces.len()
-                .TabNumber(n) => a.space != "" && n < a.slot.doc.spaces[a.space_at].tabs.len()
-                .AgentNumber(n) => n < a.agents().len()
-                _ => true
-            }
-            if !there { return }
-            a.mode = .Terminal
-            a.run(act)
-        }
-    }
-    a.dirty = true
-}
-
-/// Marks the workspace above or below the marked one.
-fn App.step_nav(mut a: App, by: i64) {
-    let n = a.slot.doc.spaces.len()
-    if n == 0 { return }
-    let at = a.slot.doc.space_index(a.nav) ?? 0
-    a.nav = a.slot.doc.spaces[if by > 0 { (at + 1) % n } else { (at + n - 1) % n }].id.clone()
-}
-
 fn App.resize_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
     let (code, mods) = p.settled()
     // The keys that start the mode also end it, with or without the prefix.
@@ -152,10 +119,9 @@ fn App.push_seam(mut a: App, column: bool, by: i64) needs { Gh } {
     for want in [far, near] {
         for i in 0..a.tiles.seams.len() {
             let s = a.tiles.seams[i]
-            let line = if column { s.hit.y + 1 } else { s.hit.x + 1 }
-            let touches = if column { overlap(s.hit.x, s.hit.w, r.x, r.w) > 0 } else { overlap(s.hit.y, s.hit.h, r.y, r.h) > 0 }
-            if s.column == column && line == want && touches {
-                let first = line.to_i64() - s.start.to_i64() + by
+            let touches = if column { overlap(s.area.x, s.area.w, r.x, r.w) > 0 } else { overlap(s.area.y, s.area.h, r.y, r.h) > 0 }
+            if s.column == column && s.pos == want && touches {
+                let first = s.pos.to_i64() - s.start.to_i64() + by
                 a.set_seam(s.node.clone(), s.index, first, s.len, s.first + s.second)
                 return
             }

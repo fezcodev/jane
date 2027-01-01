@@ -1,45 +1,161 @@
-/// The line of tabs.
+/// The line of tabs, with the entries at its right end.
 namespace jane
 
-fn App.draw_tabs(mut a: App, mut g: terminal.Grid) {
+const MIN_TAB: u16 = 8
+const NEW_TAB: u16 = 3
+const TAB_BUTTON: u16 = 3
+
+priv fn TabRow.text(t: TabRow) -> str { if t.zoomed { "${t.label} Z" } else { t.label.clone() } }
+
+fn App.paint_tabs(mut a: App) -> Picture {
     let look = a.config.theme
-    if a.space == "" { return }
     let bar = a.regions.tabs
-    let names: Vec<str> = []
+    let p = Picture {}
+    p.stand(bar, look.panel_bg)
+    let tabs = a.tab_rows()
+    let room = Box4 { w: less(bar.w, a.paint_status(mut p, bar, tabs.any({ t => t.id == a.tab() && t.zoomed }))), ..bar }
     let widths: Vec<u16> = []
-    let tabs = a.slot.doc.spaces[a.space_at].tabs.len()
-    for j in 0..tabs {
-        let pane = a.focus.get_cloned(a.slot.doc.spaces[a.space_at].tabs[j].id) ?? ""
-        let name = a.tab_name(a.space_at, j)
-        if a.zoomed.contains(pane) { name.push(" Z") }
-        widths.push(std.num.max<u16>(width_of(name) + 4, 8))
-        names.push(move name)
+    let whole: u64 = if a.takes_mouse() { NEW_TAB.to_u64() } else { 0 }
+    for t in tabs {
+        let w = std.num.max<u16>(width_of(t.text()) + 4, MIN_TAB)
+        whole += w.to_u64() + (if widths.len() > 0 { 1 } else { 0 })
+        widths.push(w)
     }
-    // When the tabs do not fit, start where the current one is the last that does.
-    let first: u64 = 0
-    loop {
-        let used: u16 = 0
-        for j in first..a.tab_at + 1 { used += widths[j] + 1 }
-        if used <= less(bar.w, 3) || first >= a.tab_at { break }
-        first += 1
+    if whole > room.w.to_u64() && (!a.takes_mouse() || room.w >= MIN_STRIP) { a.paint_some_tabs(mut p, room, tabs, widths) } else {
+        a.side.tabs_from = 0
+        a.side.tabs_most = 0
+        let x = room.x
+        for j in 0..tabs.len() {
+            if x >= room.right() { break }
+            let area = Box4 { x, w: std.num.min<u16>(widths[j], room.right() - x), ..room }
+            a.paint_tab(mut p, tabs[j], area)
+            x = area.right() + 1
+        }
+        if a.takes_mouse() && x + NEW_TAB <= room.right() + 1 { p.plus(std.num.min<u16>(x, less(room.right(), NEW_TAB)), room.y, look) }
     }
-    let x = bar.x
-    for j in first..tabs {
-        let w = std.num.min<u16>(widths[j], less(bar.right(), x))
-        if w == 0 { break }
-        let area = Box4 { x, y: bar.y, w, h: 1 }
-        let named = a.slot.doc.spaces[a.space_at].tabs[j].name != ""
-        let style = if j == a.tab_at { if named { look.badge(look.accent) } else { terminal.style_fg_bg(look.contrast(), look.accent) } }
-            else { terminal.style_fg_bg(if named { look.overlay1 } else { look.overlay0 }, look.surface0) }
-        fill(mut g, area, style.bg)
-        let pad = less(w, width_of(names[j])) / 2
-        let _ = put(mut g, x + pad, bar.y, less(w, pad), names[j], style)
-        a.hit(area, .Tab { id: a.slot.doc.spaces[a.space_at].tabs[j].id.clone() })
-        x += w + 1
+    a.side.reveal_tab = false
+    a.paint_drop(mut p, bar)
+    p
+}
+
+priv fn Picture.plus(mut p: Picture, x: u16, y: u16, look: Theme) {
+    let _ = p.write(x, y, NEW_TAB, " + ", ink(look.overlay1))
+    p.hit(Box4 { x, y, w: NEW_TAB, h: 1 }, .NewTab)
+}
+
+/// With more tabs than fit: those from one on, and arrows for the others.
+priv fn App.paint_some_tabs(mut a: App, mut p: Picture, room: Box4, tabs: Vec<TabRow>, widths: Vec<u16>) {
+    let look = a.config.theme
+    let mouse = a.takes_mouse()
+    let strip = if mouse { Box4 { x: room.x + TAB_BUTTON, w: less(room.w, TAB_BUTTON * 2 + NEW_TAB), ..room } } else { room }
+    let most = last_start(widths, strip.w)
+    let first = if a.side.reveal_tab { middle_start(widths, a.tab_at, strip.w) } else { a.side.tabs_from }
+    first = std.num.min<u64>(first, most)
+    a.side.tabs_from = first
+    a.side.tabs_most = most
+    let x = strip.x
+    let last = first
+    for j in first..tabs.len() {
+        if x >= strip.right() { break }
+        let area = Box4 { x, w: std.num.min<u16>(widths[j], strip.right() - x), ..strip }
+        a.paint_tab(mut p, tabs[j], area)
+        last = j
+        x = area.right() + 1
+        if area.w < widths[j] { break }
     }
-    if x + 3 <= bar.right() + 1 {
-        let at = std.num.min<u16>(x, less(bar.right(), 3))
-        let _ = put(mut g, at + 1, bar.y, 1, "+", ink(look.overlay1))
-        a.hit(Box4 { x: at, y: bar.y, w: 3, h: 1 }, .NewTab)
+    if first > 0 { let _ = p.write(strip.x, strip.y, 1, "…", terminal.style_fg_bg(look.overlay0, a.tab_ground(tabs, widths, first, strip, strip.x))) }
+    if strip.w > 0 && (last + 1 < tabs.len() || x > strip.right() + 1) { let _ = p.write(strip.right() - 1, strip.y, 1, "…", terminal.style_fg_bg(look.overlay0, a.tab_ground(tabs, widths, first, strip, strip.right() - 1))) }
+    if !mouse { return }
+    let (left, right) = (Box4 { w: TAB_BUTTON, ..room }, Box4 { x: less(room.right(), TAB_BUTTON + NEW_TAB), w: TAB_BUTTON, ..room })
+    let _ = p.write(left.x, left.y, TAB_BUTTON, " < ", terminal.style_fg_bg(if first > 0 { look.overlay1 } else { look.overlay0 }, look.surface0))
+    let _ = p.write(right.x, right.y, TAB_BUTTON, " > ", terminal.style_fg_bg(if first < most { look.overlay1 } else { look.overlay0 }, look.surface0))
+    p.handle(left, .TabsBack)
+    p.handle(right, .TabsOn)
+    p.plus(less(room.right(), NEW_TAB), room.y, look)
+}
+
+/// What the tab at this column stands on.
+priv fn App.tab_ground(a: App, tabs: Vec<TabRow>, widths: Vec<u16>, first: u64, strip: Box4, at: u16) -> terminal.Color {
+    let x = strip.x
+    for j in first..tabs.len() {
+        if at < x { break }
+        if at < x + widths[j] { return if tabs[j].id == a.tab() { a.config.theme.accent } else { a.config.theme.surface0 } }
+        x += widths[j] + 1
+    }
+    a.config.theme.panel_bg
+}
+
+priv fn App.paint_tab(a: App, mut p: Picture, t: TabRow, area: Box4) {
+    let look = a.config.theme
+    let here = t.id == a.tab()
+    p.stand(area, if here { look.accent } else { look.surface0 })
+    let style = if here { if t.custom { bold(look.contrast()) } else { ink(look.contrast()) } } else { ink(if t.custom { look.overlay1 } else { look.overlay0 }) }
+    let text = t.text()
+    let left = less(area.w, width_of(text)) / 2
+    if left < area.w { let _ = p.write(area.x + left, area.y, area.w - left, text, style) }
+    p.hit(area, .Tab { id: t.id.clone() })
+    p.stand(Box4 {}, look.panel_bg)
+}
+
+/// The last tab that may be the first: from there on all fit.
+fn last_start(widths: Vec<u16>, room: u16) -> u64 {
+    let used: u64 = 0
+    let i = widths.len()
+    while i > 0 {
+        let next = used + widths[i - 1].to_u64() + (if used > 0 { 1 } else { 0 })
+        if next > room.to_u64() { return std.num.min<u64>(i, widths.len() - 1) }
+        used = next
+        i -= 1
+    }
+    0
+}
+
+/// The first tab with which the one at `at` is as near to the middle as it gets.
+fn middle_start(widths: Vec<u16>, at: u64, room: u16) -> u64 {
+    if at >= widths.len() { return 0 }
+    let (best, least): (u64, u64) = (at, 0xFFFF_FFFF)
+    let (before, first): (u64, u64) = (0, at)
+    let wide = room.to_u64()
+    while before < wide {
+        let center = before * 2 + std.num.min<u64>(widths[at].to_u64(), wide - before)
+        let far = if center > wide { center - wide } else { wide - center }
+        if far < least {
+            least = far
+            best = first
+        }
+        if first == 0 { break }
+        first -= 1
+        before += widths[first].to_u64() + 1
+    }
+    best
+}
+
+/// Writes the entries at the right end. Returns the columns that they take, with the one before them.
+priv fn App.paint_status(a: App, mut p: Picture, bar: Box4, zoomed: bool) -> u16 {
+    let look = a.config.theme
+    let parts = a.status_parts(zoomed)
+    if parts.len() == 0 { return 0 }
+    let between = a.config.chrome.bar_between
+    let total: u64 = width_of(between).to_u64() * (parts.len() - 1)
+    for x in parts { total += width_of(x.0).to_u64() }
+    if bar.w.to_u64() < total + 1 + MIN_STRIP.to_u64() { return 0 }
+    let x = bar.right() - total.to_u16()
+    for i in 0..parts.len() {
+        if i > 0 { x = p.write(x, bar.y, bar.right() - x, between, ink(look.overlay0)) }
+        x = p.write(x, bar.y, less(bar.right(), x), parts[i].0, if parts[i].1 { look.badge(look.accent) } else { ink(look.overlay1) })
+    }
+    total.to_u16() + 1
+}
+
+/// The line where a dragged tab would go.
+priv fn App.paint_drop(a: App, mut p: Picture, bar: Box4) {
+    let .Press { what: .Tab { id }, x, y, to_x, to_y } = a.drag else { return }
+    if x == to_x && y == to_y { return }
+    for h in p.hits {
+        if !h.area.has(to_x, to_y) { continue }
+        if !(h.click is .Tab { id: other } && other != id) { return }
+        let at = if to_x >= x { h.area.right() } else { std.num.max<u16>(less(h.area.x, 1), bar.x) }
+        if at < a.cols { let _ = p.write(at, bar.y, 1, "│", ink(a.config.theme.accent)) }
+        return
     }
 }

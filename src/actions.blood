@@ -24,10 +24,7 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .NewSpace => a.ask_new_space()
         .RenameSpace => a.ask_space_name(a.space.clone())
         .CloseSpace => a.ask_close_space(a.space.clone())
-        .Navigate => {
-            a.mode = .Navigate
-            a.nav = a.space.clone()
-        }
+        .Navigate => a.navigate()
         .Goto => a.open_goto()
         .PreviousSpace => a.step_space(-1)
         .NextSpace => a.step_space(1)
@@ -38,7 +35,7 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .PreviousTab => a.step_tab(-1)
         .NextTab => a.step_tab(1)
         .CloseTab => a.ask_close_tab(a.tab())
-        .TabNumber(n) => { if here && n < a.slot.doc.spaces[a.space_at].tabs.len() { a.show_tab(a.slot.doc.spaces[a.space_at].tabs[n].id.clone()) } }
+        .TabNumber(n) => { if here && n < a.doc.spaces[a.space_at].tabs.len() { a.show_tab(a.doc.spaces[a.space_at].tabs[n].id.clone()) } }
         .SplitRight => a.split(false)
         .SplitDown => a.split(true)
         .ClosePane => a.ask_close_pane(a.pane())
@@ -65,18 +62,21 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .Settings => a.open_settings()
         .EditScrollback => a.edit_scrollback()
         .ClearPane => a.clear_pane()
-        .MoveTabPrevious => { if here { a.edit(.MoveTab { tab: a.tab(), by: -1 }) } }
-        .MoveTabNext => { if here { a.edit(.MoveTab { tab: a.tab(), by: 1 }) } }
+        .MoveTabPrevious => a.move_tab(-1)
+        .MoveTabNext => a.move_tab(1)
         .Command(n) => a.run_command(n)
         .Sidebar => {
             a.side.collapsed = .Some(!a.collapsed())
             a.save_side()
             a.stale = true
         }
-        .SpaceNumber(n) => { if n < a.slot.doc.spaces.len() { a.show_space(a.slot.doc.spaces[n].id.clone()) } }
+        .SpaceNumber(n) => {
+            let list = a.space_order()
+            if n < list.len() { a.show_space(list[n]) }
+        }
         .AgentNumber(n) => {
-            let list = a.agents()
-            if n < list.len() { a.show_pane(list[n].pane) }
+            let list = a.agent_order()
+            if n < list.len() { a.show_pane(a.model.agents[list[n]].pane.clone()) }
         }
         .ResizeLeft => a.push_seam(false, -2)
         .ResizeDown => a.push_seam(true, 1)

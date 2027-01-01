@@ -1,5 +1,6 @@
 """A test bed: an hc core of its own, and jane on it in a terminal of its own."""
 import base64, json, os, re, socket, subprocess
+from hc import Client
 from screen import Screen
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -22,6 +23,30 @@ class Bed:
             with open(f"{self.root}/bin/{name}", "w") as f:
                 f.write(f'#!/bin/sh\nline=$(printf "|%s" "$@")\necho "{name}$line" >>"{self.root}/told"\nfor f; do :; done\n[ ! -f "$f" ] || cp "$f" "{self.root}/played"\n[ ! -e "{self.root}/no-{name}" ]\n')
                 os.fchmod(f.fileno(), 0o755)
+        self.far = {}
+
+    def link(self, name):
+        """Starts a second core and links the first to it, as another machine. Returns its folder."""
+        far = self.core("start")
+        self.far[name] = far
+        os.mkdir(far + "/bin")
+        for program in ("hc", "herdr-core"):
+            os.symlink(os.environ["HC_BIN"], f"{far}/bin/{program}")
+        where = " ".join([f"HOME={far}", f"PATH={far}/bin:/usr/local/bin:/usr/bin:/bin", "SHELL=/bin/bash", "HC_SETTLE_MS=0", "LANG=C.UTF-8", "BASH_SILENCE_DEPRECATION_WARNING=1"]
+            + [f"XDG_{x}={far}/{y}" for x, y in (("RUNTIME_DIR", "run"), ("STATE_HOME", "state"), ("CONFIG_HOME", "config"))])
+        self.hc("machine", "add", "--via", f"env -i {where} sh -c", "--session", "t", "--name", name)
+        return far
+
+    def kill_line(self, far):
+        """Ends the line to a linked machine, as a network that fails does."""
+        for line in subprocess.run(["ps", "-eo", "pid=,command="], capture_output=True, text=True).stdout.splitlines():
+            pid, command = line.split(None, 1)
+            if command.startswith(far + "/bin/") and " connect" in command:
+                os.kill(int(pid), 9)
+
+    def client(self, name=None):
+        """Another program on the same core, or on that of a linked machine."""
+        return Client((self.far[name] if name else self.root) + "/run/herdr-core/t.sock")
 
     def core(self, *args):
         done = subprocess.run([CORE, *args], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
@@ -88,7 +113,8 @@ class Bed:
 
     def stop(self):
         self.leave()
-        self.core("stop", self.root)
+        for root in [self.root, *self.far.values()]:
+            self.core("stop", root)
 
     def send(self, data):
         self.app.send(data)

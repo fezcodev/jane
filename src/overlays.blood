@@ -21,8 +21,10 @@ fn App.open(mut a: App, move o: Overlay) {
     // What was drawn so far lies behind it, and a click before the next frame must not reach that.
     a.hits.clear()
     a.window = Box4 { x: 0, y: 0, w: a.cols, h: a.rows }
+    a.pictures_old()
     a.drag = .None
-    if a.mode is .Prefix | .Navigate | .Resize { a.mode = .Terminal }
+    if a.mode == Mode.Navigate { a.leave_navigate() }
+    if a.mode is .Prefix | .Resize { a.mode = .Terminal }
     a.keep(move o)
 }
 

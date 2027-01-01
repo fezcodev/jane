@@ -52,8 +52,8 @@ fn App.tab_menu(_a: App, tab: str) -> Vec<Entry> {
 fn App.passes_right(a: App, term: str) -> bool { a.term_at(term) is .Some(i) && a.terms[i].tag(RIGHT_CLICK_LABEL) == "program" }
 
 fn App.pane_menu(a: App, pane: str) -> Vec<Entry> {
-    let .Some(at) = a.slot.doc.place(pane) else { return [] }
-    let .Some(n) = a.slot.doc.spaces[at.0].tabs[at.1].root.find(pane) else { return [] }
+    let .Some(at) = a.doc.place(pane) else { return [] }
+    let .Some(n) = a.doc.spaces[at.0].tabs[at.1].root.find(pane) else { return [] }
     let out = [Entry { label: "Rename pane", does: .RenamePane { pane: pane.clone() } }]
     if n.title != "" { out.push(Entry { label: "Clear pane name", does: .UnnamePane { pane: pane.clone() } }) }
     if pane != a.pane() { out.push(Entry { label: "Swap with focused pane", does: .SwapPane { pane: pane.clone() } }) }
@@ -98,25 +98,21 @@ priv fn App.picked_entry(mut a: App, p: Pick) needs { Gh, std.sys.Random } {
     match p {
         .Run { act } => a.run(act)
         .At { id, act } => {
-            let .Some(at) = a.slot.doc.place(id) else { return }
-            if a.slot.doc.spaces[at.0].tabs[at.1].id == id { a.show_tab(id) } else { a.show_pane(id) }
+            let .Some(at) = a.doc.place(id) else { return }
+            if a.doc.spaces[at.0].tabs[at.1].id == id { a.show_tab(id) } else { a.show_pane(id) }
             a.run(act)
         }
         .RenameSpace { space } => a.ask_space_name(space)
         .CloseSpace { space } => a.ask_close_space(space)
-        .Fold { group } => {
-            if a.side.folded.contains(group) { a.side.folded.retain { g => g != group } } else { a.side.folded.push(group.clone()) }
-            a.save_side()
-            a.rows_old()
-        }
+        .Fold { group } => a.fold(group)
         .RenameTab { tab } => a.ask_tab_name(tab)
         .CloseTab { tab } => a.ask_close_tab(tab)
         .RenamePane { pane } => a.ask_pane_name(pane)
         .UnnamePane { pane } => a.edit(.RenamePane { pane: pane.clone(), name: "" })
         .SwapPane { pane } => {
-            let .Some(at) = a.slot.doc.place(pane) else { return }
-            let .Some(own) = a.slot.doc.place(a.pane()) else { return }
-            if at == own { a.edit(.Swap { tab: a.tab(), a: a.pane(), b: pane.clone() }) }
+            let .Some(at) = a.doc.place(pane) else { return }
+            let .Some(own) = a.doc.place(a.pane()) else { return }
+            if at == own { a.swap(pane) }
         }
         .ClosePane { pane } => a.ask_close_pane(pane)
         .RightClicks { term, pass } => a.ask("terminal.label", "{\"terminal\":${quote(term)},\"labels\":{\"$RIGHT_CLICK_LABEL\":\"${if pass { "program" } else { "menu" }}\"}}", .Quiet)

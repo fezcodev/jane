@@ -1,0 +1,130 @@
+/// A part of the screen as it was worked out last: its texts, where each is, and what a click there does.
+///
+/// A frame only writes a picture down. It is worked out again when something in it may have changed, and when it then
+/// looks the same as before, there is no frame for it.
+namespace jane
+
+/// Text at a place, in at most `w` columns, and the same in all `h` rows. Without text it is an empty area.
+@derive(Eq)
+struct Run { x: u16, y: u16, w: u16, h: u16, text: str, style: terminal.Style }
+
+struct Picture {
+    runs: Vec<Run> = []
+    hits: Vec<Hit> = []
+    /// Those that lie over the others.
+    handles: Vec<Hit> = []
+    /// What the texts that come next stand on.
+    priv ground: terminal.Color = .Default
+    /// The next texts get this color and are faint, because their machine is away.
+    priv faded: Option<terminal.Color> = .None
+}
+
+/// Empties an area. The texts that come next stand on its color.
+fn Picture.stand(mut p: Picture, area: Box4, bg: terminal.Color) {
+    p.ground = bg
+    if area.w == 0 || area.h == 0 { return }
+    p.runs.push(Run { x: area.x, y: area.y, w: area.w, h: area.h, text: "", style: terminal.style_fg_bg(terminal.Color.Default, bg) })
+}
+
+fn Picture.fade(mut p: Picture, color: Option<terminal.Color>) { p.faded = color }
+
+priv fn Picture.inked(p: Picture, style: terminal.Style) -> terminal.Style {
+    let bg = if style.bg == terminal.Color.Default { p.ground } else { style.bg }
+    if p.faded is .Some(c) { terminal.style_full(c, bg, terminal.Attr { bits: style.attr.bits | terminal.ATTR_DIM.bits }) } else { terminal.style_full(style.fg, bg, style.attr) }
+}
+
+/// Writes text into at most `w` columns; what is too long stops there. Returns the next column.
+fn Picture.write(mut p: Picture, x: u16, y: u16, w: u16, text: str, style: terminal.Style) -> u16 {
+    if w == 0 || text == "" { return x }
+    p.runs.push(Run { x, y, w, h: 1, text: text.clone(), style: p.inked(style) })
+    x + std.num.min<u16>(width_of(text), w)
+}
+
+/// Writes one character into each row of a column.
+fn Picture.pillar(mut p: Picture, x: u16, y: u16, h: u16, text: str, style: terminal.Style) {
+    if h > 0 { p.runs.push(Run { x, y, w: 1, h, text: text.clone(), style: p.inked(style) }) }
+}
+
+/// Writes text at the right end of the area. Returns where it is.
+fn Picture.right(mut p: Picture, area: Box4, y: u16, text: str, style: terminal.Style) -> Box4 {
+    let w = std.num.min<u16>(width_of(text), area.w)
+    let _ = p.write(area.right() - w, y, w, text, style)
+    Box4 { x: area.right() - w, y, w, h: 1 }
+}
+
+fn Picture.hit(mut p: Picture, area: Box4, move click: Click) { if area.w > 0 && area.h > 0 { p.hits.push(Hit { area, click: move click }) } }
+
+/// The same for something that lies over what `hit` names, such as an edge that the mouse can drag.
+fn Picture.handle(mut p: Picture, area: Box4, move click: Click) { if area.w > 0 && area.h > 0 { p.handles.push(Hit { area, click: move click }) } }
+
+fn Picture.looks_like(p: Picture, other: Picture) -> bool { p.runs == other.runs }
+
+fn Picture.draw(p: Picture, mut g: terminal.Grid) {
+    for r in p.runs {
+        if r.text == "" {
+            terminal.clear_rect(mut g, ui.tokens.Area.new(r.x, r.y, r.w, r.h), r.style)
+            continue
+        }
+        for y in r.y..r.y + r.h { let _ = terminal.put_str_clipped(mut g, r.x.to_u64(), y.to_u64(), r.w.to_u64(), r.text, r.style) }
+    }
+}
+
+/// Text in at most `w` columns, with an ellipsis when it was longer.
+fn shorten(text: str, w: u16) -> str { ui.tokens.fit_with(text, w.to_u64(), .Right, .Unicode) }
+
+/// What is drawn around the panes. Each is empty when it is not on the screen.
+struct Pictures {
+    sidebar: Picture = Picture {}
+    tabs: Picture = Picture {}
+    header: Picture = Picture {}
+    borders: Picture = Picture {}
+    switcher: Picture = Picture {}
+    /// They must be worked out again.
+    old: bool = true
+    priv seen: Seen = Seen {}
+}
+
+/// What the pictures depend on besides the rows. Anything else calls `App.pictures_old`.
+@derive(Eq)
+priv struct Seen { space: str = "", tab: str = "", pane: str = "", nav: Option<Nav> = .None, zoomed: u64 = 0, target: str = "", covered: bool = false }
+
+/// Has everything around the panes worked out again before the next frame.
+fn App.pictures_old(mut a: App) { a.pictures.old = true }
+
+/// Works out again what is out of date, before a frame. Something that now looks different asks for one.
+fn App.freshen(mut a: App) {
+    if !a.dirty && !a.model.old && !a.pictures.old { return }
+    let now = Seen { space: a.space.clone(), tab: a.tab(), pane: a.pane(), nav: a.pointed(), zoomed: a.zoomed.len(), target: a.target_machine(), covered: a.covered() }
+    // A folded group still shows its member that is on the screen.
+    if a.model.old || (now.space != a.pictures.seen.space && a.side.folded.len() > 0) { a.remodel() } else if !a.pictures.old && now == a.pictures.seen { return }
+    if now.space != a.pictures.seen.space { a.side.reveal = true }
+    if now.space != a.pictures.seen.space || now.tab != a.pictures.seen.tab { a.side.reveal_tab = true }
+    a.pictures.seen = move now
+    a.pictures.old = false
+    let sidebar = if a.regions.sidebar.w == 0 { Picture {} } else { a.paint_sidebar() }
+    let tabs = if a.regions.tabs.h == 0 { Picture {} } else { a.paint_tabs() }
+    let header = if a.regions.header.h == 0 { Picture {} } else { a.paint_header() }
+    let borders = a.paint_borders()
+    let switcher = if a.switching() { a.paint_switcher() } else { Picture {} }
+    if !a.dirty { a.dirty = !(sidebar.looks_like(a.pictures.sidebar) && tabs.looks_like(a.pictures.tabs) && header.looks_like(a.pictures.header) && borders.looks_like(a.pictures.borders) && switcher.looks_like(a.pictures.switcher)) }
+    a.pictures.sidebar = move sidebar
+    a.pictures.tabs = move tabs
+    a.pictures.header = move header
+    a.pictures.borders = move borders
+    a.pictures.switcher = move switcher
+    if !a.covered() { a.take_hits() }
+}
+
+/// What the clicks outside of the panes do. Windows over the screen have their own.
+priv fn App.take_hits(mut a: App) {
+    a.hits.clear()
+    if a.switching() {
+        for h in a.pictures.switcher.hits { a.hits.push(h.clone()) }
+        return
+    }
+    for h in a.pictures.sidebar.handles { a.hits.push(h.clone()) }
+    for h in a.pictures.tabs.handles { a.hits.push(h.clone()) }
+    for h in a.pictures.sidebar.hits { a.hits.push(h.clone()) }
+    for h in a.pictures.tabs.hits { a.hits.push(h.clone()) }
+    for h in a.pictures.header.hits { a.hits.push(h.clone()) }
+}

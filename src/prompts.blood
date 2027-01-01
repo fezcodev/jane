@@ -7,7 +7,7 @@ enum Naming {
     Space { id: str, shown: str, custom: bool }
     Pane { id: str }
     NewTab { space: str, suggested: str }
-    NewSpace { suggested: str }
+    NewSpace { machine: str, folder: str, suggested: str }
 }
 
 struct Rename { what: Naming, field: Field }
@@ -21,42 +21,45 @@ fn Rename.paste(move w: Rename, text: str) -> Rename {
 }
 
 fn App.ask_tab_name(mut a: App, tab: str) {
-    let .Some(at) = a.slot.doc.place(tab) else { return }
+    let .Some(at) = a.doc.place(tab) else { return }
     let shown = a.tab_name(at.0, at.1)
-    let custom = a.slot.doc.spaces[at.0].tabs[at.1].name != ""
+    let custom = a.doc.spaces[at.0].tabs[at.1].name != ""
     a.open(.Rename { w: Rename { field: named_field(shown, custom), what: .Tab { id: tab.clone(), custom, shown } } })
 }
 
 fn App.ask_space_name(mut a: App, space: str) {
-    let .Some(i) = a.slot.doc.space_index(space) else { return }
+    let .Some(i) = a.doc.space_index(space) else { return }
     let shown = a.space_name(i)
-    let custom = a.slot.doc.spaces[i].name != ""
+    let custom = a.doc.spaces[i].name != ""
     a.open(.Rename { w: Rename { field: named_field(shown, custom), what: .Space { id: space.clone(), custom, shown } } })
 }
 
 fn App.ask_pane_name(mut a: App, pane: str) {
-    let .Some(at) = a.slot.doc.place(pane) else { return }
-    let .Some(n) = a.slot.doc.spaces[at.0].tabs[at.1].root.find(pane) else { return }
+    let .Some(at) = a.doc.place(pane) else { return }
+    let .Some(n) = a.doc.spaces[at.0].tabs[at.1].root.find(pane) else { return }
     a.open(.Rename { w: Rename { field: Field.new(n.title), what: .Pane { id: pane.clone() } } })
 }
 
 /// A new tab, after the question for its name if the config wants one.
 fn App.ask_new_tab(mut a: App) needs { std.sys.Random } {
-    if a.space == "" || !a.config.ui.prompt_new_tab_name {
+    let machine = a.target_machine()
+    if a.space == "" || machine != a.active_machine() || a.refusal(machine) != "" || !a.config.ui.prompt_new_tab_name {
         a.new_tab("")
         return
     }
-    let suggested = "${a.slot.doc.spaces[a.space_at].tabs.len() + 1}"
+    let suggested = "${a.doc.spaces[a.space_at].tabs.len() + 1}"
     a.open(.Rename { w: Rename { field: Field.suggest(suggested), what: .NewTab { space: a.space.clone(), suggested } } })
 }
 
 fn App.ask_new_space(mut a: App) needs { std.sys.Random } {
-    if !a.config.ui.prompt_new_workspace_name {
-        a.new_space(a.new_folder(), [], "")
+    let machine = a.target_machine()
+    if a.refusal(machine) != "" || !a.config.ui.prompt_new_workspace_name {
+        a.new_space()
         return
     }
-    let suggested = a.folder_name(a.new_folder())
-    a.open(.Rename { w: Rename { field: Field.suggest(suggested), what: .NewSpace { suggested } } })
+    let folder = a.new_folder(machine)
+    let suggested = a.folder_name(folder)
+    a.open(.Rename { w: Rename { field: Field.suggest(suggested), what: .NewSpace { machine, folder, suggested } } })
 }
 
 /// Takes the name. An empty one gives a tab or a workspace back the name that it has by itself.
@@ -67,11 +70,11 @@ priv fn App.named(mut a: App, move w: Rename) needs { Gh, std.sys.Random } {
         .Space { id, shown, custom } => { if custom || (name != shown && name != "") { a.edit(.RenameSpace { space: id, name }) } }
         .Pane { id } => a.edit(.RenamePane { pane: id, name })
         .NewTab { space, suggested } => {
-            if a.slot.doc.space_index(space) is .None { return }
+            if a.doc.space_index(space) is .None { return }
             a.show_space(space)
             a.new_tab(if name == suggested { "" } else { name })
         }
-        .NewSpace { suggested } => a.new_space(a.new_folder(), [], if name == suggested { "" } else { name })
+        .NewSpace { machine, folder, suggested } => a.open_space(machine, folder, [], if name == suggested { "" } else { name })
     }
 }
 
@@ -125,9 +128,9 @@ struct Question { title: str, detail: str, yes: Yes }
 
 priv fn App.agreed(mut a: App, y: Yes) needs { Gh, std.sys.Random } {
     match y {
-        .CloseSpaces { spaces } => { for s in spaces { a.close_space(s) } }
-        .CloseTab { tab } => a.close_tab(tab)
-        .ClosePane { pane } => a.close_pane(pane)
+        .CloseSpaces { spaces } => { for s in spaces { a.close(.CloseSpace { space: s.clone() }) } }
+        .CloseTab { tab } => a.close(.CloseTab { tab: tab.clone() })
+        .ClosePane { pane } => a.close(.ClosePane { pane: pane.clone() })
         .CloseAgent { pane, child } => a.close_agent(pane, child)
     }
 }
@@ -157,6 +160,14 @@ fn App.draw_question(mut a: App, mut g: terminal.Grid, w: Question) -> HostCurso
 
 // --- Closing ---
 
+/// Whether the layout cannot do without it, or cannot change now. Says why.
+priv fn App.keeps(mut a: App, e: Edit) -> bool {
+    let why = a.refusal(a.edited(e))
+    if why == "" { why = a.doc.keeps(e) }
+    if why != "" { a.fail_with(why) }
+    why != ""
+}
+
 /// Asks before workspaces go, unless the config says not to.
 priv fn App.ask_close(mut a: App, spaces: Vec<str>, yes: Yes) needs { Gh, std.sys.Random } {
     if !a.config.ui.confirm_close {
@@ -165,9 +176,9 @@ priv fn App.ask_close(mut a: App, spaces: Vec<str>, yes: Yes) needs { Gh, std.sy
     }
     let (name, n): (str, u64) = ("", 0)
     for s in spaces {
-        let .Some(i) = a.slot.doc.space_index(s) else { continue }
+        let .Some(i) = a.doc.space_index(s) else { continue }
         if name == "" { name = a.space_name(i) }
-        for t in a.slot.doc.spaces[i].tabs { n += terms_in(t.root).len() }
+        for t in a.doc.spaces[i].tabs { n += terms_in(t.root).len() }
     }
     let panes = if n == 1 { "1 pane" } else { "$n panes" }
     a.open(.Question { w: if spaces.len() > 1 { Question { title: "Close worktree group?", detail: "$name — ${spaces.len()} workspaces, $panes", yes: yes.clone() } } else { Question { title: "Close workspace?", detail: "$name — $panes", yes: yes.clone() } } })
@@ -184,23 +195,25 @@ fn App.group_of(a: App, space: str) -> Vec<str> {
 }
 
 fn App.ask_close_space(mut a: App, space: str) needs { Gh, std.sys.Random } {
-    if a.slot.doc.space_index(space) is .None { return }
+    if a.doc.space_index(space) is .None || a.keeps(.CloseSpace { space: space.clone() }) { return }
     let all = a.group_of(space)
     a.ask_close(all, .CloseSpaces { spaces: all.clone() })
 }
 
 /// Closes a tab. The last one of a workspace takes that with it, so it asks.
 fn App.ask_close_tab(mut a: App, tab: str) needs { Gh, std.sys.Random } {
-    let .Some(at) = a.slot.doc.place(tab) else { return }
-    if a.slot.doc.spaces[at.0].tabs.len() == 1 { a.ask_close([a.slot.doc.spaces[at.0].id.clone()], .CloseTab { tab: tab.clone() }) } else { a.close_tab(tab) }
+    let .Some(at) = a.doc.place(tab) else { return }
+    if a.keeps(.CloseTab { tab: tab.clone() }) { return }
+    if a.doc.spaces[at.0].tabs.len() == 1 { a.ask_close([a.doc.spaces[at.0].id.clone()], .CloseTab { tab: tab.clone() }) } else { a.close(.CloseTab { tab: tab.clone() }) }
 }
 
 /// The same for the last pane of the last tab.
 fn App.ask_close_pane(mut a: App, pane: str) needs { Gh, std.sys.Random } {
-    let .Some(at) = a.slot.doc.place(pane) else { return }
+    let .Some(at) = a.doc.place(pane) else { return }
+    if a.keeps(.ClosePane { pane: pane.clone() }) { return }
     let panes: Vec<(str, str)> = []
-    a.slot.doc.spaces[at.0].tabs[at.1].root.panes(mut panes)
-    if a.slot.doc.spaces[at.0].tabs.len() == 1 && panes.len() == 1 { a.ask_close([a.slot.doc.spaces[at.0].id.clone()], .ClosePane { pane: pane.clone() }) } else { a.close_pane(pane) }
+    a.doc.spaces[at.0].tabs[at.1].root.panes(mut panes)
+    if a.doc.spaces[at.0].tabs.len() == 1 && panes.len() == 1 { a.ask_close([a.doc.spaces[at.0].id.clone()], .ClosePane { pane: pane.clone() }) } else { a.close(.ClosePane { pane: pane.clone() }) }
 }
 
 fn App.ask_close_agent(mut a: App, pane: str, child: str) needs { Gh, std.sys.Random } {
@@ -216,15 +229,4 @@ fn App.ask_close_agent(mut a: App, pane: str, child: str) needs { Gh, std.sys.Ra
     let name = if a.term_at(child) is .Some(k) { a.terms[k].kid_name() } else { child.clone() }
     let n = a.helpers_of([child.clone()]).len()
     a.open(.Question { w: Question { title: "Close agent?", detail: if n == 0 { name } else if n == 1 { "$name — and 1 helper below it" } else { "$name — and $n helpers below it" }, yes } })
-}
-
-fn App.close_tab(mut a: App, tab: str) needs { Gh, std.sys.Random } {
-    let .Some(at) = a.slot.doc.place(tab) else { return }
-    a.close(.CloseTab { tab: tab.clone() }, terms_in(a.slot.doc.spaces[at.0].tabs[at.1].root))
-}
-
-fn App.close_pane(mut a: App, pane: str) needs { Gh, std.sys.Random } {
-    let .Some(at) = a.slot.doc.place(pane) else { return }
-    let .Some(n) = a.slot.doc.spaces[at.0].tabs[at.1].root.find(pane) else { return }
-    a.close(.ClosePane { pane: pane.clone() }, if n.term == "" { [] } else { [n.term.clone()] })
 }
