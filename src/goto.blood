@@ -17,10 +17,10 @@ fn Goto.paste(move w: Goto, text: str) -> Goto {
 /// To the first pane of the next workspace, or of the one before.
 priv fn Finder.section(mut f: Finder, ahead: bool) {
     let own = f.at()
-    while own > 0 && !f.all[f.shown[own]].is_space() { own -= 1 }
+    while own > 0 && !f.all[f.shown[own]].is_head() { own -= 1 }
     let found: Option<u64> = .None
     for i in 1..f.shown.len() {
-        if !f.all[f.shown[i - 1]].is_space() || f.all[f.shown[i]].is_space() { continue }
+        if !f.all[f.shown[i - 1]].is_space() || f.all[f.shown[i]].is_head() { continue }
         if ahead && i - 1 > own { found = .Some(i); break }
         if !ahead && i - 1 < own { found = .Some(i) }
     }
@@ -31,6 +31,11 @@ priv fn Finder.section(mut f: Finder, ahead: bool) {
 fn App.go_to(mut a: App, p: Option<Spot>) -> bool needs { Gh, std.sys.Random } {
     let .Some(s) = p else { return false }
     if s.stale { return false }
+    if s.to is .Machine { name } {
+        if !a.model.spaces.any({ x => x.machine == name }) { return false }
+        a.show_machine(name)
+        return true
+    }
     if s.to is .Agent { child, .. } && child != "" { a.peek(child) } else { a.click(s.to.clone()) }
     true
 }
@@ -96,7 +101,7 @@ fn App.draw_goto(mut a: App, mut g: terminal.Grid, mut w: Goto) -> HostCursor {
     if a.window.h >= 3 && a.window.w > 12 { let _ = put(mut g, a.window.x + 2, a.window.y, a.window.w - 4, " Go to ", on(ink(look.accent), bg)) }
     // The search, and how much it found.
     let n: u64 = 0
-    for i in f.shown { if !f.all[i].is_space() { n += 1 } }
+    for i in f.shown { if !f.all[i].is_head() { n += 1 } }
     let count = if n == 1 { "1 terminal" } else { "$n terminals" }
     let line = Box4 { h: 1, ..inner }
     let room = less(inner.w, width_of(count) + 1)
@@ -115,12 +120,14 @@ fn App.draw_goto(mut a: App, mut g: terminal.Grid, mut w: Goto) -> HostCursor {
     f.scroll.first = std.num.min<u64>(f.scroll.first, f.scroll.most)
     let rows = f.scroll.draw(mut g, body, look)
     if f.shown.len() == 0 { let _ = put(mut g, rows.x, rows.y, rows.w, " No matching agents or terminals", on(ink(look.overlay0), bg)) }
+    let many = f.all.len() > 0 && f.all[0].to is .Machine { .. }
     for i in 0..rows.h {
         let k = f.scroll.first + i.to_u64()
         if k >= f.shown.len() { break }
         let row = Box4 { y: rows.y + i, h: 1, ..rows }
-        let last = k + 1 >= f.shown.len() || f.all[f.shown[k + 1]].is_space()
-        draw_spot(mut g, row, f.all[f.shown[k]], look, k == at, last)
+        let host = f.all[f.shown[k]].to is .Machine { .. }
+        let last = k + 1 >= f.shown.len() || f.all[f.shown[k + 1]].is_head()
+        draw_spot(mut g, row, f.all[f.shown[k]], look, k == at, last, if many && !host { 2 } else { 0 })
         a.hit(row, f.all[f.shown[k]].to.clone())
     }
     if below == 3 && f.shown.len() > 0 {
@@ -136,21 +143,21 @@ fn App.draw_goto(mut a: App, mut g: terminal.Grid, mut w: Goto) -> HostCursor {
     cursor
 }
 
-priv fn draw_spot(mut g: terminal.Grid, row: Box4, p: Spot, look: Theme, chosen: bool, last: bool) {
+priv fn draw_spot(mut g: terminal.Grid, row: Box4, p: Spot, look: Theme, chosen: bool, last: bool, indent: u16) {
     let plain = chosen || p.stale
     let base = if p.stale { on(faint(look.overlay0), if chosen { look.surface0 } else { look.panel_bg }) } else if chosen { look.badge(look.accent) } else { on(ink(look.text), look.panel_bg) }
-    if p.is_space() { base = terminal.style_full(base.fg, base.bg, terminal.attr_with(base.attr, terminal.ATTR_BOLD)) }
+    if p.is_head() { base = terminal.style_full(base.fg, base.bg, terminal.attr_with(base.attr, terminal.ATTR_BOLD)) }
     fill(mut g, row, base.bg)
     let soft = if plain { base } else { on(ink(look.overlay0), look.panel_bg) }
-    if p.is_space() {
-        let x = put(mut g, row.x + 1, row.y, less(row.w, 2), p.label, base)
+    if p.is_head() {
+        let x = put(mut g, row.x + 1 + indent, row.y, less(row.w, 2 + indent), p.label, base)
         let left = Box4 { x: x + 1, w: less(row.right(), x + 2), ..row }
-        if p.meta != "" && left.w > 3 { put_right(mut g, left, row.y, p.meta, soft) }
+        if p.meta != "" && left.w > 3 { put_right(mut g, left, row.y, p.meta, if p.light is .Some(c) && !chosen { on(if p.stale { faint(c) } else { ink(c) }, look.panel_bg) } else { soft }) }
         return
     }
     let side: u16 = if row.w >= 64 { 24 } else if row.w >= 36 { 12 } else { 0 }
     let end = row.right() - side
-    let x = row.x + p.depth * 2 - 1
+    let x = row.x + indent + p.depth * 2 - 1
     x = put(mut g, x, row.y, less(end, x), if last { "└─ " } else { "├─ " }, soft)
     if p.here { x = put(mut g, x, row.y, less(end, x), "◆ ", base) }
     x = put(mut g, x, row.y, less(end, x), p.mood.icon(), if plain { base } else { on(ink(p.mood.color(look)), look.panel_bg) })

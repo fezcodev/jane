@@ -106,3 +106,22 @@ def test_a_linked_machine_goes_away_and_comes_back(t):
     t.wait(3)
     t.send("back\r")
     t.see("back\n.*back")
+
+
+def test_the_finder_heads_workspaces_by_machine(t):
+    t.link("box")
+    far_space(t)
+    t.ready()
+    t.see("far-work")
+    t.act("g")
+    t.see(r"│ Local  ")
+    t.see(r"│ box .*●")
+    t.see(r"│   far-work")
+    t.see("2 terminals")
+    # The name of a machine finds what is on it.
+    t.send("/box")
+    t.see(r"1 terminal\b")
+    t.gone(r"│ Local  ")
+    t.send("\x1b[A\x1b[A\r")
+    t.gone("Go to")
+    t.see("I am box in /usr")
