@@ -39,11 +39,11 @@ fn App.draw_goto(mut a: App, mut g: terminal.Grid, query: str, at: u64) -> HostC
 fn App.goto_rows(a: App, query: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     let want = std.text.ascii_lower_str(query)
-    for i in 0..a.slot.doc.spaces.len() {
+    for i in 0..a.doc.spaces.len() {
         let space = a.space_name(i)
-        for j in 0..a.slot.doc.spaces[i].tabs.len() {
+        for j in 0..a.doc.spaces[i].tabs.len() {
             let panes: Vec<(str, str)> = []
-            a.slot.doc.spaces[i].tabs[j].root.panes(mut panes)
+            a.doc.spaces[i].tabs[j].root.panes(mut panes)
             for p in panes {
                 let what = if a.term_at(p.1) is .Some(k) { "${a.terms[k].live_name}  ${a.terms[k].title}" } else { p.1.clone() }
                 let label = "$space / ${a.tab_name(i, j)}  $what"

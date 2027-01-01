@@ -10,7 +10,7 @@ fn App.draw_sidebar(mut a: App, mut g: terminal.Grid) {
     let _ = put(mut g, 1, 0, w - 1, "jane", bold(look.accent))
     // The spaces.
     let end = split - 1
-    let n = a.slot.doc.spaces.len()
+    let n = a.doc.spaces.len()
     // A workspace has a second line when its folder is on a git branch. The shown one must fit.
     let branches: Vec<str> = []
     for i in 0..n { branches.push(a.branch(i)) }
@@ -24,7 +24,7 @@ fn App.draw_sidebar(mut a: App, mut g: terminal.Grid) {
     let y: u16 = 2
     for i in first..n {
         if y >= end { break }
-        let id = a.slot.doc.spaces[i].id.clone()
+        let id = a.doc.spaces[i].id.clone()
         let row = Box4 { x: 0, y, w, h: 1 }
         let picked = a.mode == Mode.Navigate && a.nav == id
         let here = id == a.space
@@ -75,9 +75,9 @@ fn App.draw_compact(mut a: App, mut g: terminal.Grid) {
     let look = a.config.theme
     let s = a.regions.sidebar
     let y: u16 = 0
-    for i in 0..a.slot.doc.spaces.len() {
+    for i in 0..a.doc.spaces.len() {
         if y + 1 >= s.h { break }
-        let id = a.slot.doc.spaces[i].id.clone()
+        let id = a.doc.spaces[i].id.clone()
         let bg = if id == a.space { look.active_row_bg } else { look.sidebar_bg }
         let row = Box4 { x: 0, y, w: s.w - 1, h: 1 }
         fill(mut g, row, bg)

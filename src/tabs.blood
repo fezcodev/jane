@@ -7,9 +7,9 @@ fn App.draw_tabs(mut a: App, mut g: terminal.Grid) {
     let bar = a.regions.tabs
     let names: Vec<str> = []
     let widths: Vec<u16> = []
-    let tabs = a.slot.doc.spaces[a.space_at].tabs.len()
+    let tabs = a.doc.spaces[a.space_at].tabs.len()
     for j in 0..tabs {
-        let pane = a.focus.get_cloned(a.slot.doc.spaces[a.space_at].tabs[j].id) ?? ""
+        let pane = a.focus.get_cloned(a.doc.spaces[a.space_at].tabs[j].id) ?? ""
         let name = a.tab_name(a.space_at, j)
         if a.zoomed.contains(pane) { name.push(" Z") }
         widths.push(std.num.max<u16>(width_of(name) + 4, 8))
@@ -28,13 +28,13 @@ fn App.draw_tabs(mut a: App, mut g: terminal.Grid) {
         let w = std.num.min<u16>(widths[j], less(bar.right(), x))
         if w == 0 { break }
         let area = Box4 { x, y: bar.y, w, h: 1 }
-        let named = a.slot.doc.spaces[a.space_at].tabs[j].name != ""
+        let named = a.doc.spaces[a.space_at].tabs[j].name != ""
         let style = if j == a.tab_at { if named { look.badge(look.accent) } else { terminal.style_fg_bg(look.surface_dim, look.accent) } }
             else { terminal.style_fg_bg(if named { look.overlay1 } else { look.overlay0 }, look.surface0) }
         fill(mut g, area, style.bg)
         let pad = less(w, width_of(names[j])) / 2
         let _ = put(mut g, x + pad, bar.y, less(w, pad), names[j], style)
-        a.hit(area, .Tab { id: a.slot.doc.spaces[a.space_at].tabs[j].id.clone() })
+        a.hit(area, .Tab { id: a.doc.spaces[a.space_at].tabs[j].id.clone() })
         x += w + 1
     }
     if x + 3 <= bar.right() + 1 {

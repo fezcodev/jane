@@ -82,7 +82,7 @@ fn App.click(mut a: App, move what: Click) needs { Gh, std.sys.Random } {
         .Space { id } => a.show_space(id)
         .Pane { id } => a.show_pane(id)
         .NewTab => a.new_tab()
-        .NewSpace => a.new_space(a.new_folder(), [])
+        .NewSpace => a.new_space()
         .Help => a.run(.Help)
         .Close => ()
         .Sidebar => a.run(.Sidebar)

@@ -17,8 +17,8 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .Help => a.open(.Help { top: 0 })
         .Wall => a.open(.Wall { at: a.everything().find_index({ x => x.focused }) ?? 0 })
         .Detach => { a.quit = true }
-        .NewSpace => a.new_space(a.new_folder(), [])
-        .RenameSpace => { if here { a.open(.Rename { what: .Space { id: a.space.clone() }, text: a.slot.doc.spaces[a.space_at].name.clone() }) } }
+        .NewSpace => a.new_space()
+        .RenameSpace => { if here { a.open(.Rename { what: .Space { id: a.space.clone() }, text: a.doc.spaces[a.space_at].name.clone() }) } }
         .CloseSpace => { if here { a.open(.Confirm { space: a.space.clone(), name: a.space_name(a.space_at) }) } }
         .Navigate => {
             a.mode = .Navigate
@@ -30,19 +30,14 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .PreviousAgent => a.step_agent(-1)
         .NextAgent => a.step_agent(1)
         .NewTab => a.new_tab()
-        .RenameTab => { if here { a.open(.Rename { what: .Tab { id: a.tab() }, text: a.slot.doc.spaces[a.space_at].tabs[a.tab_at].name.clone() }) } }
+        .RenameTab => { if here { a.open(.Rename { what: .Tab { id: a.tab() }, text: a.doc.spaces[a.space_at].tabs[a.tab_at].name.clone() }) } }
         .PreviousTab => a.step_tab(-1)
         .NextTab => a.step_tab(1)
-        .CloseTab => {
-            if here {
-                let terms = terms_in(a.slot.doc.spaces[a.space_at].tabs[a.tab_at].root)
-                a.close(.CloseTab { tab: a.tab() }, terms)
-            }
-        }
-        .TabNumber(n) => { if here && n < a.slot.doc.spaces[a.space_at].tabs.len() { a.show_tab(a.slot.doc.spaces[a.space_at].tabs[n].id.clone()) } }
+        .CloseTab => { if here { a.close(.CloseTab { tab: a.tab() }) } }
+        .TabNumber(n) => { if here && n < a.doc.spaces[a.space_at].tabs.len() { a.show_tab(a.doc.spaces[a.space_at].tabs[n].id.clone()) } }
         .SplitRight => a.split(false)
         .SplitDown => a.split(true)
-        .ClosePane => { if here { a.close(.ClosePane { pane: a.pane() }, [a.focused()]) } }
+        .ClosePane => { if here { a.close(.ClosePane { pane: a.pane() }) } }
         .RenamePane => {
             let id = a.pane()
             if a.tiles.tiles.find_index({ t => t.id == id }) is .Some(i) { a.open(.Rename { what: .Pane { id }, text: a.tiles.tiles[i].title.clone() }) }
