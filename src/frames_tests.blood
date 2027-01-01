@@ -179,7 +179,8 @@ test "lines that a pane prints scroll on the host, and only the new ones are wri
         let (kept, lanes, cursor, enc, moves) = (terminal.new_grid(100, 24), Lanes {}, HostCursor {}, terminal.new_encoder(true), Moves {})
         a.margins = true
         for i in 0..40 {
-            a.output(0, std.bytes.of_str("$i is a line of its own\r\n"))
+            // So different that none can be made from the one before with a few cells.
+            a.output(0, std.bytes.of_str("${(i + 3) * 7919 * 104729} ${(i + 7) * 15485863 * 31}\r\n"))
             let _ = turn(mut a, mut kept, mut lanes, mut cursor)
             let moved = a.move_text(mut kept, mut enc, mut moves)
             let bytes = std.bytes.Bytes.new()
