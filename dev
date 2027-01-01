@@ -13,6 +13,7 @@ usage() {
 ./dev asan SECONDS         the unit tests and random actions again, with every use of freed memory caught (Linux)
 ./dev bench [PROGRAM..]   how fast it is (Linux)
 ./dev picture             draws the pictures of the readme again
+./dev release DIR         the release file for this machine; docs/releasing.md
 ./dev all                 what the checks on GitHub do
 ./dev try                 opens jane on a throwaway core, which ends when you leave
 ./dev blood ARGS          the pinned Blood, for anything else
@@ -57,6 +58,7 @@ case "$what" in
     trap 'tools/core.sh stop "$root"' EXIT
     tools/core.sh run "$root" "$PWD/jane" --socket "$root/run/herdr-core/t.sock" "$@"
     ;;
+  release) tools/release.sh build "${1:-out}" ;;
   blood) blood "$@" ;;
   *) usage ;;
 esac

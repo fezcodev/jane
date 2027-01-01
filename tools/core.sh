@@ -15,6 +15,7 @@ enter() {
   shift
   exec env -i HOME="$root" PATH="$root/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" SHELL="${TEST_SHELL:-/bin/bash}" \
     TERM="${TEST_TERM:-xterm-256color}" COLORTERM="${COLORTERM:-}" LANG="${TEST_LANG:-$lang}" BASH_SILENCE_DEPRECATION_WARNING=1 \
+    JANE_RELEASES_URL=file:///nowhere HERDR_RELEASES_URL=file:///nowhere \
     HC_SESSION=t HC_SETTLE_MS=0 XDG_RUNTIME_DIR="$root/run" XDG_STATE_HOME="$root/state" XDG_CONFIG_HOME="$root/config" "$@"
 }
 

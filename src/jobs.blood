@@ -5,7 +5,7 @@
 namespace jane
 
 /// What a program was run for, so that its answer finds its way.
-enum Errand { Branch { folder: str }, Looked, GotImage, Forget }
+enum Errand { Branch { folder: str }, Looked, GotImage, Forget, JaneNews, HcNews, HcUpdate }
 
 /// With a `limit` it is run for bytes, and ended when it prints more.
 struct Job { id: u64, cmd: std.sys.Command, limit: u64 = 0 }
@@ -55,6 +55,9 @@ priv fn App.over(mut a: App, move what: Errand, move d: Done) needs { std.sys.Ra
         .Looked => a.looked(d.bytes)
         .GotImage => a.got_image(move d)
         .Forget => ()
+        .JaneNews => a.got_news(false, d)
+        .HcNews => a.got_news(true, d)
+        .HcUpdate => a.hc_updated(d)
     }
 }
 
