@@ -65,8 +65,9 @@ fn App.forward(mut a: App, p: Press) needs { Gh } {
         if a.picked.address != "" { a.unpick() }
         if a.panes[i].vt.scrolled_back() {
             a.panes[i].vt.to_bottom()
-            a.dirty = true
+            a.soak(i)
         }
+        a.panes[i].asked = true
     }
     a.input(address, bytes)
 }
@@ -86,7 +87,7 @@ fn App.paste(mut a: App, text: [u8]) needs { Gh, std.sys.Random } {
     if !a.panes[i].vt.is_open() { return }
     let bytes = a.panes[i].vt.paste(text)
     a.panes[i].vt.to_bottom()
-    a.dirty = true
+    a.soak(i)
     a.input(address, bytes)
 }
 

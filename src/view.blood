@@ -167,6 +167,7 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
         if a.panes[i].shown && a.panes[i].vt.is_open() && (a.panes[i].vt.cols != cols || a.panes[i].vt.rows != rows) {
             a.panes[i].vt.resize(cols, rows, a.cell_w, a.cell_h)
             a.panes[i].load.resize(cols, rows, a.cell_w, a.cell_h)
+            a.loosen(i)
         }
         if !a.online || !a.terms_ready { continue }
         if a.panes[i].link == Link.Idle { a.attach(i, false) }

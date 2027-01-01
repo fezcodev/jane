@@ -35,7 +35,10 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
         return
     }
     if kind != terminal.MOUSE_PRESS { return }
-    if a.error != "" { a.error = "" }
+    if a.error != "" {
+        a.error = ""
+        a.dirty = true
+    }
     if a.picked.address != "" && a.mode != Mode.Copy { a.unpick() }
     if tile is .Some(t) {
         let id = a.tiles.tiles[t].id.clone()
@@ -48,7 +51,10 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
         if button != 0 { return }
         let .Some(i) = a.pane_at(address) else { return }
         if !a.panes[i].vt.is_open() { return }
-        a.mode = .Terminal
+        if a.mode != Mode.Terminal {
+            a.mode = .Terminal
+            a.dirty = true
+        }
         let c = a.tiles.tiles[t].content
         let again = a.pressed_x == x && a.pressed_y == y && now() < a.pressed_ns + 400_000_000
         a.pressed_ns = now()
@@ -116,7 +122,8 @@ fn App.wheel(mut a: App, t: u64, kind: u8, mods: u8, x: u16, y: u16) needs { Gh 
         return
     }
     a.panes[i].vt.scroll(if up { -3 } else { 3 })
-    a.dirty = true
+    a.loosen(i)
+    a.soak(i)
 }
 
 fn App.dragged(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs { Gh } {

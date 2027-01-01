@@ -50,6 +50,7 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
     } else if kind == "removed" {
         if at is .Some(i) { let _ = a.terms.try_remove(i) }
     } else if at is .Some(i) {
+        let before = a.terms[i].clone()
         if kind == "status" { a.terms[i].set_status(data) }
         else if kind == "turn" { a.terms[i].turn = num_of(data, "turn") }
         else if kind == "title" { a.terms[i].title = text_of(data, "title") }
@@ -60,6 +61,8 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
             a.terms[i].reason = text_of(data, "reason")
             if kind == "finished" { a.terms[i].state = "finished" }
         }
+        // Agents turn a spinner in their title many times a second. Only the windows show titles.
+        if kind == "title" && !a.covered() || a.terms[i] == before { return }
     }
     a.dirty = true
 }

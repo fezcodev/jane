@@ -1,6 +1,7 @@
 /// What hc says about a terminal, and the state of the agent in it.
 namespace jane
 
+@derive(Eq)
 struct Term {
     address: str
     state: str = ""

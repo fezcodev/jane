@@ -5,9 +5,11 @@
 namespace jane
 
 const TICK_NS: u64 = 250_000_000
+/// The same after a while in which nothing happened.
+const LONG_TICK_NS: u64 = 2_500_000_000
 
 @derive(Copy, Eq)
-enum Due { Tick, ErrorGone, Redial }
+enum Due { Tick, Pack, ErrorGone, Redial }
 
 @derive(Copy)
 priv struct Timer { what: Due, at: u64 }
@@ -43,9 +45,11 @@ fn Timers.take(mut t: Timers, at: u64) -> Vec<Due> {
 fn App.due(mut a: App, mut w: Wire, what: Due) needs { Gh, std.sys.Clock, std.sys.Random, std.os.Libc } {
     match what {
         .Tick => {
-            a.timers.set(.Tick, now() + TICK_NS)
+            let at = now()
+            a.timers.set(.Tick, at + if at < a.stirred_ns + LONG_TICK_NS { TICK_NS } else { LONG_TICK_NS })
             a.tick()
         }
+        .Pack => a.pack()
         .ErrorGone => {
             a.error = ""
             a.dirty = true

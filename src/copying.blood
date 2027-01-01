@@ -15,7 +15,10 @@ fn App.start_copy(mut a: App) needs { Gh } {
 }
 
 fn App.unpick(mut a: App) needs { Gh } {
-    if a.pane_at(a.picked.address) is .Some(i) && a.panes[i].vt.is_open() { a.panes[i].vt.unselect() }
+    if a.pane_at(a.picked.address) is .Some(i) && a.panes[i].vt.is_open() {
+        a.panes[i].vt.unselect()
+        a.loosen(i)
+    }
     a.picked = Picked {}
     a.dirty = true
 }

@@ -1,0 +1,144 @@
+/// The screen as the main loop keeps it, which draws as little as it can, against one that is drawn from nothing.
+namespace jane
+
+const TABS: str = """
+{"spaces":[{"id":"s0","name":"one","folder":"/w","tabs":[
+{"id":"b0","name":"","root":{"id":"n0","type":"row","children":[
+{"id":"p0","type":"block","content":{"terminal":"t0"}},{"id":"p1","type":"block","content":{"terminal":"t1"}}]}},
+{"id":"b1","name":"two","root":{"id":"n1","type":"column","children":[
+{"id":"p2","type":"block","content":{"terminal":"t2"}},{"id":"p3","type":"block","content":{"terminal":"t3"}}]}}]},
+{"id":"s1","name":"","folder":"/w/x","tabs":[{"id":"b2","name":"","root":{"id":"n2","type":"row","children":[
+{"id":"p4","type":"block","content":{"terminal":"t4"}}]}}]}]}
+"""
+
+const EVENTS: [str; 9] = [
+    "\"type\":\"title\",\"data\":{\"title\":\"another one\"}", "\"type\":\"title\",\"data\":{\"title\":\"\"}"
+    "\"type\":\"status\",\"data\":{\"status\":\"working\",\"status_ms\":5}", "\"type\":\"status\",\"data\":{\"status\":{\"state\":\"blocked\",\"app\":\"pi\"},\"status_ms\":9}"
+    "\"type\":\"status\",\"data\":{\"status\":null}", "\"type\":\"turn\",\"data\":{\"turn\":4}"
+    "\"type\":\"foreground\",\"data\":{\"cwd\":\"/w/other\",\"name\":\"vi\"}", "\"type\":\"size\",\"data\":{\"cols\":9,\"rows\":9}"
+    "\"type\":\"labels\",\"data\":{\"labels\":{\"herdr.seen\":\"4\"}}"
+]
+
+/// What a program does now and then that changes how its pane behaves.
+const TURNS: [str; 9] = [
+    "\u{1b}[?1049h", "\u{1b}[?1049l", "\u{1b}[?1002h\u{1b}[?1006h", "\u{1b}[?1002l", "\u{1b}[?25l", "\u{1b}[?25h", "\u{1b}[5 q", "\u{1b}[?2026h", "\u{1b}[?2026l"
+]
+
+priv fn world(cols: u16, rows: u16) -> App needs { Gh, Hooks, std.sys.Fs } {
+    let a = App.new(Config.standard(), "/h")
+    a.online = true
+    a.terms_ready = true
+    a.slot.ready = true
+    a.slot.stale = false
+    a.slot.base = TABS.clone()
+    a.slot.rebase()
+    for i in 0..5 {
+        let t = Term { address: "t$i", state: "live", cwd: "/w", program: "sh", title: "title $i", cols: 40, rows: 10 }
+        if i % 2 == 0 {
+            t.has_status = true
+            t.status = "idle"
+        }
+        a.terms.push(move t)
+    }
+    a.resized(cols, rows, cols.to_u32() * 9, rows.to_u32() * 20)
+    a.laid_out()
+    a.relayout()
+    for i in 0..a.panes.len() {
+        a.panes[i].link = .Attached
+        a.panes[i].channel = i.to_u32() + 1
+    }
+    a
+}
+
+/// One turn of the main loop, with every frame on time. Returns what it drew.
+priv fn turn(mut a: App, mut g: terminal.Grid, mut l: Lanes, mut cursor: HostCursor) -> Draw needs { Gh, Hooks } {
+    if a.stale { a.relayout() }
+    let held = a.held_until()
+    let what = a.to_draw(held > 0)
+    if what == Draw.Text { cursor = a.draw_text(mut g, mut l) }
+    if what == Draw.Whole {
+        a.dirty = false
+        cursor = a.draw(mut g, mut l)
+    }
+    a.out.clear()
+    a.host_out.clear()
+    a.asks.clear()
+    a.jobs.todo.clear()
+    a.quit = false
+    what
+}
+
+/// The first cell in which two screens differ, in words.
+priv fn differ(a: terminal.Grid, b: terminal.Grid) -> str {
+    for y in 0..a.rows {
+        for x in 0..a.cols {
+            let (s, t) = (terminal.cell_style(a, x, y), terminal.cell_style(b, x, y))
+            if terminal.cell_text(a, x, y) != terminal.cell_text(b, x, y) || terminal.cell_width(a, x, y) != terminal.cell_width(b, x, y) || s.fg != t.fg || s.bg != t.bg || s.attr.bits != t.attr.bits {
+                return "at $x,$y '${terminal.cell_text(a, x, y)}' ${terminal.pack_cell_b(s.fg, s.bg)} instead of '${terminal.cell_text(b, x, y)}' ${terminal.pack_cell_b(t.fg, t.bg)}"
+            }
+        }
+    }
+    ""
+}
+
+priv fn Dice.act(mut d: Dice, mut a: App) -> str needs { Gh, Hooks, std.sys.Random } {
+    let keys: [u32; 24] = ['b', 'b', 'b', 'x', 'y', 'n', 'p', 'z', '?', 'g', 'w', '[', 'v', 'h', 'j', 'k', 'l', 'r', 'L', terminal.KEY_ESCAPE, terminal.KEY_ESCAPE, terminal.KEY_ENTER, terminal.KEY_DOWN, terminal.KEY_UP]
+    let r = d.below(20)
+    if r < 9 {
+        let i = d.below(a.panes.len())
+        let text = if d.below(5) == 0 { d.of(TURNS) } else { d.output() }
+        a.output(i, std.bytes.of_str(text))
+        return "output of ${a.panes[i].address}"
+    }
+    if r < 13 {
+        let at = d.below(24)
+        let code = keys[at]
+        a.host_event(.Key { code, mods: if at < 3 { terminal.MOD_CTRL } else { 0 }, kind: terminal.KEY_PRESS })
+        return "key $code"
+    }
+    if r < 16 {
+        let kinds: [u8; 7] = [terminal.MOUSE_PRESS, terminal.MOUSE_RELEASE, terminal.MOUSE_DRAG, terminal.MOUSE_MOVE, terminal.MOUSE_SCROLL_UP, terminal.MOUSE_SCROLL_UP, terminal.MOUSE_SCROLL_DOWN]
+        let (kind, col, row) = (kinds[d.below(7)], d.below(a.cols.to_u64()).to_u32(), d.below(a.rows.to_u64()).to_u32())
+        a.host_event(.Mouse { kind, button: 0, col, row, mods: 0 })
+        return "mouse $kind at $col,$row"
+    }
+    if r < 19 {
+        let what = d.of(EVENTS)
+        let text = "{\"seq\":${a.seq + 1},\"terminal\":\"t${d.below(5)}\",$what}"
+        a.event(std.json.Value.parse(text) ?? std.json.Value.Null)
+        return text
+    }
+    let what = d.below(5)
+    if what == 0 { a.host_event(.Focus { gained: d.below(2) == 0 }) }
+    else if what == 1 { a.fail_with("something broke") }
+    else if what == 2 { a.pack() }
+    else if what == 3 { a.resized((30 + d.below(90)).to_u16(), (6 + d.below(30)).to_u16(), 0, 0) }
+    else { a.paste(b"some text") }
+    "number $what"
+}
+
+test "the kept screen is what a new one would be" (seed: u64) {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let d = Dice.new(seed)
+        let a = world(100, 24)
+        let (kept, lanes, cursor) = (terminal.new_grid(100, 24), Lanes {}, HostCursor {})
+        let log: Vec<str> = []
+        for step in 0..150 {
+            for _n in 0..d.below(3) + 1 { log.push(d.act(mut a)) }
+            if a.panes.len() < 2 { break }
+            if kept.cols != a.cols.to_u64() || kept.rows != a.rows.to_u64() { terminal.resize(mut kept, a.cols.to_u64(), a.rows.to_u64()) }
+            let what = turn(mut a, mut kept, mut lanes, mut cursor)
+            if a.held_until() > 0 { continue }
+            let fresh = terminal.new_grid(a.cols.to_u64(), a.rows.to_u64())
+            let want = a.draw(mut fresh, mut lanes)
+            let wrong = differ(kept, fresh)
+            if wrong == "" && (cursor.shown != want.shown || cursor.x != want.x || cursor.y != want.y || cursor.shape != want.shape) { wrong = "the cursor is at ${cursor.x},${cursor.y} instead of ${want.x},${want.y}" }
+            if wrong != "" {
+                let last = ""
+                for i in less(log.len().to_u16(), 6).to_u64()..log.len() { last.push("\n  ${log[i]}") }
+                std.test.fail_msg("seed $seed step $step, which drew ${match what { .Nothing => "nothing", .Text => "text", .Whole => "everything" }}: $wrong after$last")
+            }
+        }
+        a.free()
+    }
+}

@@ -20,7 +20,12 @@ struct App {
     host_out: Vec<u8> = []
     /// The layout must be worked out again before the next frame.
     stale: bool = true
+    /// The whole screen must be drawn again.
     dirty: bool = true
+    /// A shown pane has new text: only the panes must be drawn again.
+    wet: bool = false
+    /// The answer to a key is in: its frame does not wait for its turn.
+    answered: bool = false
     quit: bool = false
 
     // timers.blood
@@ -56,6 +61,10 @@ struct App {
     bg: str = ""
 
     // upkeep.blood
+    /// The last time anything came in, and the pane whose scrollback gets packed first the next time.
+    stirred_ns: u64 = 0
+    pack_at: u64 = 0
+    packing: bool = false
     checking: Vec<str> = []
     places: Map<str, str> = Map.new()
     seen: Map<str, u64> = Map.new()
@@ -99,6 +108,10 @@ struct App {
     /// Where the top one is.
     window: Box4 = Box4 { x: 0, y: 0, w: 0, h: 0 }
     wall_columns: u64 = 1
+
+    // surface.blood
+    /// The cursor of the focused pane, as it was last drawn.
+    cursor: HostCursor = HostCursor {}
 
     // draw.blood
     error: str = ""

@@ -3,10 +3,49 @@ namespace jane
 
 const ADOPT_AFTER_MS: u64 = 2000
 
-/// Four times a second: terminals that came or went without this program, and labels for others.
+/// Something came in, so there may be something to do.
+fn App.stirred(mut a: App) {
+    let at = now()
+    if at > a.stirred_ns + LONG_TICK_NS { a.timers.set(.Tick, at + TICK_NS) }
+    a.stirred_ns = at
+}
+
+/// How long after new text its scrollback gets packed, and how long that may hold up everything else.
+const PACK_AFTER_NS: u64 = 1_000_000_000
+const PACK_NS: u64 = 2_000_000
+const PACK_AGAIN_NS: u64 = 25_000_000
+
+/// The scrollback of a pane may have pages to pack: new ones, or some that were read again.
+fn App.loosen(mut a: App, i: u64) {
+    a.panes[i].loose = true
+    if !a.packing {
+        a.packing = true
+        a.timers.set(.Pack, now() + PACK_AFTER_NS)
+    }
+}
+
+/// Packs scrollback that nobody reads, a page at a time, and goes on a little later when there is too much.
+fn App.pack(mut a: App) needs { Gh } {
+    a.packing = false
+    let end = now() + PACK_NS
+    let n = a.panes.len()
+    for _n in 0..n {
+        a.pack_at = (a.pack_at + 1) % n
+        let i = a.pack_at
+        // Each key of copy mode may read all of it.
+        if !a.panes[i].loose || (a.mode == Mode.Copy && a.picked.address == a.panes[i].address) { continue }
+        a.panes[i].loose = a.panes[i].vt.compress()
+        while a.panes[i].loose && now() < end { a.panes[i].loose = a.panes[i].vt.compress() }
+        if now() >= end {
+            a.packing = true
+            a.timers.set(.Pack, end + PACK_AGAIN_NS)
+            return
+        }
+    }
+}
+
+/// Four times a second while anything happens: terminals that came or went without this program, and labels for others.
 fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
-    // Scrollback that nobody reads takes less room.
-    for p in a.panes { let _ = p.vt.compress() }
     if !a.online || !a.terms_ready || !a.slot.ready { return }
     let wall = std.sys.Clock.wall().ns.to_u64() / 1_000_000
     let orphans: Vec<u64> = []
