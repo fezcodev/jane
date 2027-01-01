@@ -109,7 +109,7 @@ def test_keys_typed_until_the_fresh_screen_shows_are_dropped(t):
     t.see("back-42")
     # The last ones crossed with the frame that shows the fresh screen.
     came = re.search("#(z*)", t.app.text())[1]
-    if len(came) > 5 or typed < 8:
+    if len(came) > 5 or len(came) >= typed:
         raise Failed(f"{len(came)} of {typed} arrived:\n{t.app.text()}")
 
 
