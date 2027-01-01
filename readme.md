@@ -33,7 +33,7 @@ cd jane
 ./dev try
 ```
 
-This downloads the pinned compiler, libraries and `hc` into `~/.cache/jane-tools` (about 1 GB, a few minutes, only once) and checks each download. Then it opens jane on a throwaway `hc` of its own. Your real terminals are not involved, and everything ends when you leave with `ctrl+b q`. `ctrl+b ?` shows the keys.
+This downloads the pinned compiler, libraries and `hc` into `~/.cache/jane-tools` and checks each download. That happens once: 1.4 GB on Linux, of which 1 GB stays, and 150 MB on a Mac. Then it opens jane on a throwaway `hc` of its own. Your real terminals are not involved, and everything ends when you leave with `ctrl+b q`. `ctrl+b ?` shows the keys.
 
 For your real session, build with `./dev build` and name the socket of your `hc`:
 
