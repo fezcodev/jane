@@ -1,25 +1,23 @@
 /// What the command line does with the config instead of opening jane. Each returns its exit code.
 namespace jane
 
-fn print_default_config() -> u8 needs { std.sys.Stdio } { put_out(DEFAULT_CONFIG) }
-
 /// Says everything that is wrong in the config.
 fn check_config(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let c = Config.load(path)
-    if c.problems.len() == 0 { return put_out("config: ok ($path)\n") }
+    if c.problems.len() == 0 { return print("config: ok ($path)\n") }
     let out = "config: issues found ($path)\n"
     for p in c.problems { out.push("  ${if p.starts_with("config: ") { p[8..p.len()] } else { p }}\n") }
-    let _ = put_out(out)
+    let _ = print(out)
     1
 }
 
 /// Takes `[keys]` out of the config, and keeps the old file beside it.
 fn reset_keys(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
     let text = match config_text(path) { .Ok(text) => text, .Err(why) => return failed("cannot reset keys: $why") }
-    if text == "" { return put_out("no key settings in $path\n") }
+    if text == "" { return print("no key settings in $path\n") }
     let next = match without_keys(text) {
         .Ok(.Some(next)) => next
-        .Ok(.None) => return put_out("no key settings in $path\n")
+        .Ok(.None) => return print("no key settings in $path\n")
         .Err(why) => return failed("cannot reset keys: $why")
     }
     let stem = "$path.bak-keys-${std.sys.Clock.wall().ns / 1_000_000_000}"
@@ -32,10 +30,8 @@ fn reset_keys(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock,
         let why = write_whole(f.0, f.1, true)
         if why != "" { return failed("cannot reset keys: $why") }
     }
-    put_out("reset keys in $path; backup at $backup\n")
+    print("reset keys in $path; backup at $backup\n")
 }
-
-priv fn put_out(text: str) -> u8 needs { std.sys.Stdio } { if (try std.sys.Stdio.write_out(text)) is .Ok(_) { 0 } else { 1 } }
 
 priv fn failed(why: str) -> u8 needs { std.os.Libc } {
     say(why)
