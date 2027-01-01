@@ -1,0 +1,78 @@
+/// The command line. Something new needs its line in `USAGE`, its variant or field here, and its line in `start`.
+namespace jane
+
+const USAGE: str = "usage:
+  jane [--session NAME]   open jane on a session of hc
+  jane --remote HOST      open it on another machine over ssh, also with --session
+  jane --socket PATH      open it on the hc with this socket
+  jane --config FILE      read this config file
+  jane update [VERSION]   install the latest release, or the one that you name
+  jane --default-config   print every setting with its default
+  jane config check       say what is wrong in the config file
+  jane config reset-keys  take [keys] out of it, and keep the old file beside it
+  jane --help | --version
+
+Leave with the detach key (ctrl+b q). Your terminals go on in hc.
+"
+
+enum Command { Open { how: Opening }, Help, Version, Update { to: str }, DefaultConfig, CheckConfig { file: str }, ResetKeys { file: str } }
+
+struct Opening { session: str = "", socket: str = "", remote: str = "", file: str = "" }
+
+/// Reads the arguments. An error is one sentence for the user.
+fn read_command(args: [str]) -> Result<Command, str> {
+    let (how, task) = (Opening {}, "")
+    let i: u64 = 0
+    while i < args.len() {
+        let word = args[i].clone()
+        i += 1
+        let (name, value) = (word.clone(), "")
+        let joined = word.starts_with("--") && word.contains("=")
+        if joined {
+            let at = word.find("=") ?? 0
+            name = word[0..at].clone()
+            value = word[at + 1..word.len()].clone()
+        }
+        match name {
+            "--session" | "--socket" | "--remote" | "--config" => {
+                if !joined && i < args.len() {
+                    value = args[i].clone()
+                    i += 1
+                }
+                if value.trim() == "" { return .Err("$name needs ${match name { "--session" => "a name", "--socket" => "a path", "--remote" => "the name of a machine", _ => "a file" }}") }
+                match name { "--session" => { how.session = value.trim().clone() }, "--socket" => { how.socket = value }, "--remote" => { how.remote = value }, _ => { how.file = value } }
+            }
+            "-h" | "--help" | "help" => return .Ok(.Help)
+            "-V" | "--version" => return .Ok(.Version)
+            "--default-config" => return .Ok(.DefaultConfig)
+            "config" => {
+                if i >= args.len() || !(args[i] is "check" | "reset-keys") { return .Err("config needs check or reset-keys") }
+                task = args[i].clone()
+                i += 1
+            }
+            "update" => {
+                if i + 1 < args.len() { return .Err("update takes one version at most") }
+                let to = if i < args.len() { args[i].clone() } else { "" }
+                if to != "" && !is_version(to) { return .Err("$to is no version; they look like 0.2.0") }
+                return .Ok(.Update { to: bare(to) })
+            }
+            _ => return .Err("there is no argument $word")
+        }
+    }
+    if task == "check" { return .Ok(.CheckConfig { file: how.file }) }
+    if task == "reset-keys" { return .Ok(.ResetKeys { file: how.file }) }
+    if how.remote != "" && bad_target(how.remote) != "" { return .Err(bad_target(how.remote)) }
+    if how.remote != "" && how.socket != "" { return .Err("give --remote or --socket, not both") }
+    if how.session != "" && how.socket != "" { return .Err("give --session or --socket, not both") }
+    .Ok(.Open { how })
+}
+
+priv fn bare(version: str) -> str { if version.starts_with("v") { version[1..version.len()].clone() } else { version.clone() } }
+
+priv fn is_version(text: str) -> bool { (try semver.Version.parse(bare(text))) is .Ok(_) }
+
+/// Whether release `a` is newer than `b`. What cannot be read is never newer.
+fn newer(a: str, b: str) -> bool {
+    let (one, two) = (try semver.Version.parse(bare(a)), try semver.Version.parse(bare(b)))
+    match (one, two) { (.Ok(x), .Ok(y)) => x > y, _ => false }
+}

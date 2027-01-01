@@ -40,6 +40,8 @@ What keeps it fast, and should stay that way:
 - `events.blood`: terminals that come, go, or change their state or title.
 - `panes.blood`: a pane's stream goes into its terminal emulator. What the emulator answers by itself goes back as automatic input, so that `hc` does not take it for typing.
 
+`cli.blood` reads the arguments. `hc.blood` finds the socket of a session by the rules of `hc`, and when nobody listens there it finds `hc` and starts it.
+
 ## Another machine
 
 `jane --remote TARGET` runs `herdr-core connect` there over ssh, and talks to it as to a socket.
@@ -90,6 +92,8 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 - **Random actions** (`./dev fuzz`): keys, clicks, pastes and sizes down to one cell, and lines that stall and break. It prints its seed.
 - **Freed memory** (`./dev asan`): the unit tests and the random actions with Clang's address sanitizer, which also watches the calls to C.
 
-## Moving to a newer Blood
+## Updates
 
-Blood changes often. A new version ships `UPGRADE.md` and a list of changed functions. Change the version and the checksums in `tools/pins.sh` and the `toolchain` in `package.blood`, run `./dev blood pkg update`, then `./dev all` and `./dev bench` against the old build. On Linux the Clang version matters too: 23.1.0 to 23.1.6 compile some loops wrongly.
+`updates.blood` looks for a newer jane and a newer `hc`: 5 seconds after the start, then every 30 minutes, and only in a release. It reads one small file of each with `curl`, which `hc` runs, so that a slow line never holds up the end of jane. `notice.blood` is the window that shows what is new. `hc` updates itself with `hc update`; its terminals go on, and the connection comes back like after any other break. `jane update` is `install.sh` of the release.
+
+[releasing.md](releasing.md) says how a release is made, [moving-blood.md](moving-blood.md) how to move to a newer Blood.

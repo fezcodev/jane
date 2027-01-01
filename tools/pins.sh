@@ -4,13 +4,17 @@ LLVM_VERSION=23.1.8
 ZIG_VERSION=0.17.0
 GHOSTTY_VT_VERSION=1.1.0
 HC_VERSION=0.1.23
+# The C library inside a release for Linux, so that it runs on every distribution.
+MUSL_VERSION=1.2.6
 
 blood_url=https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION
 llvm_url=https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION
 zig_url=https://ziglang.org/download/$ZIG_VERSION
 vt_url=https://release.files.ghostty.org/libghostty-vt/$GHOSTTY_VT_VERSION
+musl_url=https://musl.libc.org/releases
 hc_url=https://releases.herdr.dev/core/$HC_VERSION
 
+musl_sha=d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
 vt_source_sha=e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570
 vt_deps_sha=a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8
 vt_apple_sha=b5f38b438b152a9814ecb17b97b8303e61a56533613034f4486af4395def236a

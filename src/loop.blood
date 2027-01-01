@@ -33,13 +33,24 @@ fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs
             if why != "" && !a.slot.ready { break }
             h = terminal.Host.open_options(terminal.HostOptions {})
         }
+        if a.updates.busy { say("waiting until hc is updated") }
         todo.close()
         one.join_ok()
         two.join_ok()
     }
+    // An update of hc that failed while we left still has to be told.
+    let waited = a.updates.busy
+    loop {
+        let got = done.try_recv()
+        if move got is .Ok(d) { a.finished(move d) } else { break }
+    }
     todo.release()
     done.release()
     wake.close()
+    if waited && a.updates.why != "" {
+        say("hc was not updated: ${a.updates.why}")
+        return 1
+    }
     if why != "" {
         say(why)
         return 1
@@ -67,6 +78,7 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
     let u = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, ws.ws_col, ws.ws_row)
     a.resized(ws.ws_col, ws.ws_row, ws.ws_xpixel.to_u32(), ws.ws_ypixel.to_u32())
     a.timers.set(.Tick, now() + TICK_NS)
+    if a.updates.on { a.timers.set(.Updates, now() + CHECK_FIRST_NS) }
     let keys: [u8; 65536] = [0; 65536]
     let shown = Shown {}
     a.dirty = true

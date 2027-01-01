@@ -1,0 +1,98 @@
+/// Finding the hc of this machine: where its core listens, and its program. Both follow hc's own rules.
+namespace jane
+
+struct Place {
+    session: str
+    socket: str
+    /// The file in which a running core says where it listens.
+    lock: str = ""
+}
+
+/// Where the core of a session listens. An error is a sentence for the user.
+fn find_place(session: str, home: str) -> Result<Place, str> needs { std.sys.Env, std.sys.Fs } {
+    let name = if session != "" { session.clone() } else { (std.sys.Env.var("HC_SESSION") ?? "").trim().clone() }
+    if name == "" { name = "default" }
+    if !is_session(name) { return .Err("a session cannot be named $name") }
+    let state = "${std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? "$home/.local/state"}/herdr-core/$name"
+    let socket = std.sys.Env.var_non_empty("HC_SOCKET") ?? ""
+    if socket == "" { socket = socket_of_config("${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"}/herdr-core/config.toml") }
+    if socket == "" {
+        let run = std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? "/run/user/${std.os.current_euid() ?? 0}"
+        let there = std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") is .Some(_) || (std.sys.Fs.exists(run) ?? false)
+        socket = if there { "$run/herdr-core/$name.sock" } else { "$state/$name.sock" }
+    }
+    .Ok(Place { session: name, socket, lock: "$state/core.lock" })
+}
+
+priv fn is_session(name: str) -> bool {
+    if name is "." | ".." { return false }
+    for c in name.chars() { if scalar(c) < 32 || scalar(c) == 127 || scalar(c) is '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' { return false } }
+    true
+}
+
+priv fn socket_of_config(path: str) -> str needs { std.sys.Fs } {
+    let .Ok(text) = try std.sys.Fs.read(path) else { return "" }
+    let .Ok(v) = try toml.parse_bytes(text) else { return "" }
+    (v.get_str("socket") ?? "").clone()
+}
+
+/// Runs the first hc that is one, as other programs are called hc too: `$1` is how many paths follow, and the
+/// rest goes to hc. All that hc says comes out together.
+const RUN_HC: str = "n=$$1; shift; i=0; found=
+while [ $$i -lt $$n ]; do
+  if [ -z \"$$found\" ] && [ -f \"$$1\" ] && [ -x \"$$1\" ]; then case \"$$(\"$$1\" --version 2>/dev/null)\" in \"hc \"*) found=$$1 ;; esac; fi
+  shift; i=$$((i + 1))
+done
+[ -n \"$$found\" ] || { echo no-hc; exit 127; }
+exec \"$$found\" \"$$@\" 2>&1"
+
+const NO_HC: str = "no-hc"
+
+/// The program and the arguments that run hc for a place, in an environment that is not one of its own terminals.
+fn hc_call(place: Place, home: str, args: [str]) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = ["env", "-u", "HC_TERMINAL_ID", "-u", "HC_TERMINAL_SOCKET"]
+    if place.session != "" { out.push("HC_SESSION=${place.session}") } else { out.push("HC_SOCKET=${place.socket}") }
+    let paths: Vec<str> = []
+    let dirs = (std.sys.Env.var("PATH") ?? "").split(":")
+    for d in ["$home/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "$home/.local/share/mise/shims", "$home/.nix-profile/bin", "/run/current-system/sw/bin", "$home/.cargo/bin", "$home/.local/share/herdr-core/current/Contents/MacOS", "$home/.local/share/herdr-core/Herdr Core.app/Contents/MacOS"] { dirs.push(d.clone()) }
+    for d in dirs {
+        if d == "" { continue }
+        for name in ["herdr-core", "hc"] {
+            let path = "$d/$name"
+            if !paths.contains(path) { paths.push(path) }
+        }
+    }
+    for x in ["sh", "-c", RUN_HC, "sh", "${paths.len()}"] { out.push(x.clone()) }
+    for p in paths { out.push(p.clone()) }
+    for x in args { out.push(x.clone()) }
+    out
+}
+
+/// What hc said in place of doing it, for the user.
+fn hc_error(out: str) -> str {
+    if out.trim() == NO_HC { return "hc is not on this machine; get it from https://herdr.dev" }
+    let .Ok(v) = try std.json.Value.parse_bytes(std.bytes.of_str(out.trim())) else { return out.trim().clone() }
+    let .Some(e) = v.get_view("error") else { return out.trim().clone() }
+    let hint = text_of(e, "hint")
+    if hint == "" { text_of(e, "message") } else { "${text_of(e, "message")} ($hint)" }
+}
+
+/// Starts the core of a session. Returns why it did not work, or nothing. It asks for the state instead of a start,
+/// because hc then gives the core the environment of a fresh login and not the one of this shell.
+fn start_core(place: Place, home: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let other = std.sys.Fs.read_text(place.lock) ?? ""
+    if other != "" && other != place.socket {
+        let there = try std.os.unix_connect(other)
+        if move there is .Ok(fd) {
+            std.os.close_quiet(move fd)
+            return "hc listens at $other, but this shell looks at ${place.socket}; name the first one with --socket"
+        }
+    }
+    let call = hc_call(place, home, ["server", "status", "--json"])
+    let cmd = std.sys.command(call[0])
+    for x in call[1..call.len()] { std.sys.arg(mut cmd, x) }
+    std.sys.timeout(mut cmd, 30_000_000_000)
+    let .Ok(o) = try std.sys.Process.run_status(cmd) else { return "cannot start hc" }
+    if o.timed_out { return "hc did not start within 30 seconds; try `hc server start`" }
+    if o.status == (std.sys.Exit.Code { code: 0 }) { "" } else { hc_error(o.stdout) }
+}

@@ -4,7 +4,7 @@
 /// matches below. `..._key` gets the window off the stack, and opens it again to let it stay.
 namespace jane
 
-enum Overlay { Help { top: u64 }, Rename { what: Naming, text: str }, Goto { query: str, at: u64 }, Confirm { space: str, name: str }, Wall { at: u64 } }
+enum Overlay { Help { top: u64 }, Rename { what: Naming, text: str }, Goto { query: str, at: u64 }, Confirm { space: str, name: str }, Wall { at: u64 }, Notice { top: u64 } }
 
 fn App.open(mut a: App, move o: Overlay) {
     a.overlays.push(move o)
@@ -28,6 +28,7 @@ fn App.overlay_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
         .Confirm { space, name } => a.confirm_key(space, name, p)
         .Rename { what, text } => a.rename_key(move what, text, p)
         .Wall { at } => a.wall_key(at, p)
+        .Notice { top } => a.notice_key(top, p)
         .Goto { query, at } => a.goto_key(query, at, p)
     }
 }
@@ -43,6 +44,7 @@ fn App.draw_overlays(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCurs
             .Confirm { name, .. } => a.draw_confirm(mut g, name)
             .Rename { what, text } => a.draw_rename(mut g, what, text)
             .Wall { at } => a.draw_wall(mut g, mut l, at)
+            .Notice { top } => a.draw_notice(mut g, top)
             .Goto { query, at } => a.draw_goto(mut g, query, at)
         }
     }
