@@ -75,7 +75,7 @@ enum Sent { Whole, Begun, Piece { bytes: u64 }, Finished, Text { address: str, b
 struct Uploads { priv puts: Vec<Put> = [], priv texts: Vec<Text> = [] }
 
 /// Sends a file, and pastes its path into the terminal once it is there.
-fn App.put(mut a: App, address: str, name: str, move data: Vec<u8>) needs { std.sys.Random } {
+priv fn App.put(mut a: App, address: str, name: str, move data: Vec<u8>) needs { std.sys.Random } {
     if !a.online {
         a.fail_with("cannot paste the image: ${a.place()} is not connected")
         return
