@@ -20,7 +20,7 @@ test "keys as the config writes them" {
         ("ctrl+x", "ctrl+x"), ("control+x", "ctrl+x"), (" Ctrl + x ", "ctrl+x"), ("option+x", "alt+x"), ("meta+x", "alt+x"), ("cmd+x", "super+x"), ("hyper+x", "hyper+x")
         ("shift+alt+ctrl+x", "ctrl+alt+shift+x"), ("x+ctrl", "ctrl+x"), ("CTRL+X", "ctrl+shift+x"), ("N", "shift+n"), ("tab+shift", "shift+tab"), ("+", "+"), ("ctrl++", "ctrl++")
         ("ctrl+alt++", "ctrl+alt++"), ("ctrl+plus", "ctrl++"), ("minus", "-"), ("BS", "backspace"), ("return", "enter"), ("escape", "esc"), ("double-quote", "\""), ("backtick", "`"), ("F12", "f12")
-        ("f35", "f35"), ("é", "é"), ("space", "space"), ("prefix+shift+n", "prefix+shift+n"), ("prefix+?", "prefix+?"), ("prefix+alt+shift+1", "prefix+alt+shift+1")
+        ("f35", "f35"), ("é", "é"), ("space", "space"), ("prefix+shift+n", "prefix+shift+n"), ("prefix+?", "prefix+?"), ("Prefix+X", "prefix+shift+x"), ("prefix+alt+shift+1", "prefix+alt+shift+1")
     ] { assert bind_label(x.0) == x.1 }
     for text in ["", "ctrl+", "+ctrl", "++", "a+b", "ctrl+a+b", "ctrl", "ctrl+shift", "delete", "home", "pageup", "insert", "f0", "f36", "fx", "foo", "x++", "ctrl+ +x", "prefix+"] { assert Bind.read(text, .None) is .None }
 }
