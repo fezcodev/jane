@@ -133,9 +133,8 @@ fn App.peek(mut a: App, address: str) needs { Gh } {
     if a.has_popup() { a.fail_with("there is a popup already"); return }
     if popup_box(.Some(.Percent { n: 80 }), .Some(.Percent { n: 80 }), a.regions.surface) is .None { a.fail_with("the window is too small for a popup"); return }
     let name = if a.term_at(address) is .Some(i) { a.terms[i].kid_name() } else { base_name(address) }
-    let keys = a.config.keys_of(.Detach)
     a.show_popup(Popup {
-        title: "$name · ${a.config.keys.prefix.label()} ${if keys == "" { "q" } else { keys }} close", width: .Some(.Percent { n: 80 }), height: .Some(.Percent { n: 80 })
+        title: "$name · ${a.closes()} close", width: .Some(.Percent { n: 80 }), height: .Some(.Percent { n: 80 })
         peek: true, term: address.clone()
     })
 }
@@ -170,8 +169,9 @@ fn App.sweep_popups(mut a: App) {
         let owner = t.tag(OWNER_LABEL)
         if t.is_live() && owner != a.popup_owner && owner.starts_with("$host:") { left.push((t.address.clone(), owner[host.len() + 1..owner.len()].clone())) }
     }
-    // Only the word `gone` counts: a check that could not run says nothing about the other jane.
-    for x in left { a.start(.Owner { popup: x.0.clone() }, "/bin/sh", ["-c", "kill -0 \"$$1\" 2>/dev/null || echo gone", "sh", x.1.clone()], 5) }
+    // Only the word `gone` counts: a check that could not run says nothing about the other jane, and neither does a
+    // signal that is refused. Small systems have a `ps` without `-p`, but then they have /proc.
+    for x in left { a.start(.Owner { popup: x.0.clone() }, "/bin/sh", ["-c", "kill -0 \"$$1\" 2>/dev/null || [ -d \"/proc/$$1\" ] || ps -p \"$$1\" >/dev/null 2>&1 || echo gone", "sh", x.1.clone()], 5) }
 }
 
 /// A key while a popup is open. False when it is not for the popup.
@@ -179,14 +179,16 @@ fn App.popup_key(mut a: App, p: Press) -> bool needs { Gh } {
     if !a.has_popup() { return false }
     // Without hc nobody can answer. The user must still be able to leave.
     if !a.online { return false }
-    let (peek, term) = (a.popup.peek, a.popup.term.clone())
+    let term = a.popup.term.clone()
+    // A program that no key reaches must not keep the user in.
+    let peek = a.popup.peek || a.is_cut_off(term)
     if peek && p.kind != terminal.KEY_RELEASE {
         if a.mode == Mode.Prefix {
             a.mode = .Terminal
             a.dirty = true
             let act = a.config.act(p, true)
             if act == Act.Detach || (p.code == 'q' && a.config.keys_of(.Detach) == "") {
-                a.popup_over(.None)
+                a.leave_popup()
                 return true
             }
             if !a.config.is_prefix(p) { return true }
@@ -197,7 +199,20 @@ fn App.popup_key(mut a: App, p: Press) -> bool needs { Gh } {
         }
     }
     a.forward_to(term, p)
+    if peek && !a.popup.peek && p.kind != terminal.KEY_RELEASE { a.fail_with("${machine_of(term)} is not connected. ${a.closes()} closes the popup") }
     true
+}
+
+/// The keys that leave a popup which does not take every key.
+priv fn App.closes(a: App) -> str {
+    let keys = a.config.keys_of(.Detach)
+    "${a.config.keys.prefix.label()} ${if keys == "" { "q" } else { keys }}"
+}
+
+/// The user leaves a popup whose program goes on. One that jane started is ended, if hc still can.
+fn App.leave_popup(mut a: App) needs { Gh } {
+    a.end_popup()
+    a.popup_over(.None)
 }
 
 /// Draws it over the panes, with its cursor in place of theirs.
@@ -263,11 +278,25 @@ fn App.edit_scrollback(mut a: App) needs { Gh, std.sys.Random } {
     let .Some(i) = a.pane_at(address) else { return }
     let text = a.panes[i].vt.whole_text()
     if text.len() == 0 || text[text.len() - 1] != '\n' { text.push('\n') }
+    // The hc at the other end of a line takes no pieces for the machines that it links to.
+    if a.away.remote && machine_of(address) != "" && text.len() > WHOLE {
+        let from = text.len() - WHOLE
+        while from < text.len() && text[from - 1] != '\n' { from += 1 }
+        text = text[from..text.len()].to_vec()
+        a.note("only the end of the scrollback: the line takes no more at once")
+    }
     a.put(Put { address, name: "scrollback.txt", data: move text, edit: true })
 }
 
-/// The scrollback is a file on the machine of its terminal now.
-fn App.edit_file(mut a: App, machine: str, path: str) needs { Gh } {
+/// A scrollback that waits for its editor. Without a path there is none.
+@derive(std.Default)
+struct ToEdit { machine: str = "", path: str = "" }
+
+/// Opens the editor once the scrollback is a file on the machine of its terminal. What the user has opened meanwhile
+/// comes first, and keeps its keys.
+fn App.open_editor(mut a: App) needs { Gh } {
+    if a.to_edit.path == "" || a.covered() || !a.online { return }
+    let ToEdit { machine, path } = std.mem.take(mut a.to_edit)
     let env = a.active_env()
     // Another machine has an editor of its own, which its profile may name.
     let here = machine == "" && !a.away.remote

@@ -295,3 +295,25 @@ def test_jane_opens_on_the_linked_workspace_that_was_left(t):
     t.gone("┐┌")
     t.act("z")
     t.see("┐┌")
+
+
+def test_a_popup_of_a_machine_that_went_away_can_be_left(t):
+    t.config('[[keys.command]]\nkey = "prefix+y"\ntype = "popup"\ncommand = "echo POPUP; cat"\ndescription = "my popup"\n')
+    far = t.link("box")
+    far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    t.act("y")
+    t.see("POPUP")
+    os.rename(far + "/bin", far + "/gone")
+    t.kill_line(far)
+    t.wait(4)
+    t.send("x")
+    t.see(r"box is not connected\. ctrl\+b q closes the popup")
+    t.act("q")
+    t.gone("my popup")
+    # jane itself is left as ever.
+    t.click(*t.find("· ~"))
+    t.see("ready>")
+    os.rename(far + "/gone", far + "/bin")

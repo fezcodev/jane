@@ -63,6 +63,7 @@ struct App {
 
     // upload.blood
     uploads: Uploads = Uploads {}
+    to_edit: ToEdit = ToEdit {}
 
     // events.blood
     events_channel: u32 = 0

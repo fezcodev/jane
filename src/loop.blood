@@ -100,6 +100,7 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         if a.chores.len() > 0 { a.do_chores() }
         a.sync()
         a.take_screens()
+        a.open_editor()
         if a.stale { a.relayout() }
         if a.is_away() { a.look_away(std.sys.Clock.wall().ns.to_u64()) }
         a.freshen()

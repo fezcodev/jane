@@ -185,7 +185,7 @@ priv fn App.end_put(mut a: App, path: str, why: str) needs { Gh, std.sys.Random 
         // Leaves no part of the file behind.
         if p.id != "" { a.ask("terminal.put_abort", "{\"transfer\":\"${p.id}\"}", .Quiet) }
         a.fail_with("${p.fails()}: $why")
-    } else if p.edit { a.edit_file(machine_of(p.address), path) } else { a.paste_into(p.address, std.bytes.of_str("$path ")) }
+    } else if p.edit { a.to_edit = ToEdit { machine: machine_of(p.address), path: path.clone() } } else { a.paste_into(p.address, std.bytes.of_str("$path ")) }
     a.start_put()
 }
 

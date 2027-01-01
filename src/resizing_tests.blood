@@ -18,7 +18,10 @@ test "a border is that of the nearest line with a neighbour on that side" {
     let all: Vec<str> = []
     root.in_view(mut all)
     assert all == ["a", "b", "c", "d"]
-    root.weigh("low", 0, 0.25, 0.75)
+    root.weigh("low", "c", "d", 0.25, 0.75)
+    // Not side by side, or not in this order.
+    root.weigh("low", "d", "c", 0.5, 0.5)
+    root.weigh("low", "c", "x", 0.5, 0.5)
     assert root.kids[1].kids[1].kids[0].weight == 0.25 && root.kids[1].kids[1].kids[1].weight == 0.0 && root.kids[1].kids[1].kids[2].weight == 0.75
 }
 
@@ -74,6 +77,36 @@ test "a tab that is zoomed shows whichever pane has the focus" {
         a.run(.SwapRight)
         a.relayout()
         assert a.tiles.tiles[0].id == "p1" && a.pane() == "p0"
+        a.free()
+    }
+}
+
+test "a border that another program changed while it was dragged stays where it is" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        let x = a.tiles.seams[0].pos
+        a.mouse(terminal.MOUSE_PRESS, 0, 0, x, 5)
+        a.mouse(terminal.MOUSE_DRAG, 0, 0, x + 20, 5)
+        a.edit(.Split { target: "p0", column: false, pane: "new", term: "t99", wrap: "s99" })
+        a.relayout()
+        let before = a.doc.write("")
+        a.mouse(terminal.MOUSE_RELEASE, 0, 0, x + 20, 5)
+        assert a.doc.write("") == before
+        a.free()
+    }
+}
+
+test "the scrollback opens in its editor only when no window has the keys" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        a.online = true
+        a.to_edit = ToEdit { machine: "", path: "/x" }
+        a.run(.Help)
+        a.open_editor()
+        assert !a.has_popup() && a.overlays.len() == 1
+        a.shut()
+        a.open_editor()
+        assert a.has_popup() && a.to_edit.path == ""
         a.free()
     }
 }

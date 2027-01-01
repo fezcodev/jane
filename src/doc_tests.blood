@@ -44,7 +44,7 @@ test "the same change made twice is made once" {
         .Split { target: "p1", column: true, pane: "p9", term: "t9", wrap: "s9" }
         .ClosePane { pane: "p1" }, .ClosePane { pane: "p3" }, .CloseTab { tab: "tb" }, .CloseSpace { space: "sp" }, .Gone { term: "t2" }
         .RenameTab { tab: "tb", name: "x" }, .RenameSpace { space: "sp", name: "x" }, .RenamePane { pane: "p1", name: "x" }
-        .Weigh { node: "tb", index: 0, first: 0.25, second: 0.75 }
+        .Weigh { node: "tb", one: "p1", other: "p2", first: 0.25, second: 0.75 }
         .Swap { tab: "tb", a: "p1", b: "p2", ahead: true }, .MoveTab { tab: "tb", to: 1 }
         .Adopt { space: "sp", tab: "tb", term: "t9", folder: "/", pane: "p9", wrap: "s9", after: "tb" }
         .Adopt { space: "sq", tab: "td", term: "t9", folder: "/", pane: "p9", wrap: "s9", after: "tb" }
