@@ -1,5 +1,5 @@
 """What reaches the host terminal, and what happens when it is slow."""
-import os, subprocess, time
+import os, subprocess, sys, time
 from bed import Failed
 
 
@@ -32,8 +32,12 @@ def test_leaving_while_the_host_takes_nothing(t):
     t.wait(1)
     time.sleep(1)
     os.write(t.app.fd, b"\x02q")
+    if sys.platform == "darwin":
+        # There a program that has ended stays until its terminal has taken the last bytes, which give the screen back.
+        time.sleep(1)
+        t.wait(1)
     end = time.monotonic() + 5
-    while subprocess.run(["ps", "-o", "stat=", "-p", str(t.app.pid)], capture_output=True, text=True).stdout.strip()[:1] not in ("", "Z"):
+    while (state := subprocess.run(["ps", "-o", "stat=", "-p", str(t.app.pid)], capture_output=True, text=True).stdout.strip())[:1] not in ("", "Z"):
         if time.monotonic() > end:
-            raise Failed("jane did not leave")
+            raise Failed(f"jane did not leave, its state is {state}")
         time.sleep(0.05)

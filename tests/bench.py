@@ -454,7 +454,7 @@ def main():
     parse.add_argument("--json", help="writes every single number to this file")
     parse.add_argument("program", nargs="*")
     args = parse.parse_args()
-    programs = [p if " " in p else os.path.abspath(p) for p in args.program] or [HERE + "/jane"]
+    programs = [p if " " in p and not os.path.exists(p) else shlex.quote(os.path.abspath(p)) for p in args.program] or [shlex.quote(HERE + "/jane")]
     builds(programs)
     b = Bench(programs, args.runs)
     try:

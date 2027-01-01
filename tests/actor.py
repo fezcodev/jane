@@ -79,7 +79,7 @@ def eat(own):
     while data := os.read(0, 1 << 16):
         seen, count = (seen + data)[-6:], count + len(data)
         if seen == b"\x1b[201~":
-            write(f"{glyph(0)} {count}\r\n")
+            write(f"{glyph(0)} {count} {mark(own)}\r\n")
             seen, count = b"", 0
 
 
