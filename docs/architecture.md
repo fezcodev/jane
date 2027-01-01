@@ -115,7 +115,17 @@ A new pane is there before its terminal: the edit has a name in place of the add
 
 ## Windows over the screen
 
-`overlays.blood` keeps a stack. The top one gets all keys and clicks, and escape takes it away.
+`overlays.blood` keeps a stack. The top one gets all keys, pastes and clicks. A window is taken off the stack for each of them and puts itself back (`App.keep`), so one that does nothing is closed.
+
+- `widgets.blood` has what they are made of: the frame, buttons, a list that scrolls, and `Poke`, a click with the thing it hit. `field.blood` is the one text field, with Herdr's keys.
+- `help.blood`, `places.blood` and `wall.blood` (the finder and the live view share `Finder`), `prompts.blood` (names and questions), `menus.blood` and `preferences.blood` are the windows.
+- Each works down to a size of one cell: a window draws what fits, and leaves out the rest.
+
+`popup.blood` runs a program in a terminal over the panes (`App.start_popup`), which then gets every key. It is an entry of `App.panes` like any other, so output, selection and links need nothing of their own. What its exit code means to the caller is a variant of `After`. Popups that a killed jane left behind are ended at the next start.
+
+## Text that is marked
+
+`copying.blood` has copy mode and the selection by mouse, `words.blood` finds words, paragraphs and links. Where a selection begins and ends, the cursor of copy mode and the match of the search are places that Ghostty moves along with the text (`marks.blood`). `App.marks_on` turns them into colors that `Vt.draw` puts over the cells. A selection belongs to the pane with the focus and ends when that changes.
 
 ## Tests
 
