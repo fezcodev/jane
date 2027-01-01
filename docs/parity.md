@@ -34,7 +34,7 @@ Measured against Herdr's own TUI, version 0.9.5, plus what a client of `hc` can 
 |---|---|---|
 | Terminal | done | Keys are encoded by Ghostty's library for what the program asked for. |
 | Prefix | done | Twice sends it. |
-| Navigate | part | Up, down, enter, tab, and the bare key of every prefix binding. Missing: machine rows, own keys. |
+| Navigate | part | Up, down, enter, tab, digits, own keys, and the bare key of every prefix binding. Missing: machine rows. |
 | Resize | done | |
 | Copy | part | Moving, selecting, copying. Missing: search, words, whole lines. |
 
@@ -46,7 +46,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 |---|---|---|
 | Binding syntax: modifiers, named keys, `1..9`, lists, unbinding | done | |
 | Conflicts and unsafe bindings are told | done | |
-| `prefix` | part | One key. Missing: a list. |
+| `prefix`, `extra_prefixes` | done | One key or a list. |
 | `help`, `detach`, `goto`, `toggle_sidebar`, `workspace_picker` | done | Bindable. |
 | `wall` | done | Only in jane: `prefix+a` shows all terminals at once, live. |
 | `new_workspace`, `rename_workspace`, `close_workspace` | done | Bindable. |
@@ -54,14 +54,15 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `new_tab`, `rename_tab`, `previous_tab`, `next_tab`, `switch_tab`, `close_tab` | done | Bindable. |
 | `split_vertical`, `split_horizontal`, `close_pane`, `rename_pane`, `zoom`, `copy_mode`, `resize_mode` | done | Bindable. |
 | `focus_pane_*`, `swap_pane_*`, `cycle_pane_*` | done | Bindable. |
-| `navigate_*` | missing | Fixed keys for now. |
+| `navigate_*` | done | Bindable, without the prefix. |
 | `open_notification_target` | done | Bindable. |
-| `settings`, `machines`, `reload_config` | missing | |
-| `new_worktree`, `open_worktree`, `remove_worktree` | missing | |
-| `move_tab_previous`, `move_tab_next`, `switch_workspace`, `focus_agent` | missing | |
-| `edit_scrollback`, `clear_pane`, `resize_pane_*`, `remote_image_paste` | missing | |
-| `[keys.indexed]` (an older form) | missing | |
-| `[[keys.command]]` of type `shell`, `pane`, `popup` | missing | |
+| `settings`, `machines`, `reload_config` | missing | They have their keys, which say that jane cannot do it yet. |
+| `new_worktree`, `open_worktree`, `remove_worktree` | missing | As above. |
+| `switch_workspace`, `focus_agent`, `resize_pane_*` | done | Bindable, no default, as in Herdr. |
+| `move_tab_previous`, `move_tab_next`, `edit_scrollback`, `clear_pane` | missing | As above. |
+| `remote_image_paste` | missing | |
+| `[keys.indexed]` (an older form) | done | |
+| `[[keys.command]]` of type `shell`, `pane`, `popup` | part | Read and bound. Missing: running them. |
 | `[[keys.command]]` of type `plugin_action` | not planned | jane has no plugins. |
 
 ## Screen
@@ -126,24 +127,27 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | Sounds per state and per agent (`ui.sound`) | done | jane computes its own two sounds. `path`, `done_path` and `request_path` name others, as MP3. `JANE_DISABLE_SOUND` or `HERDR_DISABLE_SOUND` turns them off. |
 | Several clients on one machine | done | Of those that share a core, one plays the sounds and asks the system. |
 | Bell, and OSC 52 for the clipboard | done | Programs cannot read the clipboard. |
-| Light and dark themes by the host's background | part | jane knows the mode of the host. Missing: themes that follow it. |
+| Light and dark themes by the host's background | done | `theme.auto_switch`. |
 
 ## Config
 
-`~/.config/jane/config.toml`, or `--config FILE`. What makes no sense is told at the start, and the rest counts.
+`~/.config/jane/config.toml`, or `--config FILE`. After a value of the wrong kind the defaults count, as in Herdr. Anything else that makes no sense is told at the start, and the rest counts.
 
 | | Status | Notes |
 |---|---|---|
 | `[keys]` | part | See above. |
-| `[theme]` `name`, `custom` | part | One theme, `terminal`, which uses the colors of your terminal. Each color can be changed. Missing: the other 17 themes, light and dark. |
+| `[theme]` `name`, `custom` | done | All 18 themes, and each of the 19 colors by itself. |
+| `[theme]` `auto_switch`, `dark_name`, `light_name`, `custom.dark`, `custom.light` | done | Follows what the terminal says about its mode, or else about its background. |
 | `ui.sidebar_width` | done | |
+| `ui.accent` (an older form) | done | |
 | `ui.toast`, `ui.sound`, `ui.window_title` | done | |
+| Every other setting below | part | Read and checked, and a mistake in it is told. Missing: what it does. Those of the sidebar, the tab bar and the borders are only accepted. |
 | The rest of `[ui]`, with the sidebar | missing | |
 | `[terminal]`: shell, folder of new terminals, images | missing | New terminals start in the folder of the focused one. |
 | `worktrees.directory`, `advanced.scrollback_limit_bytes`, `[update]` | missing | The scrollback holds 10 MB for each pane. |
 | `experimental.allow_nested`, cursor settings for CJK input | missing | |
 | `experimental.switch_ascii_input_source_in_prefix` | missing | Possible through C on macOS; nobody has tried. |
-| `[session]`, `[server]`, `[remote]`, `onboarding` | not planned | They belong to `hc`. They should be accepted without a complaint. |
+| `[session]`, `[server]`, `[remote]`, `onboarding` | not planned | They belong to `hc`. They are accepted without a complaint. |
 | Reload, preferences kept over a restart | missing | |
 
 ## Command line

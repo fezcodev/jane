@@ -53,7 +53,7 @@ priv fn App.hints(a: App) -> Vec<(str, Tone)> {
     let out: Vec<(str, Tone)> = match a.mode {
         .Terminal => []
         .Prefix => [
-            (" PREFIX ", .Badge), (" ", .Plain), ("esc", .Key), (" cancel  ", .Plain), (a.config.prefix.label(), .Key), (" send prefix  ", .Plain)
+            (" PREFIX ", .Badge), (" ", .Plain), ("esc", .Key), (" cancel  ", .Plain), (a.config.keys.prefix.label(), .Key), (" send prefix  ", .Plain)
             (a.config.keys_of(.Navigate), .Key), (" workspace nav  ", .Plain)
         ]
         .Navigate => [(" NAVIGATE ", .Badge), (" esc back  ", .Plain), ("↑/↓", .Key)]

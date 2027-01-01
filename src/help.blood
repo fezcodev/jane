@@ -3,17 +3,25 @@ namespace jane
 
 /// The lines: a heading when the key is empty.
 fn App.help_lines(a: App) -> Vec<(str, str)> {
-    let prefix = a.config.prefix.label()
-    let out: Vec<(str, str)> = [("", "after $prefix"), (prefix, "type a $prefix")]
-    let group = "general"
-    for k in all_known() {
-        let keys = a.config.keys_of(k.act)
-        if keys == "" { continue }
-        if k.group != group {
-            group = k.group.clone()
-            out.push(("", group.clone()))
+    let prefix = a.config.keys.prefix.label()
+    for x in a.config.keys.extra_prefixes { prefix.push(" / ${x.label()}") }
+    let out: Vec<(str, str)> = [("", "general"), (prefix, "the prefix; twice, it goes to the program")]
+    for group in ["general", "workspaces", "tabs", "panes"] {
+        if group != "general" { out.push(("", group.clone())) }
+        for k in all_known() {
+            let keys = if k.group == group { a.config.whole_keys_of(k.act) } else { "" }
+            if keys != "" { out.push((keys, k.says.clone())) }
         }
-        out.push((keys, k.says.clone()))
+    }
+    out.push(("", "while picking a workspace"))
+    for x in [(Act.NavUp, "the workspace above"), (Act.NavDown, "the workspace below"), (Act.FocusLeft, "focus the pane to the left"), (Act.FocusDown, "focus the pane below"), (Act.FocusUp, "focus the pane above"), (Act.FocusRight, "focus the pane to the right")] {
+        let keys = a.config.navigate_keys_of(x.0)
+        if keys != "" { out.push((keys, x.1.clone())) }
+    }
+    if a.config.keys.commands.len() > 0 { out.push(("", "your commands")) }
+    for i in 0..a.config.keys.commands.len() {
+        let c = a.config.keys.commands[i]
+        out.push((a.config.whole_keys_of(.Command { n: i }), if c.description == "" { c.command.clone() } else { c.description.clone() }))
     }
     for x in [("", "mouse"), ("drag", "select and copy, or move a border"), ("wheel", "scroll back"), ("double click", "copy a word")] { out.push((x.0.clone(), x.1.clone())) }
     out
@@ -41,8 +49,8 @@ fn App.draw_help(mut a: App, mut g: terminal.Grid, top: u64) -> HostCursor {
         let y = inner.y + 2 + i.to_u16()
         let line = lines[start + i]
         if line.0 == "" { let _ = put(mut g, inner.x + 1, y, less(inner.w, 1), line.1, on(bold(look.accent), look.panel_bg)) } else {
-            let _ = put(mut g, inner.x + 1, y, std.num.min<u16>(20, less(inner.w, 1)), line.0, on(bold(look.mauve), look.panel_bg))
-            let _ = put(mut g, inner.x + 22, y, less(inner.w, 22), line.1, on(ink(look.text), look.panel_bg))
+            let _ = put(mut g, inner.x + 1, y, std.num.min<u16>(26, less(inner.w, 1)), line.0, on(bold(look.mauve), look.panel_bg))
+            let _ = put(mut g, inner.x + 28, y, less(inner.w, 28), line.1, on(ink(look.text), look.panel_bg))
         }
     }
     HostCursor {}

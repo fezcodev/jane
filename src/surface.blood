@@ -41,7 +41,7 @@ priv fn App.why_empty(a: App) -> Vec<str> {
     let slot = a.machines.list[0].slot
     if slot.trouble != "" { return ["cannot read the layout", slot.trouble.clone()] }
     if !slot.ready { return ["loading the layout"] }
-    ["${a.config.prefix.label()} ${a.config.keys_of(.NewSpace)}  new workspace"]
+    ["${a.config.keys.prefix.label()} ${a.config.keys_of(.NewSpace)}  new workspace"]
 }
 
 fn cursor_shape(c: VtCursor) -> terminal.CursorShape {

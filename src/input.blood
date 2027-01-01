@@ -15,6 +15,7 @@ fn App.host_event(mut a: App, ev: terminal.Event) needs { Gh, std.sys.Random } {
             // What the host says about its mode counts more than what its background looks like.
             if rgb is .Some(c) { a.colored(a.fg.clone(), hex(c)) } else { a.mode_told = true }
             if rgb is .None || !a.mode_told { a.light = .Some(light) }
+            a.recolor()
         }
         .Foreground { rgb } => a.colored(hex(rgb), a.bg.clone())
         _ => ()
@@ -94,13 +95,19 @@ fn App.paste(mut a: App, text: [u8]) needs { Gh, std.sys.Random } {
     a.input(address, bytes)
 }
 
-fn App.resize_key(mut a: App, p: Press) needs { Gh } {
-    a.dirty = true
-    if p.code == 'l' || p.code == terminal.KEY_RIGHT { a.push_seam(false, 2) }
-    else if p.code == 'h' || p.code == terminal.KEY_LEFT { a.push_seam(false, -2) }
-    else if p.code == 'j' || p.code == terminal.KEY_DOWN { a.push_seam(true, 1) }
-    else if p.code == 'k' || p.code == terminal.KEY_UP { a.push_seam(true, -1) }
-    else if (p.code == terminal.KEY_ESCAPE || p.code == terminal.KEY_ENTER || p.code == 'q') { a.mode = .Terminal }
+fn App.resize_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
+    let (code, mods) = p.settled()
+    // The keys that start the mode also end it, with or without the prefix.
+    let again = a.config.keys.binds.any({ b => b.act == Act.ResizeMode && b.chord.code == code && b.chord.mods == mods })
+    if code == terminal.KEY_ESCAPE || code == terminal.KEY_ENTER || again {
+        a.mode = .Terminal
+        a.dirty = true
+        return
+    }
+    if code == 'h' || code == terminal.KEY_LEFT { a.run(.ResizeLeft) }
+    else if code == 'j' || code == terminal.KEY_DOWN { a.run(.ResizeDown) }
+    else if code == 'k' || code == terminal.KEY_UP { a.run(.ResizeUp) }
+    else if code == 'l' || code == terminal.KEY_RIGHT { a.run(.ResizeRight) }
 }
 
 /// Moves the border beside the focused pane: the one after it, or else the one before it.

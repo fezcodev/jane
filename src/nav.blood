@@ -123,10 +123,22 @@ fn App.nav_hint(a: App) -> (str, str) {
 fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
     a.dirty = true
     if (p.code == terminal.KEY_LEFT || p.code == terminal.KEY_RIGHT) && p.mods == 0 && a.nav_arrow(p.code == terminal.KEY_RIGHT) { return }
-    if p.code == terminal.KEY_DOWN || p.code == 'j' { a.step_nav(1); return }
-    if p.code == terminal.KEY_UP || p.code == 'k' { a.step_nav(-1); return }
-    if p.code == terminal.KEY_TAB { a.step_pane(if (p.mods & 1) != 0 { -1 } else { 1 }); return }
-    if p.code == terminal.KEY_ENTER { a.open_nav(); return }
-    a.leave_navigate()
-    if p.code != terminal.KEY_ESCAPE && !a.config.is_prefix(p) { a.run(a.config.act(p, true)) }
+    match a.config.step(p) {
+        .None => ()
+        .Leave => a.leave_navigate()
+        .Open => a.open_nav()
+        .Stay { act } => a.run(act)
+        .Run { act } => {
+            // A number without its workspace, tab or agent is a slip, and the mode stays.
+            let there = match act {
+                .SpaceNumber(n) => n < a.space_order().len()
+                .TabNumber(n) => a.space != "" && n < a.doc.spaces[a.space_at].tabs.len()
+                .AgentNumber(n) => n < a.model.agents.len()
+                _ => true
+            }
+            if !there { return }
+            a.leave_navigate()
+            a.run(act)
+        }
+    }
 }

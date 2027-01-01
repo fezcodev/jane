@@ -4,9 +4,9 @@ from bed import same
 
 
 def test_a_problem_in_the_config_stays_in_view(t):
-    t.config('[ui]\nwindow_title = "{nope}"\n[ui.toast]\ndelivery = "loud"\n')
+    t.config('[ui]\nconfirm_close = true\n[ui.toast]\ndelivery = "loud"\n')
     t.ready()
-    t.see(r"ui.toast.delivery must be off, herdr, terminal or system \(and 1 more\)")
+    t.see(r"ui.toast.delivery must be \"off\"")
     t.send("echo one two\r")
     t.see(r"^.{26}one two")
     t.see(r"ui.toast.delivery")

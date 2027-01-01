@@ -7,6 +7,9 @@ enum Act {
     NewTab, RenameTab, PreviousTab, NextTab, CloseTab, TabNumber { n: u64 }
     SplitRight, SplitDown, ClosePane, RenamePane, Zoom, CopyMode, FocusLeft, FocusDown, FocusUp, FocusRight
     SwapLeft, SwapDown, SwapUp, SwapRight, CycleNext, CyclePrevious, LastPane, ResizeMode, Sidebar, OpenCard
+    SpaceNumber { n: u64 }, AgentNumber { n: u64 }, ResizeLeft, ResizeDown, ResizeUp, ResizeRight, NavUp, NavDown, Command { n: u64 }
+    // Not built yet.
+    Settings, Machines, ReloadConfig, NewWorktree, OpenWorktree, RemoveWorktree, MoveTabPrevious, MoveTabNext, EditScrollback, ClearPane
 }
 
 fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
@@ -63,5 +66,21 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
             a.save_side()
             a.stale = true
         }
+        .SpaceNumber(n) => {
+            let order = a.space_order()
+            if n < order.len() { a.show_space(order[n]) }
+        }
+        .AgentNumber(n) => {
+            let order = a.agent_order()
+            if n < order.len() { a.show_pane(a.model.agents[order[n]].pane.clone()) }
+        }
+        .ResizeLeft => a.push_seam(false, -2)
+        .ResizeDown => a.push_seam(true, 1)
+        .ResizeUp => a.push_seam(true, -1)
+        .ResizeRight => a.push_seam(false, 2)
+        .NavUp => a.step_nav(-1)
+        .NavDown => a.step_nav(1)
+        .Command { .. } => a.fail_with("jane cannot run the commands of the config yet")
+        .Settings | .Machines | .ReloadConfig | .NewWorktree | .OpenWorktree | .RemoveWorktree | .MoveTabPrevious | .MoveTabNext | .EditScrollback | .ClearPane => a.fail_with("jane cannot do this yet")
     }
 }
