@@ -258,7 +258,7 @@ def test_the_last_workspace_here_makes_a_new_one_beside_a_linked_machine(t):
     t.see("far-work")
     before = t.client().layout()[0]["spaces"][0]["id"]
     t.act("D")
-    t.see("close workspace")
+    t.see(r"Close workspace\?")
     t.send("\r")
     t.until("another one", lambda: [s["id"] for s in t.client().layout()[0]["spaces"]] not in ([], [before]))
     t.until("its shell", lambda: len([x for x in t.terminals() if x["state"] == "live" and "/" not in x["address"]]) == 1)

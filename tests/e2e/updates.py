@@ -35,6 +35,9 @@ def test_the_notes_scroll_in_a_small_window(t):
     t.see("another thing")
     t.send("g")
     t.see("99.0.0")
+    for _ in range(9):
+        t.app.mouse(65, 40, 6)
+    t.see("another thing")
 
 
 def test_nothing_new_shows_nothing(t):

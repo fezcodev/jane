@@ -29,7 +29,7 @@ In a window as narrow as a phone's, one list leads everywhere:
 - Tells you when an agent waits for you or is done, with a sound, and as a notification if you turn that on
 - `jane --remote HOST`: the terminals on another machine, over ssh. A dead line is left after about 2.5 seconds, and the last screen stays until the new one is there
 
-**Not yet:** images. [docs/parity.md](docs/parity.md) has the whole list.
+**Not yet:** images, worktrees, the window for other machines. [docs/parity.md](docs/parity.md) has the whole list.
 
 ## Install
 

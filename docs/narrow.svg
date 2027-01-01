@@ -48,6 +48,8 @@
 <text x="25.2" y="337.5" textLength="58.8" fill="#d0d0d0" font-weight="bold" xml:space="preserve">1 · fix</text>
 <rect x="84.0" y="324" width="285.6" height="18" fill="#3a3f45"/>
 <text x="16.8" y="355.5" textLength="33.6" fill="#e6e6e6" font-weight="bold" xml:space="preserve">menu</text>
-<text x="25.2" y="373.5" textLength="67.2" fill="#e6e6e6" xml:space="preserve">keybinds</text>
-<text x="25.2" y="391.5" textLength="50.4" fill="#e6e6e6" xml:space="preserve">detach</text>
+<text x="25.2" y="373.5" textLength="109.2" fill="#e6e6e6" xml:space="preserve">all terminals</text>
+<text x="25.2" y="391.5" textLength="67.2" fill="#e6e6e6" xml:space="preserve">settings</text>
+<text x="25.2" y="409.5" textLength="67.2" fill="#e6e6e6" xml:space="preserve">keybinds</text>
+<text x="25.2" y="427.5" textLength="50.4" fill="#e6e6e6" xml:space="preserve">detach</text>
 </g></svg>
