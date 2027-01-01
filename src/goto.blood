@@ -1,0 +1,34 @@
+/// The window that finds a pane.
+namespace jane
+
+/// The panes that match what was typed: (pane, label).
+fn App.goto_rows(a: App, query: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let want = std.text.ascii_lower_str(query)
+    for i in 0..a.slot.doc.spaces.len() {
+        let space = a.space_name(i)
+        for j in 0..a.slot.doc.spaces[i].tabs.len() {
+            let panes: Vec<(str, str)> = []
+            a.slot.doc.spaces[i].tabs[j].root.panes(mut panes)
+            for p in panes {
+                let what = if a.term_at(p.1) is .Some(k) { "${a.terms[k].live_name}  ${a.terms[k].title}" } else { p.1.clone() }
+                let label = "$space / ${a.tab_name(i, j)}  $what"
+                if want == "" || matches(std.text.ascii_lower_str(label), want) { out.push((p.0.clone(), label)) }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the letters of `want` appear in `label` in that order.
+fn matches(label: str, want: str) -> bool {
+    let at: u64 = 0
+    let (text, letters) = (std.bytes.of_str(label), std.bytes.of_str(want))
+    for c in letters {
+        if c == ' ' { continue }
+        let found = std.bytes.find_byte(text, at, text.len(), c)
+        if found >= text.len() { return false }
+        at = found + 1
+    }
+    true
+}

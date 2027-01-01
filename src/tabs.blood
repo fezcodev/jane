@@ -1,0 +1,44 @@
+/// The line of tabs.
+namespace jane
+
+fn App.draw_tabs(mut a: App, mut g: terminal.Grid) {
+    if a.space == "" { return }
+    let bar = a.regions.tabs
+    let names: Vec<str> = []
+    let widths: Vec<u16> = []
+    let tabs = a.slot.doc.spaces[a.space_at].tabs.len()
+    for j in 0..tabs {
+        let pane = a.focus.get_cloned(a.slot.doc.spaces[a.space_at].tabs[j].id) ?? ""
+        let name = a.tab_name(a.space_at, j)
+        if a.zoomed.contains(pane) { name.push(" Z") }
+        widths.push(std.num.max<u16>(width_of(name) + 4, 8))
+        names.push(move name)
+    }
+    // When the tabs do not fit, start where the current one is the last that does.
+    let first: u64 = 0
+    loop {
+        let used: u16 = 0
+        for j in first..a.tab_at + 1 { used += widths[j] + 1 }
+        if used <= less(bar.w, 3) || first >= a.tab_at { break }
+        first += 1
+    }
+    let x = bar.x
+    for j in first..tabs {
+        let w = std.num.min<u16>(widths[j], less(bar.right(), x))
+        if w == 0 { break }
+        let area = Box4 { x, y: bar.y, w, h: 1 }
+        let named = a.slot.doc.spaces[a.space_at].tabs[j].name != ""
+        let style = if j == a.tab_at { if named { badge(ACCENT) } else { terminal.style_fg_bg(SURFACE_DIM, ACCENT) } }
+            else { terminal.style_fg_bg(if named { OVERLAY1 } else { OVERLAY0 }, SURFACE0) }
+        fill(mut g, area, style.bg)
+        let pad = less(w, width_of(names[j])) / 2
+        let _ = put(mut g, x + pad, bar.y, less(w, pad), names[j], style)
+        a.hit(area, .Tab { id: a.slot.doc.spaces[a.space_at].tabs[j].id.clone() })
+        x += w + 1
+    }
+    if x + 3 <= bar.right() + 1 {
+        let at = std.num.min<u16>(x, less(bar.right(), 3))
+        let _ = put(mut g, at + 1, bar.y, 1, "+", ink(OVERLAY1))
+        a.hit(Box4 { x: at, y: bar.y, w: 3, h: 1 }, .NewTab)
+    }
+}

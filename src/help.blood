@@ -1,0 +1,14 @@
+/// The window that lists the keys.
+namespace jane
+
+/// The lines of the help window: a heading when the key is empty. The keys follow the prefix.
+fn help_lines() -> Vec<(str, str)> {
+    [
+        ("", "after ctrl+b"), ("?", "this help"), ("q", "leave (the terminals keep running)"), ("a", "all terminals at once, live"), ("g", "go to a pane"), ("b", "narrow or wide sidebar"), ("ctrl+b", "type a ctrl+b")
+        ("", "workspaces"), ("w", "pick a workspace"), ("shift+n", "new workspace"), ("shift+w", "rename workspace"), ("shift+d", "close workspace")
+        ("", "tabs"), ("c", "new tab"), ("shift+t", "rename tab"), ("n / p", "next or previous tab"), ("1..9", "go to tab"), ("shift+x", "close tab")
+        ("", "panes"), ("v", "split to the right"), ("minus", "split below"), ("x", "close pane"), ("h/j/k/l", "focus another pane")
+        ("shift+h/j/k/l", "swap with another pane"), ("tab / shift+tab", "next or previous pane"), ("z", "zoom"), ("r", "resize"), ("[", "copy mode"), ("shift+p", "name the pane")
+        ("", "mouse"), ("drag", "select and copy, or move a border"), ("wheel", "scroll back"), ("double click", "copy a word")
+    ]
+}

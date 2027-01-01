@@ -1,0 +1,73 @@
+/// What jane can do. Keys, clicks and menus all come here.
+namespace jane
+
+@derive(Copy, Eq)
+enum Act {
+    None, Help, Wall, Detach, NewSpace, RenameSpace, CloseSpace, Navigate, Goto, PreviousSpace, NextSpace, PreviousAgent, NextAgent
+    NewTab, RenameTab, PreviousTab, NextTab, CloseTab, TabNumber { n: u64 }
+    SplitRight, SplitDown, ClosePane, RenamePane, Zoom, CopyMode, FocusLeft, FocusDown, FocusUp, FocusRight
+    SwapLeft, SwapDown, SwapUp, SwapRight, CycleNext, CyclePrevious, LastPane, ResizeMode, Sidebar
+}
+
+fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
+    a.dirty = true
+    let here = a.space != ""
+    match act {
+        .None => ()
+        .Help => { a.overlay = .Help { top: 0 } }
+        .Wall => { a.overlay = .Wall { at: a.everything().find_index({ x => x.focused }) ?? 0 } }
+        .Detach => { a.quit = true }
+        .NewSpace => a.new_space(a.new_folder(), [])
+        .RenameSpace => { if here { a.overlay = .Rename { what: .Space { id: a.space.clone() }, text: a.slot.doc.spaces[a.space_at].name.clone() } } }
+        .CloseSpace => { if here { a.overlay = .Confirm { space: a.space.clone(), name: a.space_name(a.space_at) } } }
+        .Navigate => {
+            a.mode = .Navigate
+            a.nav = a.space.clone()
+        }
+        .Goto => { a.overlay = .Goto { query: "", at: 0 } }
+        .PreviousSpace => a.step_space(-1)
+        .NextSpace => a.step_space(1)
+        .PreviousAgent => a.step_agent(-1)
+        .NextAgent => a.step_agent(1)
+        .NewTab => a.new_tab()
+        .RenameTab => { if here { a.overlay = .Rename { what: .Tab { id: a.tab() }, text: a.slot.doc.spaces[a.space_at].tabs[a.tab_at].name.clone() } } }
+        .PreviousTab => a.step_tab(-1)
+        .NextTab => a.step_tab(1)
+        .CloseTab => {
+            if here {
+                let terms = terms_in(a.slot.doc.spaces[a.space_at].tabs[a.tab_at].root)
+                a.close(.CloseTab { tab: a.tab() }, terms)
+            }
+        }
+        .TabNumber(n) => { if here && n < a.slot.doc.spaces[a.space_at].tabs.len() { a.show_tab(a.slot.doc.spaces[a.space_at].tabs[n].id.clone()) } }
+        .SplitRight => a.split(false)
+        .SplitDown => a.split(true)
+        .ClosePane => { if here { a.close(.ClosePane { pane: a.pane() }, [a.focused()]) } }
+        .RenamePane => {
+            let id = a.pane()
+            if a.tiles.tiles.find_index({ t => t.id == id }) is .Some(i) { a.overlay = .Rename { what: .Pane { id }, text: a.tiles.tiles[i].title.clone() } }
+        }
+        .Zoom => {
+            let id = a.pane()
+            if a.zoomed.contains(id) { a.zoomed.retain { z => z != id } } else { a.zoomed.push(id) }
+            a.stale = true
+        }
+        .CopyMode => a.start_copy()
+        .FocusLeft => a.focus_side(.Left)
+        .FocusDown => a.focus_side(.Down)
+        .FocusUp => a.focus_side(.Up)
+        .FocusRight => a.focus_side(.Right)
+        .SwapLeft => a.swap_side(.Left)
+        .SwapDown => a.swap_side(.Down)
+        .SwapUp => a.swap_side(.Up)
+        .SwapRight => a.swap_side(.Right)
+        .CycleNext => a.step_pane(1)
+        .CyclePrevious => a.step_pane(-1)
+        .LastPane => a.show_pane(a.last_pane.clone())
+        .ResizeMode => { a.mode = .Resize }
+        .Sidebar => {
+            a.collapsed = !a.collapsed
+            a.stale = true
+        }
+    }
+}

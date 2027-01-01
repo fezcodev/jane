@@ -1,0 +1,226 @@
+/// The talk with hc: frames, requests and their answers.
+namespace jane
+
+const KIND_DATA: u8 = 0
+const KIND_CREDIT: u8 = 1
+const KIND_CLOSE: u8 = 2
+const KIND_RESIZE: u8 = 3
+const KIND_FOCUS: u8 = 4
+const KIND_FACTS: u8 = 5
+const KIND_AUTOMATIC: u8 = 6
+
+/// What a request was for, so that its answer finds its way.
+enum Ask {
+    Events
+    DocGet
+    DocSet
+    Attach { address: str, serial: u64 }
+    Run { launch: Launch }
+    Check { address: str }
+    Quiet
+}
+
+struct Early { channel: u32, kind: u8, data: Vec<u8> }
+
+fn App.frame(mut a: App, channel: u32, kind: u8, data: [u8]) {
+    if !a.online { return }
+    a.out.push_u32_le(channel)
+    a.out.push_byte(kind)
+    a.out.push_u32_le(data.len().to_u32())
+    a.out.push_bytes(data)
+}
+
+fn App.ask(mut a: App, method: str, params: str, move what: Ask) {
+    let id = a.next_id
+    a.next_id += 1
+    a.asks.insert(id, move what)
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}"
+    a.frame(0, KIND_DATA, std.bytes.of_str(body))
+}
+
+/// Starts the talk on a new connection.
+fn App.hello(mut a: App) {
+    a.out.clear()
+    a.out.push_str("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{\"generation\":1,\"framed\":true}}\n")
+}
+
+fn App.lost(mut a: App) {
+    a.online = false
+    a.terms_ready = false
+    a.events_channel = 0
+    a.asks.clear()
+    a.early.clear()
+    a.checking.clear()
+    a.event_text.clear()
+    a.slot.reading = false
+    a.slot.sent = 0
+    a.slot.stale = true
+    for p in mut a.panes {
+        if p.link != Link.Ended { p.link = .Idle }
+        p.channel = 0
+        p.load_channel = 0
+        p.load_serial = 0
+        p.led = 0
+        p.focus = 0
+    }
+    a.dirty = true
+}
+
+/// Takes hc's answer to the hello, one line of JSON. Returns why this core will not do, or nothing.
+fn App.greeted(mut a: App, line: [u8]) -> str {
+    let v = std.json.Value.parse_bytes(line) catch { std.json.Bad { .. } => return "hc answered the hello with something else than JSON" }
+    let .Some(r) = v.get_view("result") else {
+        if v.get_view("error") is .Some(e) { return "hc refused the hello: ${text_of(e, "message")}" }
+        return "hc gave no answer to the hello"
+    }
+    if num_of(r, "generation") != 1 || !flag_of(r, "framed") { return "this hc speaks another protocol generation" }
+    if r.get_view("core") is .Some(core) { a.core = text_of(core, "name") }
+    if r.get_view("features") is .Some(f) && f is .List { items } {
+        for i in 0..items.len() { if items[i].as_str_view() is .Some(s) && s == "automatic_input" { a.automatic = true } }
+    }
+    a.online = true
+    a.ask("events.subscribe", "{}", .Events)
+    a.dirty = true
+    ""
+}
+
+/// Takes every whole frame out of `inbox`. False when the stream makes no sense.
+fn App.receive(mut a: App, mut inbox: std.bytes.Bytes) -> bool needs { Gh, Hooks, std.sys.Random } {
+    let at: u64 = 0
+    while inbox.len() - at >= 9 {
+        let head = inbox.view_range(at, at + 9)
+        let channel = std.bytes.load_u32_le(head, 0)
+        let kind = head[4]
+        let len = std.bytes.load_u32_le(head, 5).to_u64()
+        if len > 16 << 20 { return false }
+        if inbox.len() - at - 9 < len { break }
+        let data = inbox.view_range(at + 9, at + 9 + len)
+        if channel == 0 {
+            if kind == KIND_DATA { a.answer(data) }
+        } else {
+            a.deliver(channel, kind, data)
+        }
+        at += 9 + len
+    }
+    inbox.consume(at)
+    true
+}
+
+/// Tells hc how much was read, so that it sends more. Paying once per frame lets hc skip what a flood would
+/// have scrolled past unseen.
+fn App.pay(mut a: App) {
+    if a.events_owed > 0 {
+        let n = a.events_owed
+        a.events_owed = 0
+        a.credit(a.events_channel, n)
+    }
+    for i in 0..a.panes.len() {
+        if a.panes[i].owed > 0 && a.panes[i].channel != 0 {
+            let (channel, n) = (a.panes[i].channel, a.panes[i].owed)
+            a.panes[i].owed = 0
+            a.credit(channel, n)
+        }
+        if a.panes[i].load_owed > 0 && a.panes[i].load_channel != 0 {
+            let (channel, n) = (a.panes[i].load_channel, a.panes[i].load_owed)
+            a.panes[i].load_owed = 0
+            a.credit(channel, n)
+        }
+    }
+}
+
+fn App.credit(mut a: App, channel: u32, n: u64) {
+    let b: Vec<u8> = []
+    b.push_u32_le(n.to_u32())
+    a.frame(channel, KIND_CREDIT, b)
+}
+
+fn App.deliver(mut a: App, channel: u32, kind: u8, data: [u8]) needs { Gh, Hooks } {
+    if channel == a.events_channel {
+        if kind == KIND_DATA {
+            a.events_owed += data.len()
+            a.event_text.push_bytes(data)
+            a.read_events()
+        }
+        return
+    }
+    for i in 0..a.panes.len() {
+        if a.panes[i].channel == channel {
+            if kind == KIND_DATA { a.output(i, data) } else if kind == KIND_CLOSE { a.closed(i, data) }
+            return
+        }
+        if a.panes[i].load_channel == channel {
+            if kind == KIND_DATA { a.load_output(i, data) } else if kind == KIND_CLOSE { a.drop_load(i) }
+            return
+        }
+    }
+    // hc may send on a channel before the answer that names it.
+    if kind != KIND_CLOSE || data.len() > 0 { a.early.push(Early { channel, kind, data: data.to_vec() }) }
+    if a.early.len() > 4096 { a.early.clear() }
+}
+
+fn App.replay(mut a: App, channel: u32) needs { Gh, Hooks } {
+    if !a.early.any({ e => e.channel == channel }) { return }
+    let all = std.mem.take(mut a.early)
+    for e in all {
+        if e.channel == channel { a.deliver(channel, e.kind, e.data) } else { a.early.push(e.clone()) }
+    }
+}
+
+fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
+    let v = std.json.Value.parse_bytes(data) catch { std.json.Bad { .. } => return }
+    let .Some(id) = v.get_view("id") else { return }
+    let .Some(what) = a.asks.remove(id.as_u64() ?? 0) else { return }
+    let failed = v.get_view("error")
+    let why = if failed is .Some(e) { if text_of(e, "message") != "" { text_of(e, "message") } else { "hc said no" } } else { "" }
+    let kind = if failed is .Some(e) && e.get_view("data") is .Some(d) { text_of(d, "kind") } else { "" }
+    let r = if v.get_view("result") is .Some(x) { x.to_owned() } else { std.json.Value.Null }
+    match what {
+        .Quiet => ()
+        .Events => {
+            if why != "" { a.fail_with(why); return }
+            a.events_channel = num_of(r, "channel").to_u32()
+            a.snapshot(r)
+            a.replay(a.events_channel)
+        }
+        .DocGet => {
+            a.slot.reading = false
+            if why != "" { a.fail_with("cannot read the layout: $why"); return }
+            let version = num_of(r, "version")
+            if version != a.slot.version || !a.slot.ready {
+                a.slot.base = if r.get_view("value") is .Some(value) { value.encode() } else { "null" }
+                a.slot.version = version
+                a.slot.rebase()
+            }
+            let first = !a.slot.ready
+            a.slot.ready = true
+            a.slot.stale = a.slot.known > a.slot.version
+            a.laid_out()
+            if first && a.slot.doc.spaces.len() == 0 { a.new_space(a.home.clone(), []) }
+        }
+        .DocSet => {
+            if why == "" {
+                a.slot.took(num_of(r, "version"))
+            } else if kind == "conflict" {
+                a.slot.sent = 0
+                a.slot.stale = true
+            } else {
+                a.slot.queue.drop_front(std.num.min<u64>(a.slot.sent, a.slot.queue.len()))
+                a.slot.sent = 0
+                a.slot.stale = true
+                a.slot.rebase()
+                a.fail_with("cannot save the layout: $why")
+            }
+            a.laid_out()
+        }
+        .Attach { address, serial } => a.attached(address, serial, why, num_of(r, "channel").to_u32())
+        .Run { launch } => {
+            if why != "" { a.fail_with("cannot start a shell: $why"); return }
+            a.launched(launch, r)
+        }
+        .Check { address } => {
+            a.checking.retain { c => c != address }
+            let reason = text_of(r, "reason")
+            if kind == "not_found" || reason == "exited" || reason == "killed" { a.edit(.Gone { term: address }) }
+        }
+    }
+}

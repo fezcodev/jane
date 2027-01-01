@@ -1,0 +1,74 @@
+/// The list of workspaces and of agents.
+namespace jane
+
+fn App.draw_sidebar(mut a: App, mut g: terminal.Grid) {
+    let s = a.regions.sidebar
+    let w = s.w - 1
+    let split = std.num.max<u16>(s.h / 2, 3)
+    let _ = put(mut g, 1, 0, w - 1, "jane", bold(ACCENT))
+    // The spaces.
+    let room = less(split, 3)
+    let n = a.slot.doc.spaces.len()
+    let first = if a.space_at >= room.to_u64() { a.space_at + 1 - room.to_u64() } else { 0 }
+    let y: u16 = 2
+    for i in first..n {
+        if y >= 2 + room { break }
+        let id = a.slot.doc.spaces[i].id.clone()
+        let row = Box4 { x: 0, y, w, h: 1 }
+        let picked = a.mode == Mode.Navigate && a.nav == id
+        let here = id == a.space
+        let bg = if picked || (here && a.mode != Mode.Navigate) { ACTIVE_ROW } else { NONE }
+        fill(mut g, row, bg)
+        let mood = a.space_mood(i)
+        let at = put(mut g, 1, y, w, mood.icon(), on(ink(mood.color()), bg))
+        let _ = put(mut g, at + 1, y, less(w, at + 2), a.space_name(i), on(bold(if here { TEXT } else { SUBTEXT0 }), bg))
+        a.hit(row, .Space { id })
+        y += 1
+    }
+    let foot = split - 1
+    let _ = put(mut g, 1, foot, 3, "new", ink(OVERLAY0))
+    a.hit(Box4 { x: 0, y: foot, w: 5, h: 1 }, .NewSpace)
+    put_right(mut g, Box4 { x: 0, y: 0, w, h: s.h }, foot, "help", ink(OVERLAY0))
+    a.hit(Box4 { x: less(w, 5), y: foot, w: 5, h: 1 }, .Help)
+    // The agents.
+    let _ = put(mut g, 1, split + 1, 6, "agents", bold(OVERLAY0))
+    put_right(mut g, Box4 { x: 0, y: 0, w, h: s.h }, split + 1, "priority", bold(OVERLAY0))
+    y = split + 3
+    for m in a.agents() {
+        if y + 1 >= s.h { break }
+        let bg = if m.focused { ACTIVE_ROW } else { NONE }
+        let row = Box4 { x: 0, y, w, h: 1 }
+        fill(mut g, row, bg)
+        let tail = if m.tab == "" { "" } else { " · ${m.tab}" }
+        let word = m.mood.word()
+        let used = width_of(word) + width_of(tail) + 6
+        let at = put(mut g, 1, y, w, m.mood.icon(), on(ink(m.mood.color()), bg)) + 1
+        at = put(mut g, at, y, less(w, used), m.space, on(bold(if m.focused { TEXT } else { SUBTEXT0 }), bg))
+        at = put(mut g, at, y, 3, " · ", on(ink(OVERLAY0), bg))
+        at = put(mut g, at, y, less(w, at), word, on(faint(m.mood.color()), bg))
+        let _ = put(mut g, at, y, less(w, at), tail, on(ink(OVERLAY0), bg))
+        a.hit(row, .Pane { id: m.pane.clone() })
+        y += 1
+    }
+    let _ = put(mut g, w - 1, s.h - 1, 1, "«", ink(OVERLAY0))
+    a.hit(Box4 { x: w - 1, y: s.h - 1, w: 2, h: 1 }, .Sidebar)
+}
+
+fn App.draw_compact(mut a: App, mut g: terminal.Grid) {
+    let s = a.regions.sidebar
+    let y: u16 = 0
+    for i in 0..a.slot.doc.spaces.len() {
+        if y + 1 >= s.h { break }
+        let id = a.slot.doc.spaces[i].id.clone()
+        let bg = if id == a.space { ACTIVE_ROW } else { NONE }
+        let row = Box4 { x: 0, y, w: s.w - 1, h: 1 }
+        fill(mut g, row, bg)
+        let mood = a.space_mood(i)
+        let _ = put(mut g, 0, y, 1, "${(i + 1) % 10}", on(ink(if id == a.space { TEXT } else { OVERLAY0 }), bg))
+        let _ = put(mut g, 1, y, 1, mood.icon(), on(ink(mood.color()), bg))
+        a.hit(row, .Space { id })
+        y += 1
+    }
+    let _ = put(mut g, 1, s.h - 1, 1, "»", ink(OVERLAY0))
+    a.hit(Box4 { x: 0, y: s.h - 1, w: s.w - 1, h: 1 }, .Sidebar)
+}

@@ -1,0 +1,17 @@
+/// The colors.
+namespace jane
+
+const NONE: terminal.Color = terminal.Color.Default
+const TEXT: terminal.Color = terminal.Color.Default
+const ACCENT: terminal.Color = terminal.Color.Ansi { idx: 4 }
+const MAUVE: terminal.Color = terminal.Color.Ansi { idx: 5 }
+const GREEN: terminal.Color = terminal.Color.Ansi { idx: 2 }
+const YELLOW: terminal.Color = terminal.Color.Ansi { idx: 3 }
+const RED: terminal.Color = terminal.Color.Ansi { idx: 9 }
+const TEAL: terminal.Color = terminal.Color.Ansi { idx: 6 }
+const OVERLAY0: terminal.Color = terminal.Color.Ansi { idx: 7 }
+const OVERLAY1: terminal.Color = terminal.Color.Ansi { idx: 15 }
+const SUBTEXT0: terminal.Color = terminal.Color.Ansi { idx: 7 }
+const SURFACE0: terminal.Color = terminal.Color.Default
+const SURFACE_DIM: terminal.Color = terminal.Color.Ansi { idx: 0 }
+const ACTIVE_ROW: terminal.Color = terminal.Color.Ansi { idx: 8 }

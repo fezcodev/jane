@@ -1,0 +1,17 @@
+/// The connection to hc.
+namespace jane
+
+/// Sends what waits. False when the connection is gone.
+fn send(fd: std.os.Fd, mut out: std.bytes.Bytes) -> bool needs { std.os.Libc } {
+    while out.len() > 0 {
+        let n = std.os.send(fd, out.view_of()) catch { std.os.Errno { code } => return code == std.os.EINTR || code == std.os.EAGAIN }
+        out.consume(n)
+    }
+    true
+}
+
+/// Reads what is there. False when the connection is gone.
+fn read_socket(fd: std.os.Fd, mut inbox: std.bytes.Bytes) -> bool needs { std.os.Libc } {
+    let n = inbox.read_from_fd(fd, 262144) catch { std.os.Errno { code } => return code == std.os.EINTR || code == std.os.EAGAIN }
+    n > 0
+}

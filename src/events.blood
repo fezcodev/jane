@@ -1,0 +1,67 @@
+/// What hc tells about its terminals, as it happens.
+namespace jane
+
+fn App.snapshot(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
+    a.seq = num_of(v, "seq")
+    a.terms.clear()
+    if v.get_view("terminals") is .Some(list) && list is .List { items } {
+        for i in 0..items.len() { a.terms.push(Term.read(items[i])) }
+    }
+    a.terms_ready = true
+    a.slot.stale = true
+    a.laid_out()
+}
+
+fn App.read_events(mut a: App) needs { Gh, Hooks } {
+    loop {
+        let end = std.bytes.find_byte(a.event_text.view_of(), 0, a.event_text.len(), '\n')
+        if end >= a.event_text.len() { break }
+        let line = a.event_text.view_range(0, end).to_vec()
+        a.event_text.consume(end + 1)
+        let v = std.json.Value.parse_bytes(line) catch { std.json.Bad { .. } => continue }
+        let .Some(params) = v.get_view("params") else { continue }
+        let method = text_of(v, "method")
+        if method == "missed" { a.snapshot(params) } else if method == "event" { a.event(params) }
+    }
+}
+
+fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
+    let seq = num_of(v, "seq")
+    if seq <= a.seq { return }
+    a.seq = seq
+    let kind = text_of(v, "type")
+    let address = text_of(v, "terminal")
+    let data = if v.get_view("data") is .Some(d) { d.to_owned() } else { std.json.Value.Null }
+    if kind == "doc" {
+        if text_of(data, "name") == "herdr-app" && !(v.get_view("machine") is .Some(m) && !m.is_null()) {
+            let version = num_of(data, "version")
+            a.slot.known = std.num.max<u64>(a.slot.known, version)
+            if version != a.slot.version { a.slot.stale = true }
+        }
+        return
+    }
+    if address == "" { return }
+    let at = a.terms.find_index { t => t.address == address }
+    if kind == "created" || kind == "restarted" {
+        if at is .Some(i) { let _ = a.terms.try_remove(i) }
+        a.terms.push(Term.read(data))
+        if kind == "restarted" && a.pane_at(address) is .Some(p) && a.panes[p].link == Link.Ended { a.panes[p].link = .Idle }
+        a.stale = true
+    } else if kind == "removed" {
+        if at is .Some(i) { let _ = a.terms.try_remove(i) }
+    } else if at is .Some(i) {
+        if kind == "status" { a.terms[i].set_status(data) }
+        else if kind == "turn" { a.terms[i].turn = num_of(data, "turn") }
+        else if kind == "title" { a.terms[i].title = text_of(data, "title") }
+        else if kind == "labels" { if data.get_view("labels") is .Some(l) { a.terms[i].labels(l) } }
+        else if kind == "foreground" { a.terms[i].foreground(data) }
+        else if kind == "keep" { a.terms[i].keep = flag_of(data, "keep") }
+        else if kind == "finished" || kind == "lost" {
+            a.terms[i].reason = text_of(data, "reason")
+            if kind == "finished" { a.terms[i].state = "finished" }
+        }
+    }
+    a.dirty = true
+}
+
+fn App.term_at(a: App, address: str) -> Option<u64> { a.terms.find_index { t => t.address == address } }

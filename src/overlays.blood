@@ -1,0 +1,157 @@
+/// The windows over the screen, as a stack.
+namespace jane
+
+enum Overlay { None, Help { top: u64 }, Rename { what: Naming, text: str }, Goto { query: str, at: u64 }, Confirm { space: str, name: str }, Wall { at: u64 } }
+
+fn App.overlay_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
+    if p.code == terminal.KEY_ESCAPE { a.overlay = .None; return }
+    let now_open = std.mem.replace(mut a.overlay, Overlay.None)
+    match move now_open {
+        .None => ()
+        .Help { top } => {
+            if (p.code == 'j' || p.code == terminal.KEY_DOWN) { a.overlay = .Help { top: top + 1 } }
+            else if (p.code == 'k' || p.code == terminal.KEY_UP) { a.overlay = .Help { top: if top > 0 { top - 1 } else { 0 } } }
+            else if p.code == terminal.KEY_PAGE_DOWN { a.overlay = .Help { top: top + 8 } }
+            else if p.code == terminal.KEY_PAGE_UP { a.overlay = .Help { top: if top > 8 { top - 8 } else { 0 } } }
+            else if p.code != terminal.KEY_ENTER && p.code != 'q' { a.overlay = .Help { top } }
+        }
+        .Confirm { space, name } => {
+            if (p.code == terminal.KEY_ENTER || p.code == 'y') {
+                if a.slot.doc.space_index(space) is .Some(i) {
+                    let terms: Vec<str> = []
+                    for t in a.slot.doc.spaces[i].tabs { for x in terms_in(t.root) { terms.push(x.clone()) } }
+                    a.close(.CloseSpace { space }, terms)
+                }
+            } else if p.code != 'n' && p.code != 'q' {
+                a.overlay = .Confirm { space, name }
+            }
+        }
+        .Rename { what, text } => {
+            if p.code == terminal.KEY_ENTER {
+                match what {
+                    .Tab { id } => a.edit(.RenameTab { tab: id, name: text })
+                    .Space { id } => a.edit(.RenameSpace { space: id, name: text })
+                    .Pane { id } => a.edit(.RenamePane { pane: id, name: text })
+                }
+                return
+            }
+            let next = edited(text, p)
+            a.overlay = .Rename { what, text: next }
+        }
+        .Wall { at } => {
+            let all = a.everything()
+            let n = all.len()
+            if n == 0 || p.code == 'q' || is_prefix(p) { return }
+            if p.code == terminal.KEY_ENTER { if at < n { a.show_pane(all[at].pane) }; return }
+            let step = a.wall_columns
+            let next = at
+            if p.code == terminal.KEY_RIGHT || p.code == 'l' || p.code == terminal.KEY_TAB { next = (at + 1) % n }
+            else if p.code == terminal.KEY_LEFT || p.code == 'h' { next = (at + n - 1) % n }
+            else if p.code == terminal.KEY_DOWN || p.code == 'j' { if at + step < n { next = at + step } }
+            else if p.code == terminal.KEY_UP || p.code == 'k' { if at >= step { next = at - step } }
+            a.overlay = .Wall { at: next }
+        }
+        .Goto { query, at } => {
+            let found = a.goto_rows(query)
+            if p.code == terminal.KEY_ENTER {
+                if at < found.len() { a.show_pane(found[at].0) }
+                return
+            }
+            let down = p.code == terminal.KEY_DOWN || (p.code == 'n' && (p.mods & terminal.MOD_CTRL) != 0)
+            let up = p.code == terminal.KEY_UP || (p.code == 'p' && (p.mods & terminal.MOD_CTRL) != 0)
+            if down { a.overlay = .Goto { query, at: if at + 1 < found.len() { at + 1 } else { at } } }
+            else if up { a.overlay = .Goto { query, at: if at > 0 { at - 1 } else { 0 } } }
+            else {
+                let next = edited(query, p)
+                a.overlay = .Goto { query: next, at: 0 }
+            }
+        }
+    }
+}
+
+/// Text after a key in a one-line field.
+fn edited(text: str, p: Press) -> str {
+    let out = text.clone()
+    if (p.mods & terminal.MOD_CTRL) != 0 {
+        if (p.code == 'u' || p.code == 'w') { return "" }
+        return out
+    }
+    if p.code == terminal.KEY_BACKSPACE {
+        let end = out.len()
+        while end > 0 {
+            end -= 1
+            if out.is_char_boundary(end) { break }
+        }
+        return out[0..end].clone()
+    }
+    if types_text(p.code) && (p.mods & terminal.MOD_ALT) == 0 { out.push_scalar(p.code) }
+    out
+}
+
+fn App.window(a: App, mut g: terminal.Grid, w: u16, h: u16, title: str) -> Box4 {
+    let area = popup(a.cols, a.rows, w, h)
+    fill(mut g, area, NONE)
+    let inner = frame(mut g, area, ink(ACCENT))
+    let _ = put(mut g, inner.x, inner.y, inner.w, title, bold(TEXT))
+    let close = " esc close "
+    put_right(mut g, inner, inner.y, close, badge(ACCENT))
+    inner
+}
+
+fn App.draw_overlay(mut a: App, mut g: terminal.Grid) -> HostCursor {
+    let none = HostCursor {}
+    match a.overlay {
+        .None | .Wall { .. } => none
+        .Help { top } => {
+            let inner = a.window(mut g, 76, 26, "keybinds")
+            let lines = help_lines()
+            let room = less(inner.h, 2).to_u64()
+            let start = std.num.min<u64>(top, if lines.len() > room { lines.len() - room } else { 0 })
+            for i in 0..room {
+                if start + i >= lines.len() { break }
+                let y = inner.y + 2 + i.to_u16()
+                let line = lines[start + i]
+                if line.0 == "" { let _ = put(mut g, inner.x + 1, y, inner.w, line.1, bold(ACCENT)) } else {
+                    let _ = put(mut g, inner.x + 1, y, 20, line.0, bold(MAUVE))
+                    let _ = put(mut g, inner.x + 22, y, less(inner.w, 22), line.1, ink(TEXT))
+                }
+            }
+            none
+        }
+        .Confirm { space: _, name } => {
+            let inner = a.window(mut g, 52, 6, "close workspace $name?")
+            let _ = put(mut g, inner.x, inner.y + 2, inner.w, "Its terminals end, with what runs in them.", ink(OVERLAY1))
+            let x = put(mut g, inner.x, inner.y + 3, inner.w, "enter", bold(ACCENT))
+            let _ = put(mut g, x + 1, inner.y + 3, inner.w, "close it", ink(OVERLAY0))
+            none
+        }
+        .Rename { what, text } => {
+            let title = match what { .Tab { .. } => "rename tab", .Space { .. } => "rename workspace", .Pane { .. } => "rename pane" }
+            let inner = a.window(mut g, 52, 5, title)
+            let x = put(mut g, inner.x, inner.y + 2, less(inner.w, 1), text, ink(TEXT))
+            HostCursor { x, y: inner.y + 2, shown: true, shape: .BarBlink }
+        }
+        .Goto { query, at } => {
+            let inner = a.window(mut g, 80, 20, "go to")
+            let lead = put(mut g, inner.x, inner.y + 1, 2, "> ", bold(ACCENT))
+            let x = put(mut g, lead, inner.y + 1, less(inner.w, 3), query, ink(TEXT))
+            let rows = a.goto_rows(query)
+            let room = less(inner.h, 3).to_u64()
+            let start = if at >= room { at + 1 - room } else { 0 }
+            for i in 0..room {
+                if start + i >= rows.len() { break }
+                let y = inner.y + 3 + i.to_u16()
+                let bg = if start + i == at { ACTIVE_ROW } else { NONE }
+                fill(mut g, Box4 { x: inner.x, y, w: inner.w, h: 1 }, bg)
+                let _ = put(mut g, inner.x + 1, y, less(inner.w, 1), rows[start + i].1, on(ink(if start + i == at { TEXT } else { SUBTEXT0 }), bg))
+            }
+            HostCursor { x, y: inner.y + 1, shown: true, shape: .BarBlink }
+        }
+    }
+}
+
+fn popup(cols: u16, rows: u16, w: u16, h: u16) -> Box4 {
+    let pw = std.num.min<u16>(w, less(cols, 4))
+    let ph = std.num.min<u16>(h, less(rows, 2))
+    Box4 { x: (cols - pw) / 2, y: (rows - ph) / 2, w: pw, h: ph }
+}

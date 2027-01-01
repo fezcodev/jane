@@ -1,0 +1,4 @@
+/// The windows that ask for a name or a yes.
+namespace jane
+
+enum Naming { Tab { id: str }, Space { id: str }, Pane { id: str } }

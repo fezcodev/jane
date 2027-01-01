@@ -1,0 +1,38 @@
+/// Which key does what.
+namespace jane
+
+/// The prefix, ctrl+b.
+const PREFIX: u32 = 'b'
+
+fn is_prefix(p: Press) -> bool { p.code == PREFIX && (p.mods & 63) == terminal.MOD_CTRL }
+
+@derive(Copy)
+struct Bind { code: u32, act: Act, mods: u8 = 0 }
+
+/// What the keys after the prefix do: Herdr's defaults, and `a` for the wall.
+fn binds() -> Vec<Bind> {
+    [
+        Bind { code: '?', act: .Help }, Bind { code: 'q', act: .Detach }, Bind { code: 'a', act: .Wall }, Bind { code: 'N', act: .NewSpace }, Bind { code: 'W', act: .RenameSpace }
+        Bind { code: 'D', act: .CloseSpace }, Bind { code: 'w', act: .Navigate }, Bind { code: 'g', act: .Goto }
+        Bind { code: 'c', act: .NewTab }, Bind { code: 'T', act: .RenameTab }, Bind { code: 'p', act: .PreviousTab }, Bind { code: 'n', act: .NextTab }
+        Bind { code: 'X', act: .CloseTab }, Bind { code: 'v', act: .SplitRight }, Bind { code: '-', act: .SplitDown }
+        Bind { code: 'x', act: .ClosePane }, Bind { code: 'P', act: .RenamePane }, Bind { code: 'z', act: .Zoom }, Bind { code: '[', act: .CopyMode }
+        Bind { code: 'h', act: .FocusLeft }, Bind { code: 'j', act: .FocusDown }, Bind { code: 'k', act: .FocusUp }, Bind { code: 'l', act: .FocusRight }
+        Bind { code: 'H', act: .SwapLeft }, Bind { code: 'J', act: .SwapDown }, Bind { code: 'K', act: .SwapUp }, Bind { code: 'L', act: .SwapRight }
+        Bind { code: terminal.KEY_TAB, act: .CycleNext }, Bind { code: terminal.KEY_TAB, act: .CyclePrevious, mods: 1 }
+        Bind { code: 'r', act: .ResizeMode }, Bind { code: 'b', act: .Sidebar }
+    ]
+}
+
+/// What a key does after the prefix, or alone in navigate mode.
+fn find_act(p: Press) -> Act {
+    let mods = p.mods & 63
+    if mods == 0 && p.code >= '1' && p.code <= '9' { return .TabNumber((p.code - '1').to_u64()) }
+    for b in binds() {
+        if b.code != p.code { continue }
+        // A character says itself whether shift was down.
+        let same = if types_text(p.code) { (mods & ~terminal.MOD_SHIFT) == 0 } else { mods == b.mods }
+        if same { return b.act }
+    }
+    .None
+}

@@ -1,0 +1,43 @@
+/// Every terminal at once, live.
+namespace jane
+
+/// Every terminal at once, live, each as large as fits. The border says how its agent is doing.
+fn App.draw_wall(mut a: App, mut g: terminal.Grid, mut l: Lanes, at: u64) -> HostCursor needs { Gh } {
+    let s = a.regions.surface
+    let s2 = Box4 { x: s.x, y: a.regions.tabs.y, w: s.w, h: s.bottom() - a.regions.tabs.y }
+    fill(mut g, s2, NONE)
+    a.hits.clear()
+    let all = a.everything()
+    let n = all.len()
+    if n == 0 || s2.w < 8 || s2.h < 3 { return HostCursor {} }
+    // As many columns as rows, but none so small that nothing can be read.
+    let columns: u64 = 1
+    while columns * columns < n && s2.w.to_u64() / (columns + 1) >= 24 { columns += 1 }
+    a.wall_columns = columns
+    let fit = std.num.max<u64>(s2.h.to_u64() / 6, 1)
+    let lines = std.num.min<u64>((n + columns - 1) / columns, fit)
+    let first = if at / columns >= lines { (at / columns + 1 - lines) * columns } else { 0 }
+    let (w, h) = (s2.w.to_u64() / columns, s2.h.to_u64() / lines)
+    for i in first..n {
+        let (column, line) = ((i - first) % columns, (i - first) / columns)
+        if line >= lines { break }
+        let area = Box4 {
+            x: s2.x + (column * w).to_u16(), y: s2.y + (line * h).to_u16()
+            w: (if column + 1 == columns { s2.w.to_u64() - column * w } else { w }).to_u16()
+            h: (if line + 1 == lines { s2.h.to_u64() - line * h } else { h }).to_u16()
+        }
+        let m = all[i]
+        let color = if i == at { ACCENT } else if m.mood.rank() > Mood.Idle.rank() { m.mood.color() } else { OVERLAY0 }
+        let inner = frame(mut g, area, ink(color))
+        let x = put(mut g, area.x + 1, area.y, less(area.w, 2), " ${m.mood.icon()} ", ink(m.mood.color()))
+        let _ = put(mut g, x, area.y, less(area.right(), x + 1), if m.name == "" { "${m.space} / ${m.tab} " } else { "${m.space} / ${m.tab}  ${m.name} " }, if i == at { bold(ACCENT) } else { ink(SUBTEXT0) })
+        a.hit(area, .Pane { id: m.pane.clone() })
+        if a.pane_at(m.term) is .Some(p) && a.panes[p].vt.is_open() && inner.h > 0 {
+            // The part with the cursor says the most.
+            let c = a.panes[p].vt.cursor_now()
+            let skip = if c.y >= inner.h { c.y + 1 - inner.h } else { 0 }
+            let _ = a.panes[p].vt.draw(mut g, inner.area(), mut l, badge(ACCENT), skip)
+        }
+    }
+    HostCursor {}
+}

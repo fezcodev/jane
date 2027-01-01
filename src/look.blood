@@ -1,20 +1,5 @@
-/// The colors, which are those of the terminal that jane runs in, and small drawing helpers.
+/// Small drawing helpers.
 namespace jane
-
-const NONE: terminal.Color = terminal.Color.Default
-const TEXT: terminal.Color = terminal.Color.Default
-const ACCENT: terminal.Color = terminal.Color.Ansi { idx: 4 }
-const MAUVE: terminal.Color = terminal.Color.Ansi { idx: 5 }
-const GREEN: terminal.Color = terminal.Color.Ansi { idx: 2 }
-const YELLOW: terminal.Color = terminal.Color.Ansi { idx: 3 }
-const RED: terminal.Color = terminal.Color.Ansi { idx: 9 }
-const TEAL: terminal.Color = terminal.Color.Ansi { idx: 6 }
-const OVERLAY0: terminal.Color = terminal.Color.Ansi { idx: 7 }
-const OVERLAY1: terminal.Color = terminal.Color.Ansi { idx: 15 }
-const SUBTEXT0: terminal.Color = terminal.Color.Ansi { idx: 7 }
-const SURFACE0: terminal.Color = terminal.Color.Default
-const SURFACE_DIM: terminal.Color = terminal.Color.Ansi { idx: 0 }
-const ACTIVE_ROW: terminal.Color = terminal.Color.Ansi { idx: 8 }
 
 fn ink(fg: terminal.Color) -> terminal.Style { terminal.style_fg(fg) }
 
@@ -63,10 +48,4 @@ fn frame(mut g: terminal.Grid, b: Box4, style: terminal.Style) -> Box4 {
         let _ = put(mut g, b.right() - 1, y, 1, "│", style)
     }
     Box4 { x: b.x + 1, y: b.y + 1, w: b.w - 2, h: b.h - 2 }
-}
-
-fn popup(cols: u16, rows: u16, w: u16, h: u16) -> Box4 {
-    let pw = std.num.min<u16>(w, less(cols, 4))
-    let ph = std.num.min<u16>(h, less(rows, 2))
-    Box4 { x: (cols - pw) / 2, y: (rows - ph) / 2, w: pw, h: ph }
 }
