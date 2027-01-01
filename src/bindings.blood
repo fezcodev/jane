@@ -122,7 +122,10 @@ fn Chord.read(text: str) -> Option<Chord> {
 }
 
 fn Chord.matches(c: Chord, p: Press) -> bool {
-    let (code, mods) = settle(p.code, p.mods)
+    // A terminal that says the key and another character has applied shift already, by the user's own keyboard.
+    let letter = unshifted(p.code) >= 'a' && unshifted(p.code) <= 'z'
+    let applied = p.key != 0 && p.key != p.code && types_text(p.code) && !letter
+    let (code, mods) = settle(p.code, if applied { p.mods & ~terminal.MOD_SHIFT } else { p.mods })
     c.code == code && c.mods == mods
 }
 
@@ -142,6 +145,9 @@ fn Chord.label(c: Chord) -> str {
     out
 }
 
+/// Whether the chord is a key that types text, which would never reach a program again.
+priv fn Chord.steals_text(c: Chord) -> bool { !c.prefixed && types_text(c.code) && (c.mods & ~terminal.MOD_SHIFT) == 0 }
+
 /// The bindings that one entry of the config makes. Nothing when a key in it makes no sense.
 fn read_binds(act: Act, keys: str) -> Option<Vec<Bind>> {
     let out: Vec<Bind> = []
@@ -150,13 +156,13 @@ fn read_binds(act: Act, keys: str) -> Option<Vec<Bind>> {
     if act is .TabNumber { .. } && one.ends_with("1..9") {
         for n in 0..9 {
             let .Some(chord) = Chord.read("${one[0..one.len() - 4]}${n + 1}") else { return .None }
+            if chord.steals_text() { return .None }
             out.push(Bind { chord, act: .TabNumber { n: n } })
         }
         return .Some(out)
     }
     let .Some(chord) = Chord.read(one) else { return .None }
-    // A key that types text would never reach a program again.
-    if !chord.prefixed && types_text(chord.code) && (chord.mods & ~terminal.MOD_SHIFT) == 0 { return .None }
+    if chord.steals_text() { return .None }
     out.push(Bind { chord, act })
     .Some(out)
 }

@@ -74,6 +74,7 @@ priv fn Config.read_keys(mut c: Config, v: toml.Value) {
     let .Table { entries } = v else { return }
     let all = all_known()
     let set: Vec<str> = []
+    let wanted: Vec<(Bind, str)> = []
     c.binds.clear()
     for e in entries {
         let keys: Vec<str> = []
@@ -89,14 +90,21 @@ priv fn Config.read_keys(mut c: Config, v: toml.Value) {
         let .Some(i) = all.find_index({ k => k.name == e.key }) else { c.problems.push("config: there is no action ${e.key}"); continue }
         set.push(e.key.clone())
         for k in keys {
-            if read_binds(all[i].act, k) is .Some(made) { for b in made { c.bind(b, e.key) } } else { c.problems.push("config: keys.${e.key} cannot be $k") }
+            if read_binds(all[i].act, k) is .Some(made) { for b in made { wanted.push((b, e.key.clone())) } } else { c.problems.push("config: keys.${e.key} cannot be $k") }
         }
     }
+    // Only now is the prefix known, wherever it stands in the file.
+    for w in wanted { c.bind(w.0, w.1) }
     c.bind_rest(set)
 }
 
+/// The prefix itself, before or after the prefix, never gets to an action.
+priv fn Config.is_free(c: Config, chord: Chord) -> bool {
+    !c.binds.any({ x => x.chord == chord }) && !(chord.code == c.prefix.code && chord.mods == c.prefix.mods)
+}
+
 priv fn Config.bind(mut c: Config, b: Bind, name: str) {
-    if c.binds.any({ x => x.chord == b.chord }) { c.problems.push("config: keys.$name wants ${b.chord.label()}, which is taken") } else { c.binds.push(b) }
+    if c.is_free(b.chord) { c.binds.push(b) } else { c.problems.push("config: keys.$name wants ${b.chord.label()}, which is taken") }
 }
 
 /// Gives every action that is not in `set` its default keys, as far as they are free.
@@ -104,8 +112,7 @@ priv fn Config.bind_rest(mut c: Config, set: [str]) {
     for k in all_known() {
         if has(set, k.name) { continue }
         for b in read_binds(k.act, k.keys) ?? [] {
-            let free = !c.binds.any({ x => x.chord == b.chord }) && !(b.chord.code == c.prefix.code && b.chord.mods == c.prefix.mods)
-            if free { c.binds.push(b) }
+            if c.is_free(b.chord) { c.binds.push(b) }
         }
     }
 }
