@@ -1,4 +1,5 @@
 """Panes, tabs and workspaces."""
+import os
 from bed import Failed, same
 
 
@@ -184,3 +185,22 @@ def test_a_window_too_small_for_its_panes(t):
     t.click(5, 2)
     t.act("1")
     t.see("┐┌")
+
+
+def test_a_shell_that_cannot_start_leaves_the_keys_where_they_were(t):
+    t.ready()
+    os.makedirs(t.root + "/gone")
+    for name in ("two", "three"):
+        t.act("c")
+        t.until("a tab more", lambda: len(t.doc()[0]["spaces"][0]["tabs"]) == {"two": 2, "three": 3}[name])
+        t.see(r"[$#%>] *$")
+        t.send(f"echo I am {name}\r")
+        t.see(f"^.*I am {name}$")
+    t.act("1")
+    t.gone("I am three")
+    t.send("echo I am one; cd gone; rmdir ../gone\r")
+    t.see("I am one")
+    t.wait(1)
+    t.act("c")
+    t.see("cannot start a shell")
+    t.see("I am one")
