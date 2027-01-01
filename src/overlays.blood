@@ -22,7 +22,7 @@ fn App.open(mut a: App, move o: Overlay) {
     a.hits.clear()
     a.window = Box4 { x: 0, y: 0, w: a.cols, h: a.rows }
     a.pictures_old()
-    a.drag = .None
+    a.drop_drag()
     if a.mode == Mode.Navigate { a.leave_navigate() }
     if a.mode is .Prefix | .Resize { a.mode = a.rest() }
     a.keep(move o)

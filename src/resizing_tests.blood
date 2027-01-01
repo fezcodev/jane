@@ -1,0 +1,79 @@
+namespace jane
+
+priv fn kid(id: str, shape: Shape, move kids: Vec<Node>) -> Node { Node { id: id.clone(), shape, kids } }
+
+test "a border is that of the nearest line with a neighbour on that side" {
+    // a | (b over (c | hidden | d))
+    let hidden = Node { hidden: true, ..pane_node("x", "") }
+    let low = kid("low", .Row, [pane_node("c", ""), hidden, pane_node("d", "")])
+    let root = kid("top", .Row, [pane_node("a", ""), kid("col", .Column, [pane_node("b", ""), low])])
+    assert root.divider("a", false, true) == .Some(("top", 0))
+    assert root.divider("a", false, false) is .None
+    assert root.divider("c", false, false) == .Some(("top", 0))
+    assert root.divider("c", false, true) == .Some(("low", 0))
+    assert root.divider("d", false, false) == .Some(("low", 0))
+    assert root.divider("d", false, true) is .None
+    assert root.divider("d", true, false) == .Some(("col", 0))
+    assert root.divider("b", true, true) == .Some(("col", 0))
+    let all: Vec<str> = []
+    root.in_view(mut all)
+    assert all == ["a", "b", "c", "d"]
+    root.weigh("low", 0, 0.25, 0.75)
+    assert root.kids[1].kids[1].kids[0].weight == 0.25 && root.kids[1].kids[1].kids[1].weight == 0.0 && root.kids[1].kids[1].kids[2].weight == 0.75
+}
+
+test "keys and the mouse move a border, and a drag only when it ends" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        let wide = a.regions.surface.w
+        assert wide == 100 && a.tiles.seams[0].pos - a.regions.surface.x == 50
+        for want in [(Act.ResizeRight, 55u16), (Act.ResizeLeft, 50), (Act.ResizeUp, 50)] {
+            a.run(want.0)
+            a.relayout()
+            assert a.tiles.seams[0].pos - a.regions.surface.x == want.1
+        }
+        for _i in 0..20 {
+            a.run(.ResizeLeft)
+            a.relayout()
+        }
+        assert a.tiles.seams[0].pos - a.regions.surface.x == 10
+        let (x, before) = (a.tiles.seams[0].pos, a.doc.spaces[0].tabs[0].root.kids[0].weight)
+        a.mouse(terminal.MOUSE_PRESS, 0, 0, x, 5)
+        a.mouse(terminal.MOUSE_DRAG, 0, 0, x + 30, 5)
+        a.relayout()
+        assert a.tiles.seams[0].pos == x + 30 && a.doc.spaces[0].tabs[0].root.kids[0].weight == before
+        // What opens over it gives up the drag.
+        a.run(.Help)
+        a.relayout()
+        assert a.tiles.seams[0].pos == x
+        a.shut()
+        a.mouse(terminal.MOUSE_PRESS, 0, 0, x, 5)
+        a.mouse(terminal.MOUSE_DRAG, 0, 0, x + 20, 5)
+        a.mouse(terminal.MOUSE_RELEASE, 0, 0, x + 20, 5)
+        a.relayout()
+        assert a.tiles.seams[0].pos == x + 20
+        a.free()
+    }
+}
+
+test "a tab that is zoomed shows whichever pane has the focus" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        a.run(.Zoom)
+        a.relayout()
+        assert a.tiles.tiles.len() == 1 && a.tiles.tiles[0].id == "p0"
+        a.run(.CycleNext)
+        a.relayout()
+        assert a.tiles.tiles.len() == 1 && a.tiles.tiles[0].id == "p1"
+        a.run(.SwapLeft)
+        a.run(.ResizeLeft)
+        a.run(.LastPane)
+        a.run(.Zoom)
+        a.relayout()
+        assert a.tiles.tiles.len() == 2 && a.pane() == "p0"
+        a.run(.SwapRight)
+        a.relayout()
+        assert a.tiles.tiles[0].id == "p1" && a.pane() == "p0"
+        a.free()
+    }
+}

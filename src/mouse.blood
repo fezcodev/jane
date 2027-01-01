@@ -3,7 +3,8 @@ namespace jane
 
 enum Drag {
     None
-    Seam { node: str, index: u64, column: bool, start: u16, grab: i64, len: u16, first: f64, second: f64 }
+    /// The border between two panes, and what letting it go would change now.
+    Seam { node: str, index: u64, column: bool, start: u16, grab: i64, len: u16, weight: f64, to: Option<Edit> }
     /// `words`: it began with a double click, and goes on by words.
     Select { address: str, words: bool }
     Program { address: str }
@@ -83,9 +84,9 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
         a.right_down(mods, x, y)
         return
     }
-    if a.tiles.seams.find_index({ s => s.hit.has(x, y) }) is .Some(s) && !a.bar_area().has(x, y) {
+    if button == 0 && a.tiles.seams.find_index({ s => s.hit.has(x, y) }) is .Some(s) && !a.bar_area().has(x, y) {
         let m = a.tiles.seams[s]
-        a.drag = .Seam { node: m.node.clone(), index: m.index, column: m.column, start: m.start, grab: m.pos.to_i64() - (if m.column { y } else { x }).to_i64(), len: m.len, first: m.first, second: m.second }
+        a.drag = .Seam { node: m.node.clone(), index: m.index, column: m.column, start: m.start, grab: m.pos.to_i64() - (if m.column { y } else { x }).to_i64(), len: m.len, weight: m.first + m.second, to: .None }
         return
     }
     if tile is .Some(t) {
@@ -267,12 +268,7 @@ fn App.dragged(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs
         .Program { address } => {
             if a.tile_of(address) is .Some(t) { let _ = a.to_program(t, kind, button, mods, x, y) }
         }
-        .Seam { node, index, column, start, grab, len, first, second } => {
-            if !done {
-                let at = if column { y } else { x }
-                a.set_seam(node, index, at.to_i64() + grab - start.to_i64(), len, first + second)
-            }
-        }
+        .Seam { .. } => a.drag_seam(x, y, done)
         .Gutter { address } => { if a.tile_of(address) is .Some(t) { a.scroll_to_mouse(t, y) } }
         .Select { address, words } => { if done { a.select_done() } else { a.select_to(address, words, x, y) } }
     }

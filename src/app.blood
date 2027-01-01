@@ -106,7 +106,10 @@ struct App {
     tab_at: u64 = 0
     focus: Map<str, str> = Map.new()
     last_pane: str = ""
+    /// The tabs of which only the focused pane shows.
     zoomed: Vec<str> = []
+    /// Those that are only so until this pane of theirs closes.
+    zoomed_for: Vec<(str, str)> = []
     host_focused: bool = true
     side: SideState = SideState {}
     regions: Regions = Regions {}

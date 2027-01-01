@@ -37,7 +37,10 @@ fn App.launched(mut a: App, l: Launch, r: std.json.Value) needs { Gh, std.sys.Ra
     a.mode = .Terminal
     if a.doc.place(l.pane) is .None { a.kill(started); return }
     a.show_pane(l.pane)
-    if l.zoom && !a.zoomed.contains(l.pane) { a.zoomed.push(l.pane.clone()) }
+    if l.zoom && !a.zoomed.contains(l.tab) {
+        a.zoomed.push(l.tab.clone())
+        a.zoomed_for.push((l.tab.clone(), l.pane.clone()))
+    }
 }
 
 /// The folder a new terminal on a machine starts in: the one the focused program is in, then the space's. Without one

@@ -270,6 +270,13 @@ fn Node.first_pane(n: Node) -> str {
     ""
 }
 
+/// The panes that can be seen, in their order.
+fn Node.in_view(n: Node, mut out: Vec<str>) {
+    if n.hidden { return }
+    if n.is_pane() { out.push(n.id.clone()) }
+    if n.shape == Shape.Stack { if n.shown_child() is .Some(i) { n.kids[i].in_view(mut out) } } else { for k in n.kids { k.in_view(mut out) } }
+}
+
 fn Node.last_pane(n: Node) -> str {
     if n.is_pane() { return n.id.clone() }
     for i in 0..n.kids.len() {
@@ -401,9 +408,11 @@ fn Node.ahead(n: Node, a: str, b: str) -> bool {
 }
 
 fn Node.weigh(mut n: Node, id: str, index: u64, first: f64, second: f64) {
-    if n.id == id && index + 1 < n.kids.len() {
+    if n.id == id && index < n.kids.len() {
+        // A hidden one between them has no room to share.
+        let .Some(k) = n.kids[index + 1..n.kids.len()].find_index({ k => !k.hidden }) else { return }
         n.kids[index].resize(first)
-        n.kids[index + 1].resize(second)
+        n.kids[index + 1 + k].resize(second)
         return
     }
     for k in mut n.kids { k.weigh(id, index, first, second) }

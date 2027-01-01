@@ -120,31 +120,3 @@ fn App.resize_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
     else if code == 'k' || code == terminal.KEY_UP { a.run(.ResizeUp) }
     else if code == 'l' || code == terminal.KEY_RIGHT { a.run(.ResizeRight) }
 }
-
-/// Moves the border beside the focused pane: the one after it, or else the one before it.
-fn App.push_seam(mut a: App, column: bool, by: i64) needs { Gh } {
-    let id = a.pane()
-    let .Some(t) = a.tiles.tiles.find_index({ x => x.id == id }) else { return }
-    let r = a.tiles.tiles[t].rect
-    let near: u16 = if column { r.y } else { r.x }
-    let far: u16 = if column { r.bottom() } else { r.right() }
-    for want in [far, near] {
-        for i in 0..a.tiles.seams.len() {
-            let s = a.tiles.seams[i]
-            let touches = if column { overlap(s.area.x, s.area.w, r.x, r.w) > 0 } else { overlap(s.area.y, s.area.h, r.y, r.h) > 0 }
-            if s.column == column && s.pos == want && touches {
-                let first = s.pos.to_i64() - s.start.to_i64() + by
-                a.set_seam(s.node.clone(), s.index, first, s.len, s.first + s.second)
-                return
-            }
-        }
-    }
-}
-
-fn App.set_seam(mut a: App, node: str, index: u64, first: i64, len: u16, weight: f64) needs { Gh } {
-    let least: i64 = 4
-    if len.to_i64() < least * 2 { return }
-    let cells = std.num.min<i64>(std.num.max<i64>(first, least), len.to_i64() - least)
-    let share = cells.to_f64() / len.to_f64() * weight
-    a.edit(.Weigh { node: node.clone(), index, first: share, second: weight - share })
-}

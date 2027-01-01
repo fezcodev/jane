@@ -37,8 +37,38 @@ def test_zoom(t):
     t.act("z")
     t.gone("┐┌")
     t.see(r"1 Z")
+    # The tab stays zoomed for whichever pane has the focus.
+    t.send("PS1='right> '; clear\r")
+    t.see(r"│right>")
+    t.act("\t")
+    t.see(r"│ready>")
     t.act("z")
     t.see("┐┌")
+
+
+def test_resize_by_keys(t):
+    t.ready()
+    t.act("v")
+    t.see("┐┌")
+    before, _ = t.find("┐┌")
+    t.act("r")
+    t.see(" RESIZE ")
+    t.send("hh")
+    t.until("the border went left", lambda: 8 <= before - t.find("┐┌")[0] <= 11)
+    t.send("l")
+    t.until("and back a step", lambda: 3 <= before - t.find("┐┌")[0] <= 6)
+    t.send("\x1b")
+    t.gone(" RESIZE ")
+    weights = lambda: [k.get("size") for k in t.call("doc.get", name="herdr-app")["value"]["spaces"][0]["tabs"][0]["root"]["children"]]
+    x, _ = t.find("┐┌")
+    was = weights()
+    t.app.mouse(0, x, 10)
+    t.app.mouse(32, x + 10, 10)
+    t.until("the border follows the mouse", lambda: t.find("┐┌")[0] == x + 10)
+    t.wait(.3)
+    same(weights(), was)
+    t.app.mouse(0, x + 10, 10, True)
+    t.until("the layout has it", lambda: weights() != was)
 
 
 def test_tabs(t):

@@ -36,6 +36,8 @@ fn App.laid_out(mut a: App) needs { Gh } {
         a.panes.push(move p)
     }
     a.fix_view()
+    for z in std.mem.take(mut a.zoomed_for) { if a.doc.place(z.1) is .Some(_) { a.zoomed_for.push(z.clone()) } else { a.zoomed.retain { t => t != z.0 } } }
+    if a.zoomed.len() > 0 { a.zoomed.retain { z => a.doc.tab_place(z) is .Some(_) } }
     a.rows_old()
     a.stale = true
     a.dirty = true
@@ -88,8 +90,6 @@ fn App.show_pane(mut a: App, id: str) {
     a.machines.picked = .None
     a.tabs.insert(a.space.clone(), tab.clone())
     if before != id && before != "" { a.last_pane = before }
-    let old = a.focus.get_cloned(tab) ?? ""
-    if old != id { a.zoomed.retain { z => z != old } }
     a.focus.insert(tab, id.clone())
     a.fix_view()
     a.stale = true
@@ -128,9 +128,9 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
     let sizes: Vec<(str, u16, u16)> = []
     for s in a.doc.spaces {
         for t in s.tabs {
-            let focus = a.focus.get_cloned(t.id) ?? ""
-            let zoom = if focus != "" && a.zoomed.contains(focus) { focus } else { "" }
-            let laid = lay_out(t, a.regions.surface, zoom, alternate, a.config.chrome)
+            let zoom = if !a.zoomed.contains(t.id) { "" } else if a.focus.get_cloned(t.id) is .Some(pane) { pane } else { t.root.first_pane() }
+            let moved = a.preview(t)
+            let laid = if moved is .Some(own) { lay_out(own, a.regions.surface, zoom, alternate, a.config.chrome) } else { lay_out(t, a.regions.surface, zoom, alternate, a.config.chrome) }
             for x in laid.tiles { sizes.push((x.term.clone(), x.content.w, x.content.h)) }
             if s.id == a.space && t.id == tab { a.tiles = move laid }
         }
@@ -214,11 +214,10 @@ fn App.step_tab(mut a: App, by: i64) {
 }
 
 fn App.step_pane(mut a: App, by: i64) {
-    let n = a.tiles.tiles.len()
-    let id = a.pane()
-    let .Some(i) = a.tiles.tiles.find_index({ t => t.id == id }) else { return }
-    let to = if by > 0 { (i + 1) % n } else { (i + n - 1) % n }
-    a.show_pane(a.tiles.tiles[to].id.clone())
+    if a.space == "" { return }
+    let all: Vec<str> = []
+    a.doc.spaces[a.space_at].tabs[a.tab_at].root.in_view(mut all)
+    if step(all, a.pane(), by) is .Some(id) { a.show_pane(id) }
 }
 
 fn App.focus_side(mut a: App, side: Side) {
@@ -229,7 +228,7 @@ fn App.focus_side(mut a: App, side: Side) {
 fn App.swap_side(mut a: App, side: Side) needs { Gh } {
     let from = a.pane()
     let next = a.tiles.neighbor(from, side)
-    if next == "" || a.space == "" { return }
+    if next == "" || a.space == "" || a.tiles.zoomed { return }
     a.swap(next)
 }
 

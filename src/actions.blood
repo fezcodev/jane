@@ -41,8 +41,9 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .ClosePane => a.ask_close_pane(a.pane())
         .RenamePane => a.ask_pane_name(a.pane())
         .Zoom => {
-            let id = a.pane()
-            if a.zoomed.contains(id) { a.zoomed.retain { z => z != id } } else { a.zoomed.push(id) }
+            let id = a.tab()
+            if a.zoomed.contains(id) { a.zoomed.retain { z => z != id } } else if id != "" { a.zoomed.push(id) }
+            a.side.reveal_tab = true
             a.stale = true
         }
         .CopyMode => a.start_copy()
@@ -78,10 +79,10 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
             let list = a.agent_order()
             if n < list.len() { a.show_pane(a.model.agents[list[n]].pane.clone()) }
         }
-        .ResizeLeft => a.push_seam(false, -2)
-        .ResizeDown => a.push_seam(true, 1)
-        .ResizeUp => a.push_seam(true, -1)
-        .ResizeRight => a.push_seam(false, 2)
+        .ResizeLeft => a.push_seam(false, false)
+        .ResizeDown => a.push_seam(true, true)
+        .ResizeUp => a.push_seam(true, false)
+        .ResizeRight => a.push_seam(false, true)
         .NavUp => a.step_nav(-1)
         .NavDown => a.step_nav(1)
         .Machines | .ReloadConfig | .NewWorktree | .OpenWorktree | .RemoveWorktree => a.fail_with("jane cannot do this yet")
