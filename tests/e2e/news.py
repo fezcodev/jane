@@ -35,7 +35,9 @@ def with_agents(t, config, *names):
     t.until("a tab for each agent", lambda: len(tabs(t)) == len(names) + 1)
     for a in agents:
         a.is_("working")
-    t.until("they work", lambda: t.app.text().count("· working") >= min(len(names), 5))
+    t.until("they work", lambda: sum((x.get("status") or {}).get("state") == "working" for x in t.call("terminal.list")["terminals"]) == len(names))
+    t.until("jane shows it", lambda: t.app.text().count("· working") >= min(len(names), 5))
+    t.wait(0.3)
     return agents
 
 
@@ -106,7 +108,10 @@ def test_forty_agents_at_once(t):
     t.see(r"typed")
     if time.monotonic() - began > 1:
         raise Failed("a key waited")
-    t.until("a notification for each", lambda: len(shown(t)) >= 40, 15)
+    try:
+        t.until("a notification for each", lambda: len(shown(t)) >= 40, 15)
+    except Failed:
+        raise Failed(f"told {sorted(x.split('|')[-1] for x in t.told())} of {sorted(a.address for a in agents)}")
     t.wait(1.5)
     same((len(shown(t)), len({x.split("|")[-1] for x in shown(t)}), len(sounds(t))), (40, 40, 1))
 
@@ -215,7 +220,9 @@ def test_news_from_while_the_connection_was_gone(t):
     t.gone("connection to hc is gone", 15)
     t.until("the third", lambda: len(shown(t)) == 3)
     t.wait(1.5)
-    same([x.split("|")[-1] for x in shown(t)], [f"jane-{x.address}" for x in (a, b, c)])
+    # Two that come together are shown in any order.
+    told = [x.split("|")[-1] for x in shown(t)]
+    same((sorted(told[:2]), told[2]), ([f"jane-{a.address}", f"jane-{b.address}"], f"jane-{c.address}"))
     same(t.app.raw.count(b"b25jZQ=="), 1)
 
 

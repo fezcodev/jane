@@ -60,7 +60,7 @@ fn chime(attention: bool) -> Vec<u8> {
 const PLAY: str = "(
   play() {
     \"$$@\" & p=$$!
-    (sleep 15; kill $$p) & w=$$!
+    (n=0; while [ $$n -lt 15 ]; do sleep 1; n=$$((n + 1)); done; kill $$p) & w=$$!
     wait $$p; r=$$?
     kill $$w
     [ $$r -eq 0 ] || [ $$r -gt 128 ]
