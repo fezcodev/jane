@@ -76,6 +76,7 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
             a.agent_changed(address, mood)
         }
     }
+    a.moved = true
     a.dirty = true
 }
 

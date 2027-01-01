@@ -248,6 +248,7 @@ fn App.gather(mut a: App) needs { Gh } {
         for s in m.slot.doc.spaces { d.spaces.push(s.clone()) }
     }
     a.doc = move d
+    a.moved = true
     a.laid_out()
 }
 

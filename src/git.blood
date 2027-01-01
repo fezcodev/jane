@@ -122,6 +122,7 @@ fn App.got_git(mut a: App, machine: str, folders: Vec<str>, slow: bool, r: std.j
                 c.read_ns = at
                 if c.git != g {
                     c.git = g.clone()
+                    a.moved = true
                     a.dirty = true
                 }
             } else {

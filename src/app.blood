@@ -58,6 +58,9 @@ struct App {
     mode_told: bool = false
 
     // upkeep.blood
+    /// Something about the terminals or the layout is not as it was at the last tick.
+    moved: bool = true
+    kept_up_ns: u64 = 0
     /// When hc was last asked whether a terminal is still there.
     checked: Map<str, u64> = Map.new()
     /// The tabs of terminals that are about to come.

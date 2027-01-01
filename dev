@@ -52,7 +52,7 @@ case "$what" in
     ;;
   bench) build && python3 tests/bench.py "$@" ;;
   picture) build && python3 tests/picture.py "$@" ;;
-  all) blood check && blood lint && blood test && build && python3 tests/e2e.py && python3 tests/fuzz.py 20 ;;
+  all) blood check && blood lint && blood test && build && python3 tests/e2e.py && python3 tests/fuzz.py 20 && python3 tests/twins.py 15 ;;
   try)
     build
     root="$(tools/core.sh start)"
