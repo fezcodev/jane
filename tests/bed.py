@@ -7,6 +7,7 @@ CORE = HERE + "/tools/core.sh"
 PREFIX = "\x02"
 SSH = """#!/bin/sh
 echo $$ >> "$HOME/dials"
+PATH=${PATH#*/near:}
 n=$(wc -l < "$HOME/dials" | tr -d " ")
 asks=0
 while [ "$1" != -- ]; do [ "$1" != BatchMode=no ] || asks=1; shift; done
@@ -107,7 +108,7 @@ class Bed:
     def remote(self, before="", session="", args=(), env=(), **size):
         """Starts jane with `--remote box`, and a stand-in for ssh that runs the command here. It notes the process id
         of each dial in `dials` and then runs `before`, a piece of shell. There `$n` is 1 for the first dial, and
-        `$asks` is 1 when ssh may ask in the terminal."""
+        `$asks` is 1 when ssh may ask in the terminal. Programs in `near` are found only on this side."""
         self.leave()
         os.makedirs(self.root + "/bin", exist_ok=True)
         if not os.path.exists(self.root + "/bin/herdr-core"):
@@ -117,7 +118,7 @@ class Bed:
         os.chmod(self.root + "/bin/ssh", 0o755)
         jane = os.environ.get("JANE", HERE + "/jane")
         where = ["--remote", "box", *(["--session", session] if session else [])]
-        path = f"PATH={self.root}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        path = f"PATH={self.root}/near:{self.root}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         self.app = Screen([CORE, "run", self.root, "env", path, *env, jane, *where, *args], **{"cols": 120, "rows": 34, **size})
         return self.app
 

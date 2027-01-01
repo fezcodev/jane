@@ -156,6 +156,17 @@ def test_a_stream_that_breaks_is_replaced_by_a_plain_line(t):
     same(packs(t), False)
 
 
+def test_git_is_asked_on_the_other_machine(t):
+    os.makedirs(t.root + "/near")
+    with open(t.root + "/near/git", "w") as f:
+        f.write("#!/bin/sh\necho from-here\n")
+    os.chmod(t.root + "/near/git", 0o755)
+    t.remote()
+    works(t)
+    t.send("git init -q -b over-there work && cd work\r")
+    t.see(r"^   over-there", 15)
+
+
 def test_banners_of_the_far_shell_do_not_matter(t):
     t.remote('echo "Welcome to box"; echo "Last login: never"; echo "a word on errors" >&2')
     works(t)

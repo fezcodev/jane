@@ -29,7 +29,7 @@ fn App.ask_branches(mut a: App) {
         let old = a.branches.get_cloned(f) ?? Branch {}
         if old.asked_ns != 0 && at < old.asked_ns + BRANCH_AGAIN_NS { continue }
         a.branches.insert(f.clone(), Branch { name: old.name, asked_ns: at })
-        a.start(.Branch { folder: f.clone() }, "git", ["-C", f.clone(), "symbolic-ref", "--short", "-q", "HEAD"], 3)
+        a.start_there(.Branch { folder: f.clone() }, "git", ["-C", f.clone(), "symbolic-ref", "--short", "-q", "HEAD"], 3)
     }
 }
 

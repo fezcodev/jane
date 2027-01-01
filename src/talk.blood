@@ -19,6 +19,7 @@ enum Ask {
     Check { address: str }
     Probe
     Upload { step: Sent }
+    Ran { what: Errand }
     Quiet
 }
 
@@ -183,6 +184,7 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
     let r = if v.get_view("result") is .Some(x) { x.to_owned() } else { std.json.Value.Null }
     match what {
         .Quiet => ()
+        .Ran { what } => a.ran(what, r)
         .Probe => { a.pulse.probing = false }
         .Upload { step } => a.uploaded(step, at, why, kind, text_of(r, "path"))
         .Events => {
