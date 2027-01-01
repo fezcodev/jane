@@ -27,6 +27,12 @@ What keeps it fast, and should stay that way:
 
 `App` (`app.blood`) holds everything; the comments in it name the file each part belongs to. Two flags say what is due: `dirty` for a new frame, `stale` for working out again where everything goes (`App.relayout`).
 
+## Settings
+
+- `section.blood` reads one table of the config file and notes what is wrong in it. `config.blood` puts the sections together, all or nothing at the start and one by one on a reload. A setting has the same path in `App.config` as in the file.
+- `writing.blood` is the only one that touches the config while jane runs. A key or a click asks for it (`App.save_setting`, `App.save_theme`, `App.chore`), and the loop does it before the next frame. These are small files on this machine, so they need no thread.
+- `prefs.blood` keeps what jane remembers by itself, in a file for each session.
+
 ## The talk with hc
 
 - `wire.blood`: the connection itself. How it is made is a `Target`. When it breaks, a timer makes a new one.

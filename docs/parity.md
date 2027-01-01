@@ -56,7 +56,8 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `focus_pane_*`, `swap_pane_*`, `cycle_pane_*` | done | Bindable. |
 | `navigate_*` | done | Bindable, without the prefix. |
 | `open_notification_target` | done | Bindable. |
-| `settings`, `machines`, `reload_config` | missing | They have their keys, which say that jane cannot do it yet. |
+| `reload_config` | done | Bindable. |
+| `settings`, `machines` | missing | They have their keys, which say that jane cannot do it yet. |
 | `new_worktree`, `open_worktree`, `remove_worktree` | missing | As above. |
 | `switch_workspace`, `focus_agent`, `resize_pane_*` | done | Bindable, no default, as in Herdr. |
 | `move_tab_previous`, `move_tab_next`, `edit_scrollback`, `clear_pane` | missing | As above. |
@@ -131,7 +132,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 
 ## Config
 
-`~/.config/jane/config.toml`, or `--config FILE`. After a value of the wrong kind the defaults count, as in Herdr. Anything else that makes no sense is told at the start, and the rest counts.
+`~/.config/jane/config.toml`, or `--config FILE`. [config.md](config.md) is the guide. After a value of the wrong kind the defaults count, as in Herdr. Anything else that makes no sense is told at the start, and the rest counts.
 
 | | Status | Notes |
 |---|---|---|
@@ -148,7 +149,10 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `experimental.allow_nested`, cursor settings for CJK input | missing | |
 | `experimental.switch_ascii_input_source_in_prefix` | missing | Possible through C on macOS; nobody has tried. |
 | `[session]`, `[server]`, `[remote]`, `onboarding` | not planned | They belong to `hc`. They are accepted without a complaint. |
-| Reload, preferences kept over a restart | missing | |
+| Reload | done | Section by section: one with a mistake keeps what it had. |
+| First start without a config | done | Copies the one of rodeo, or else of Herdr. |
+| Settings written into the file | part | Comments and order stay. Missing: the window for it. |
+| Kept over a restart | part | What was on the screen, and whether the sidebar is narrow. Missing: its width, sections, order and groups. |
 
 ## Command line
 
@@ -157,6 +161,6 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `jane --socket PATH` | done | |
 | `jane` without arguments opens the default session, `--session NAME` | missing | |
 | `jane --remote HOST` | missing | |
-| `--default-config`, `config check`, `config reset-keys` | missing | |
+| `--default-config`, `config check`, `config reset-keys` | done | |
 | Install script, releases, `jane update` | missing | |
 | Plugins, socket API, layout commands | not planned | `hc` covers programs, Herdr's app covers the layout. |

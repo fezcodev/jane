@@ -129,18 +129,14 @@ fn App.step_nav(mut a: App, by: i64) {
 }
 
 fn App.resize_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
-    let (code, mods) = p.settled()
-    // The keys that start the mode also end it, with or without the prefix.
-    let again = a.config.keys.binds.any({ b => b.act == Act.ResizeMode && b.chord.code == code && b.chord.mods == mods })
-    if code == terminal.KEY_ESCAPE || code == terminal.KEY_ENTER || again {
-        a.mode = .Terminal
-        a.dirty = true
-        return
+    match a.config.resize_step(p) {
+        .Leave => {
+            a.mode = .Terminal
+            a.dirty = true
+        }
+        .Stay { act } => a.run(act)
+        _ => ()
     }
-    if code == 'h' || code == terminal.KEY_LEFT { a.run(.ResizeLeft) }
-    else if code == 'j' || code == terminal.KEY_DOWN { a.run(.ResizeDown) }
-    else if code == 'k' || code == terminal.KEY_UP { a.run(.ResizeUp) }
-    else if code == 'l' || code == terminal.KEY_RIGHT { a.run(.ResizeRight) }
 }
 
 /// Moves the border beside the focused pane: the one after it, or else the one before it.

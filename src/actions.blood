@@ -7,9 +7,9 @@ enum Act {
     NewTab, RenameTab, PreviousTab, NextTab, CloseTab, TabNumber { n: u64 }
     SplitRight, SplitDown, ClosePane, RenamePane, Zoom, CopyMode, FocusLeft, FocusDown, FocusUp, FocusRight
     SwapLeft, SwapDown, SwapUp, SwapRight, CycleNext, CyclePrevious, LastPane, ResizeMode, Sidebar, OpenCard
-    SpaceNumber { n: u64 }, AgentNumber { n: u64 }, ResizeLeft, ResizeDown, ResizeUp, ResizeRight, NavUp, NavDown, Command { n: u64 }
+    SpaceNumber { n: u64 }, AgentNumber { n: u64 }, ResizeLeft, ResizeDown, ResizeUp, ResizeRight, NavUp, NavDown, Command { n: u64 }, ReloadConfig
     // Not built yet.
-    Settings, Machines, ReloadConfig, NewWorktree, OpenWorktree, RemoveWorktree, MoveTabPrevious, MoveTabNext, EditScrollback, ClearPane
+    Settings, Machines, NewWorktree, OpenWorktree, RemoveWorktree, MoveTabPrevious, MoveTabNext, EditScrollback, ClearPane
 }
 
 fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
@@ -71,6 +71,8 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .OpenCard => a.open_card()
         .Sidebar => {
             a.collapsed = !a.collapsed
+            a.prefs.sidebar_collapsed = .Some(a.collapsed)
+            a.save_prefs()
             a.stale = true
         }
         .SpaceNumber(n) => { if n < a.slot.doc.spaces.len() { a.show_space(a.slot.doc.spaces[n].id.clone()) } }
@@ -84,7 +86,8 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .ResizeRight => a.push_seam(false, 2)
         .NavUp => a.step_nav(-1)
         .NavDown => a.step_nav(1)
+        .ReloadConfig => a.chore(.Reload)
         .Command { .. } => a.fail_with("jane cannot run the commands of the config yet")
-        .Settings | .Machines | .ReloadConfig | .NewWorktree | .OpenWorktree | .RemoveWorktree | .MoveTabPrevious | .MoveTabNext | .EditScrollback | .ClearPane => a.fail_with("jane cannot do this yet")
+        .Settings | .Machines | .NewWorktree | .OpenWorktree | .RemoveWorktree | .MoveTabPrevious | .MoveTabNext | .EditScrollback | .ClearPane => a.fail_with("jane cannot do this yet")
     }
 }

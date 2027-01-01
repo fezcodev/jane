@@ -25,23 +25,22 @@ struct Config {
     window_title: WindowTitle
     /// What is wrong in the file, in the words that the user sees.
     problems: Vec<str> = []
+    /// Whether the file is TOML at all.
+    priv readable: bool = true
 }
 
 fn Config.standard() -> Config { Config { theme: ThemeChoice {}.theme("cyan", false), keys: Keymap.standard(), window_title: WindowTitle.read(WINDOW_TITLE) } }
 
-/// Where the file is, unless `--config` names another.
-fn config_path(home: str) -> str needs { std.sys.Env } { "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"}/jane/config.toml" }
-
 /// Reads the file at the start. Without one the defaults count.
 fn Config.load(path: str) -> Config needs { std.sys.Fs } {
-    let text = std.sys.Fs.read(path) catch {
-        std.sys.IoError { kind, .. } => {
+    match config_text(path) {
+        .Ok(text) => Config.read(text)
+        .Err(why) => {
             let c = Config.standard()
-            if kind != std.sys.IoKind.NotFound { c.problems.push("config: cannot read $path; jane uses its defaults") }
-            return c
+            c.problems.push("config: $why; jane uses its defaults")
+            c
         }
     }
-    Config.read(text)
 }
 
 /// The settings in a text. All or nothing: after a value of the wrong kind the defaults count.
@@ -54,34 +53,52 @@ fn Config.read(text: [u8]) -> Config {
     plain
 }
 
+/// Reads a changed text over the settings that count now. A section that cannot be used keeps what it had, and the
+/// problems say so. `.None` when the text as a whole makes no sense; `problems` then say why.
+fn Config.again(mut old: Config, text: [u8]) -> Option<Config> {
+    let (c, _) = old.read_over(text, true)
+    if !c.readable {
+        old.problems = c.problems.clone()
+        old.problems[0].push("; jane keeps its settings")
+        return .None
+    }
+    // What programs were told about images cannot be taken back.
+    if c.images != old.images {
+        c.images = old.images
+        c.problems.push("config: terminal.kitty_graphics counts from the next start of jane")
+    }
+    .Some(move c)
+}
+
 /// Reads a text over these settings. A section with a value of the wrong kind keeps what it had.
 /// `again` is a reload, which also keeps what worked. Also says whether all sections count.
-fn Config.read_over(old: Config, text: [u8], again: bool) -> (Config, bool) {
+priv fn Config.read_over(old: Config, text: [u8], again: bool) -> (Config, bool) {
     let c = old.clone()
     c.problems.clear()
+    c.readable = true
     let v = toml.parse_bytes(without_mark(text)) catch {
         toml.Error { line, msg, .. } => {
             c.problems.push("config line $line: $msg")
+            c.readable = false
             return (c, false)
         }
     }
     let file = Section.of("", v)
     let onboarding = file.maybe_flag("onboarding")
     // Each section is read whole before any of it counts.
-    let broken = file.wrong.clone()
-    let notes: Vec<str> = []
+    let f = Findings { again, wrong: file.wrong.clone() }
 
     let s = file.table("theme")
     let themes = ThemeChoice.read(mut s)
-    if s.counts(mut broken, mut notes) { c.themes = move themes }
+    if f.takes(mut s) { c.themes = move themes }
 
     s = file.table("keys")
     let keys = Keymap.read(mut s)
-    if s.counts(mut broken, mut notes) && !(again && s.weak) { c.keys = move keys }
+    if f.takes(mut s) { c.keys = move keys }
 
     s = file.table("terminal")
     let term = TerminalSettings.read(mut s)
-    if s.counts(mut broken, mut notes) { c.terminal = move term }
+    if f.takes(mut s) { c.terminal = move term }
 
     s = file.table("ui")
     let ui = Ui.read(mut s)
@@ -91,7 +108,7 @@ fn Config.read_over(old: Config, text: [u8], again: bool) -> (Config, bool) {
     s.join(move toast)
     s.join(move sound)
     for name in read_elsewhere() { let _ = s.value(name) }
-    if s.counts(mut broken, mut notes) && !(again && s.weak) {
+    if f.takes(mut s) {
         c.ui = move ui
         c.toasts = toasts
         c.sounds = move sounds
@@ -101,22 +118,22 @@ fn Config.read_over(old: Config, text: [u8], again: bool) -> (Config, bool) {
 
     s = file.table("worktrees")
     let worktrees = WorktreeSettings { directory: s.text("directory", "~/.herdr/worktrees") }
-    if s.counts(mut broken, mut notes) { c.worktrees = move worktrees }
+    if f.takes(mut s) { c.worktrees = move worktrees }
 
     s = file.table("update")
     let update = UpdateSettings { preview: s.choice("channel", ["stable", "preview"], 0) == 1, version_check: s.flag("version_check", true), manifest_check: s.flag("manifest_check", true) }
-    if s.counts(mut broken, mut notes) { c.update = move update }
+    if f.takes(mut s) { c.update = move update }
 
     s = file.table("advanced")
     let most: u64 = 1 << 40
     // The older name counts when the newer one is not there.
     let scrollback = s.number("scrollback_lines", 10_000_000, 0, most)
     let advanced = AdvancedSettings { scrollback_limit_bytes: s.number("scrollback_limit_bytes", scrollback, 0, most) }
-    if s.counts(mut broken, mut notes) { c.advanced = move advanced }
+    if f.takes(mut s) { c.advanced = move advanced }
 
     s = file.table("experimental")
     let experimental = ExperimentalSettings.read(mut s)
-    if s.counts(mut broken, mut notes) { c.experimental = move experimental }
+    if f.takes(mut s) { c.experimental = move experimental }
 
     let core = CoreSettings { onboarding }
     for name in ["session", "server", "remote"] {
@@ -128,29 +145,34 @@ fn Config.read_over(old: Config, text: [u8], again: bool) -> (Config, bool) {
             core.headless_cols = s.number("headless_cols", 120, 0, 65535)
             core.headless_rows = s.number("headless_rows", 40, 0, 65535)
         } else { core.manage_ssh_config = s.flag("manage_ssh_config", true) }
-        let _ = s.counts(mut broken, mut notes)
+        let _ = f.takes(mut s)
     }
     c.core = move core
 
     for e in file.entries {
         if file.asked.contains(e.key) { continue }
         let table = e.value is .Table { .. } | .Array { .. }
-        notes.push(if e.key == "toast" { "config: jane does not know [toast]; did you mean [ui.toast]?" } else if table { "config: jane does not know [${plain_key(e.key)}]" } else { "config: jane does not know ${plain_key(e.key)}" })
+        f.notes.push(if e.key == "toast" { "config: jane does not know [toast]; did you mean [ui.toast]?" } else if table { "config: jane does not know [${plain_key(e.key)}]" } else { "config: jane does not know ${plain_key(e.key)}" })
     }
     c.images = c.terminal.kitty_graphics ?? c.experimental.kitty_graphics ?? true
     c.theme = c.themes.theme(c.ui.accent, false)
-    let whole = broken.len() == 0
-    c.problems = move broken
-    c.problems.append_move(move notes)
+    let whole = f.wrong.len() == 0
+    c.problems = move f.wrong
+    c.problems.append_move(move f.notes)
+    if again && f.kept.len() > 0 { c.problems[0].push("; ${std.text.join(f.kept, " and ")} ${if f.kept.len() == 1 { "stays as it was" } else { "stay as they were" }}") }
     (c, whole)
 }
 
-/// Gives back what was found in a section, and says whether it counts.
-priv fn Section.counts(mut s: Section, mut broken: Vec<str>, mut notes: Vec<str>) -> bool {
+/// What is found while the sections are read, one after the other.
+priv struct Findings { again: bool, wrong: Vec<str> = [], notes: Vec<str> = [], kept: Vec<str> = [] }
+
+/// Notes what is wrong in a section, and says whether it counts.
+priv fn Findings.takes(mut f: Findings, mut s: Section) -> bool {
     s.finish()
-    let good = s.wrong.len() == 0
-    broken.append_cloned(s.wrong)
-    notes.append_cloned(s.notes)
+    let good = s.wrong.len() == 0 && !(f.again && s.weak)
+    if !good { f.kept.push("[${s.at}]") }
+    f.wrong.append_cloned(s.wrong)
+    f.notes.append_cloned(s.notes)
     good
 }
 
@@ -164,6 +186,6 @@ priv fn read_elsewhere() -> Vec<str> {
 }
 
 /// Some editors put a mark at the start of a file that says how it is encoded.
-priv fn without_mark(text: [u8]) -> Vec<u8> {
+fn without_mark(text: [u8]) -> Vec<u8> {
     if text.len() >= 3 && text[0] == 0xef && text[1] == 0xbb && text[2] == 0xbf { text[3..text.len()].to_vec() } else { text.to_vec() }
 }

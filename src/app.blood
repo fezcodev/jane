@@ -12,6 +12,13 @@ struct App {
     /// The same with its links followed, as `hc` reports it.
     real_home: str = ""
 
+    // files.blood, prefs.blood and writing.blood
+    files: Files = Files {}
+    prefs: Prefs = Prefs {}
+    /// What was on the screen last time, until the layout is there.
+    left: Option<View> = .None
+    chores: Vec<Chore> = []
+
     // loop.blood
     /// Bytes for hc and for the host terminal, which the main loop sends.
     out: std.bytes.Bytes

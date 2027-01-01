@@ -7,6 +7,7 @@ KEYS += ["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[5~", "\x1b[6~", "\x1b", "
 KEYS += ["seq 1 300\r", "ls --color /usr\r", "\x1b[200~pasted\ntext\x1b[201~", "clear\r", "exit\r", "less /etc/services\r"]
 KEYS += ["printf '\\033]7501;state=blocked:app=pi\\033\\\\'\r", "printf '\\033]7501;state=working:app=pi\\033\\\\'\r", "printf '\\033[3J'\r"]
 KEYS += ["printf '\\a\\033]9;%3000s\\a\\033]777;notify;x\\a\\033]52;c;eA==\\a\\033]99;i=1:d=0;x\\a'\r", "sleep 2; printf '\\033]9;later\\a'\r"]
+CONFIGS = ['[theme]\nname = "nord"\n', '[theme]\nname = "terminal"\nauto_switch = true\n', '[keys]\nprefix = 1\n[ui]\nsidebar_width = 40\n', "[keys", ""]
 SIZES = [(1, 1), (2, 2), (10, 3), (27, 20), (30, 8), (65, 5), (80, 24), (100, 30), (200, 60)]
 
 
@@ -26,6 +27,10 @@ def main():
             elif r < .95:
                 what = (rng.choice([0, 0, 0, 1, 2, 32, 32, 35, 64, 65]), rng.randrange(app.cols + 5), rng.randrange(app.rows + 3), rng.random() < .4)
                 app.mouse(*what)
+            elif r < .96:
+                # It counts from the next reload on, or the next start.
+                what = rng.choice(CONFIGS)
+                t.config(what)
             else:
                 what = rng.choice(SIZES)
                 app.resize(*what)
