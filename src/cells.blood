@@ -1,0 +1,178 @@
+/// How the cells of a terminal land in the screen grid.
+///
+/// Each row comes out of Ghostty with one call, as packed words, and is taken apart here. Asking for each cell by
+/// itself costs several times as much. The bits are those that `ghostty_type_json` names, and
+/// "the cells are packed as we read them" in `cells_tests.blood` notices when a newer library packs them otherwise.
+namespace jane
+
+const RAW_CODEPOINT: u64 = 0x1f_ffff
+const RAW_STYLE_SHIFT: u64 = 26
+const RAW_WIDE_SHIFT: u64 = 42
+
+/// Room for one row, reused for the next.
+struct Lanes { a: Vec<u64> = [], b: Vec<u64> = [], raw: Vec<u64> = [], text: Vec<u32> = [], inks: Inks = Inks {} }
+
+/// The styles of the row that is being read, by their number in Ghostty. Another row may mean something else by it.
+struct Inks { ids: [u16; 8] = [0; 8], attrs: [u16; 8] = [0; 8], words: [u64; 8] = [0; 8] }
+
+/// The colors that a program changed with OSC 4, 10 and 11. The others are left to the host terminal.
+struct Tint { fg: terminal.Color = .Default, bg: terminal.Color = .Default, palette: Vec<u8> = [], base: Vec<u8> = [] }
+
+fn Tint.of(v: Vt) -> Tint needs { Gh } {
+    let t = Tint { palette: Vec.zeroed_u8(768), base: Vec.zeroed_u8(768) }
+    let rgb: [u8; 3] = [0; 3]
+    if Gh.get_color(v.term, GET_FG, mut rgb) == 0 { t.fg = terminal.rgb(rgb[0], rgb[1], rgb[2]) }
+    if Gh.get_color(v.term, GET_BG, mut rgb) == 0 { t.bg = terminal.rgb(rgb[0], rgb[1], rgb[2]) }
+    let _ = Gh.get_color(v.term, GET_PALETTE, mut t.palette)
+    let _ = Gh.get_color(v.term, GET_PALETTE_DEFAULT, mut t.base)
+    t
+}
+
+fn Tint.slot(t: Tint, i: u8) -> terminal.Color {
+    let at = i.to_u64() * 3
+    let (r, g, b) = (t.palette[at], t.palette[at + 1], t.palette[at + 2])
+    if r != t.base[at] || g != t.base[at + 1] || b != t.base[at + 2] { return terminal.rgb(r, g, b) }
+    if i < 16 { terminal.ansi(i) } else { terminal.palette(i) }
+}
+
+fn Tint.color(t: Tint, c: StyleColor, none: terminal.Color) -> terminal.Color {
+    if c.tag == 1 { t.slot(c.r) } else if c.tag == 2 { terminal.rgb(c.r, c.g, c.b) } else { none }
+}
+
+fn style_bits(s: CellStyle) -> u16 {
+    let f = s.flags
+    let bits: u16 = 0
+    if (f & 1) != 0 { bits |= terminal.ATTR_BOLD.bits }
+    if (f & 2) != 0 { bits |= terminal.ATTR_ITALIC.bits }
+    if (f & 4) != 0 { bits |= terminal.ATTR_DIM.bits }
+    if (f & 8) != 0 { bits |= terminal.ATTR_BLINK.bits }
+    if (f & 16) != 0 { bits |= terminal.ATTR_REVERSE.bits }
+    if (f & 32) != 0 { bits |= terminal.ATTR_HIDDEN.bits }
+    if (f & 64) != 0 { bits |= terminal.ATTR_STRIKE.bits }
+    if (f & 128) != 0 { bits |= terminal.ATTR_OVERLINE.bits }
+    let line = (f >> 8) & 7
+    if line == 3 { bits |= terminal.ATTR_UNDERCURL.bits } else if line != 0 { bits |= terminal.ATTR_UNDERLINE.bits }
+    bits
+}
+
+/// Draws the visible rows into `r` of the grid, from row `skip` on. Selected cells get the colors of `marked`.
+fn Vt.draw(mut v: Vt, mut g: terminal.Grid, r: ui.tokens.Area, mut l: Lanes, marked: terminal.Style, skip: u16) -> VtCursor needs { Gh } {
+    v.look()
+    let _ = Gh.state_u64(v.state, STATE_ROWS, mut v.rows_it)
+    for _i in 0..skip { let _ = Gh.rows_next(v.rows_it) }
+    let tint = Tint.of(v)
+    let blank_b = terminal.pack_cell_b(tint.fg, tint.bg)
+    let marked_b = terminal.pack_cell_b(marked.fg, marked.bg)
+    let selection = GridSelection {}
+    let selecting = Gh.get_selection(v.term, GET_SELECTION, mut selection) == 0
+    let width = r.w.to_u64()
+    let y: u64 = 0
+    while y < r.h.to_u64() && Gh.rows_next(v.rows_it) {
+        v.read_row(mut g, mut l, tint, blank_b, width, (y + skip.to_u64()).to_u32())
+        let chosen = RowSelection {}
+        if selecting && Gh.row_selection(v.rows_it, ROW_SELECTION, mut chosen) == 0 {
+            for x in chosen.from.to_u64()..std.num.min<u64>(chosen.to.to_u64() + 1, l.b.len()) { l.b[x] = marked_b }
+        }
+        let _ = terminal.put_lanes(mut g, r.y.to_u64() + y, r.x.to_u64(), l.a, l.b)
+        y += 1
+    }
+    while y < r.h.to_u64() {
+        terminal.clear_rect(mut g, ui.tokens.Area.new(r.x, r.y + y.to_u16(), r.w, 1), terminal.default_style())
+        y += 1
+    }
+    v.cursor()
+}
+
+priv fn fit(mut v: Vec<u64>, n: u64) {
+    if v.len() > n { v.truncate(n) }
+    while v.len() < n { v.push(0) }
+}
+
+/// Takes the row that the row iterator is at apart into the lanes, `width` cells of it. `y` is its place in the view.
+priv fn Vt.read_row(mut v: Vt, mut g: terminal.Grid, mut l: Lanes, tint: Tint, blank_b: u64, width: u64, y: u32) needs { Gh } {
+    let view = CellsView {}
+    let _ = Gh.row_raw(v.rows_it, ROW_CELLS_RAW, mut view)
+    let n = std.num.min<u64>(view.len, width)
+    fit(mut l.raw, n)
+    fit(mut l.a, width)
+    fit(mut l.b, width)
+    if n > 0 { let _ = Gh.copy_cells(mut l.raw, view.at, n * 8) }
+    l.inks.ids = [0; 8]
+    let styles = false
+    let seen: u64 = 0
+    let plain_a: u64 = terminal.pack_cell_a(0, terminal.Attr { bits: 0 }, 1)
+    let (base_a, attr) = (plain_a, terminal.Attr { bits: 0 })
+    let lane_b = blank_b
+    for x in 0..n {
+        let raw = l.raw[x]
+        if raw == 0 {
+            l.a[x] = terminal.BLANK_A
+            l.b[x] = blank_b
+            continue
+        }
+        let tag = raw & 3
+        let content = raw >> 2
+        if tag >= 2 {
+            let bg = if tag == 2 { tint.slot((content & 255).to_u8()) } else { terminal.rgb((content & 255).to_u8(), ((content >> 8) & 255).to_u8(), ((content >> 16) & 255).to_u8()) }
+            l.a[x] = terminal.BLANK_A
+            l.b[x] = terminal.pack_cell_b(tint.fg, bg)
+            continue
+        }
+        let style = (raw >> RAW_STYLE_SHIFT) & 0xffff
+        if style != seen {
+            seen = style
+            let at = style & 7
+            if style == 0 {
+                attr = terminal.Attr { bits: 0 }
+                lane_b = blank_b
+            } else {
+                if l.inks.ids[at].to_u64() != style {
+                    if !styles {
+                        let _ = Gh.row_cells(v.rows_it, ROW_CELLS, mut v.cells_it)
+                        styles = true
+                    }
+                    let s = CellStyle {}
+                    let _ = Gh.cells_select(v.cells_it, x.to_u16())
+                    let _ = Gh.cells_style(v.cells_it, CELLS_STYLE, mut s)
+                    l.inks.ids[at] = style.to_u16()
+                    l.inks.attrs[at] = style_bits(s)
+                    l.inks.words[at] = terminal.pack_cell_b(tint.color(s.fg, tint.fg), tint.color(s.bg, tint.bg))
+                }
+                attr = terminal.Attr { bits: l.inks.attrs[at] }
+                lane_b = l.inks.words[at]
+            }
+            base_a = terminal.pack_cell_a(0, attr, 1)
+        }
+        let cp = content & RAW_CODEPOINT
+        let wide = (raw >> RAW_WIDE_SHIFT) & 3
+        l.b[x] = lane_b
+        l.a[x] = if wide == 0 && tag == 0 {
+            base_a | (if cp == 0 { ' ' } else { cp })
+        } else if wide == 2 {
+            terminal.pack_cell_a(0, attr, 0)
+        } else if cp == 0 || wide == 3 {
+            base_a | ' '
+        } else {
+            let glyph = if tag == 1 { v.cluster(x.to_u16(), y, mut g, mut l.text, cp.to_u32()) } else { cp.to_u32() }
+            terminal.pack_cell_a(glyph, attr, if wide == 1 { 2u8 } else { 1u8 })
+        }
+    }
+    for x in n..width {
+        l.a[x] = terminal.BLANK_A
+        l.b[x] = blank_b
+    }
+}
+
+/// The glyph of a cell of several code points, such as a flag. The render state was just updated, so the
+/// terminal still has the same cell there.
+priv fn Vt.cluster(v: Vt, x: u16, y: u32, mut g: terminal.Grid, mut text: Vec<u32>, first: u32) -> u32 needs { Gh } {
+    let at = GridRef {}
+    if Gh.grid_ref(v.term, move GridPoint { tag: 1, x, y }, mut at) != 0 { return first }
+    text.clear()
+    for _i in 0..64 { text.push(0) }
+    let n: u64 = 0
+    if Gh.grid_text(at, mut text, mut n) != 0 || n < 2 { return first }
+    let s = ""
+    for i in 0..n { s.push_scalar(text[i]) }
+    terminal.pool_intern(mut g.pool, s)
+}
