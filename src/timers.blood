@@ -7,7 +7,7 @@ namespace jane
 const TICK_NS: u64 = 250_000_000
 
 @derive(Copy, Eq)
-enum Due { Tick, ErrorGone, Redial }
+enum Due { Tick, ErrorGone, NoteGone, BusyShown, CardGone, Redial }
 
 @derive(Copy)
 priv struct Timer { what: Due, at: u64 }
@@ -50,6 +50,9 @@ fn App.due(mut a: App, mut w: Wire, what: Due) needs { Gh, std.sys.Clock, std.sy
             a.error = ""
             a.dirty = true
         }
+        .NoteGone => a.note_gone()
+        .BusyShown => { a.dirty = true }
+        .CardGone => a.card_gone()
         .Redial => { if w.dial(mut a) != "" { a.timers.set(.Redial, now() + REDIAL_NS) } }
     }
 }

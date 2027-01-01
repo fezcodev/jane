@@ -26,6 +26,7 @@ fn App.copy_out(mut a: App) needs { Gh } {
     let text = a.panes[i].vt.selected_text()
     if text.len() == 0 { return }
     a.host_out.push_str(terminal.clip_seq(text.into_str_lossy()))
+    if a.config.toasts.copied { a.note("copied to clipboard") }
 }
 
 fn App.select(mut a: App) needs { Gh } {

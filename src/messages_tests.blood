@@ -1,0 +1,93 @@
+namespace jane
+
+priv fn screen(mut a: App) -> str {
+    let g = terminal.new_grid(a.cols.to_u64(), a.rows.to_u64())
+    a.regions = regions(a.cols, a.rows, a.sidebar_width())
+    a.draw_messages(mut g)
+    let out = ""
+    for y in 0..g.rows { out.push("${line(g, y)}\n") }
+    out
+}
+
+priv fn news(title: str, pane: str) -> Card { Card { title: title.clone(), body: "work · 1", dot: .Red, pane: pane.clone() } }
+
+test "cards come one at a time, and the oldest of too many goes" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let a = App.new(Config.standard(), "/me")
+        a.resized(100, 20, 0, 0)
+        for i in 0..11 { a.card(news("agent $i", "p$i")) }
+        assert screen(mut a).contains("│● agent 0   │")
+        assert screen(mut a).contains("│  work · 1  │")
+        assert !screen(mut a).contains("agent 1")
+        // Of the ten that waited, the last eight are left.
+        a.card_gone()
+        assert screen(mut a).contains("agent 3")
+        // Newer news about a pane takes the place of the old.
+        a.drop_cards("p3")
+        assert screen(mut a).contains("agent 4")
+        a.drop_cards("p5")
+        assert (a.take_card() ?? "none") == "p4"
+        assert screen(mut a).contains("agent 6")
+        // One that cannot wait covers it for a while.
+        a.card(Card { title: "reconnected", dot: .Yellow, first: true })
+        assert screen(mut a).starts_with("${" ".repeat(83)}┌")
+        assert (a.take_card() ?? "none") == ""
+        assert screen(mut a).contains("agent 6")
+        for _i in 0..5 { a.card_gone() }
+        assert screen(mut a).trim() == ""
+        assert a.take_card() is .None
+        a.free()
+    }
+}
+
+test "lasting lines move the card, and a narrow window gets one line" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let a = App.new(Config.standard(), "/me")
+        a.config.toasts.corner = .TopLeft
+        a.resized(100, 20, 0, 0)
+        a.card(news("pi needs attention", "p"))
+        a.banner(.Line { tint: .Yellow }, "box · reconnecting")
+        a.banner(.Config, "config line 3: what?")
+        let lines = screen(mut a).lines()
+        assert lines[0].ends_with("config line 3: what?")
+        assert lines[1].ends_with("box · reconnecting")
+        assert lines[2].starts_with("┌──")
+        assert a.messages.areas.len() == 3
+        a.banner(.Line { tint: .Green }, "")
+        assert screen(mut a).lines()[1].starts_with("┌──")
+        a.resized(40, 10, 0, 0)
+        assert screen(mut a).lines()[8] == " ● pi needs attention · work · 1"
+        assert a.on_card(3, 8) && !a.on_card(3, 7)
+        for size in [(1u16, 1u16), (2, 2), (3, 1), (70, 1), (70, 2), (66, 3)] {
+            a.note("copied to clipboard")
+            a.resized(size.0, size.1, 0, 0)
+            let _ = screen(mut a)
+        }
+        a.free()
+    }
+}
+
+test "a note of something that takes long comes late, and a short one covers it" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let a = App.new(Config.standard(), "/me")
+        a.resized(100, 20, 0, 0)
+        a.messages.busy = "uploading the image"
+        a.messages.busy_from = now() + BUSY_NS
+        assert screen(mut a).trim() == ""
+        a.messages.busy_from = 1
+        assert screen(mut a).contains("● uploading the image")
+        a.note("copied to clipboard")
+        assert screen(mut a).contains("● copied to clipboard")
+        assert !screen(mut a).contains("uploading")
+        a.note_gone()
+        assert screen(mut a).contains("uploading")
+        a.free()
+    }
+}
+
+test "text from outside cannot do anything to the terminal" {
+    assert clean("a\u{1b}]0;x\u{7}b\nc\u{9b}31m", 80) == "ab c"
+    assert clean("漢字漢字", 3) == "漢字漢"
+    let long = "é".repeat(5000)
+    assert clean(long, 240).len() == 480
+}
