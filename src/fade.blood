@@ -1,0 +1,103 @@
+/// The last screen, faded, while hc is out of reach.
+namespace jane
+
+priv const FULL_BLOCK: u32 = 0x2588
+priv const DARK_SHADE: u32 = 0x2593
+
+/// What the host paints where a program names no color, as far as it told.
+@derive(Copy)
+struct Ground { ink: terminal.Color = .Default, back: terminal.Color = .Default }
+
+/// Brings a cell half way to the host's background. A terminal does that to the text of a DIM cell, but leaves the
+/// cell's own background as it is, and paints a full block as one. `text` tells a program's cells from lines.
+fn faded(a: u64, b: u64, text: bool, host: Ground) -> (u64, u64) {
+    let (fg, bg, attr, glyph) = (terminal.unpack_fg(b), terminal.unpack_bg(b), terminal.unpack_attr(a), terminal.unpack_glyph(a))
+    let inverse = terminal.attr_has(attr, terminal.ATTR_REVERSE)
+    let block = glyph == FULL_BLOCK
+    let dim = terminal.attr_with(attr, terminal.ATTR_DIM)
+    if bg == terminal.Color.Default && !inverse && !block {
+        // Gray text is as faint as the rest gets, and fainter it could not be read.
+        let gray = text && (fg == terminal.ansi(8) || fg == terminal.palette(8))
+        return (with_attr(a, if gray { terminal.attr_without(attr, terminal.ATTR_DIM) } else { dim }), b)
+    }
+    let (ink, fill) = (in_rgb(fg, host.ink), in_rgb(bg, host.back))
+    if inverse { std.mem.swap(mut ink, mut fill) }
+    if block { fill = ink }
+    let plain = terminal.attr_without(dim, terminal.ATTR_REVERSE)
+    if fill is .Rgb { .. } && host.back is .Rgb { .. } {
+        if ink is .Rgb { .. } {
+            return (with_attr(a, terminal.attr_without(plain, terminal.ATTR_DIM)), terminal.pack_cell_b(half(ink, host.back), half(fill, host.back)))
+        }
+        return (with_attr(a, plain), terminal.pack_cell_b(ink, half(fill, host.back)))
+    }
+    if fill is .Rgb { .. } || fill is .Default { return (with_attr(a, dim), b) }
+    // One of the host's 16 colors, which jane does not know: the text takes the color.
+    if block { return (terminal.pack_cell_a_flags(DARK_SHADE, plain, terminal.unpack_width(a), terminal.unpack_flags(a)), terminal.pack_cell_b(fill, .Default)) }
+    (with_attr(a, plain), terminal.pack_cell_b(if is_colorful(fill) { fill } else if is_colorful(ink) { ink } else { .Default }, .Default))
+}
+
+priv fn with_attr(a: u64, attr: terminal.Attr) -> u64 { terminal.pack_cell_a_flags(terminal.unpack_glyph(a), attr, terminal.unpack_width(a), terminal.unpack_flags(a)) }
+
+priv fn mid(x: u8, y: u8) -> u8 { ((x.to_u16() + y.to_u16() + 1) / 2).to_u8() }
+
+priv fn half(a: terminal.Color, b: terminal.Color) -> terminal.Color {
+    if a is .Rgb { r: r1, g: g1, b: b1 } && b is .Rgb { r: r2, g: g2, b: b2 } {
+        return terminal.rgb(mid(r1, r2), mid(g1, g2), mid(b1, b2))
+    }
+    a
+}
+
+/// `color` in RGB, but for the host's 16 colors.
+priv fn in_rgb(color: terminal.Color, default: terminal.Color) -> terminal.Color {
+    match color {
+        .Default => default
+        .Ansi { .. } | .Rgb { .. } => color
+        .Palette { idx } => {
+            if idx < 16 { return color }
+            if idx >= 232 { let gray = 8 + 10 * (idx - 232); return terminal.rgb(gray, gray, gray) }
+            let i = idx - 16
+            terminal.rgb(level(i / 36), level(i / 6 % 6), level(i % 6))
+        }
+    }
+}
+
+priv fn level(n: u8) -> u8 { if n == 0 { 0 } else { 55 + 40 * n } }
+
+/// Whether text in one of the host's 16 colors shows on a dark and on a light background.
+priv fn is_colorful(c: terminal.Color) -> bool { !(c is .Default | .Rgb { .. }) && c != terminal.ansi(0) && c != terminal.ansi(7) && c != terminal.ansi(8) && c != terminal.ansi(15) && !(c is .Palette { idx: 0 | 7 | 8 | 15 }) }
+
+/// Fades the panes that still show the screen of a line that is gone. What the user selects stays clear.
+fn App.fade(mut a: App, mut g: terminal.Grid) {
+    if !a.keeps_screen() { return }
+    let look = a.config.theme.badge(a.config.theme.accent)
+    let clear = terminal.pack_cell_b(look.fg, look.bg)
+    let host = Ground { ink: read_color(a.fg) ?? terminal.Color.Default, back: read_color(a.bg) ?? terminal.Color.Default }
+    let s = a.regions.surface
+    let (from, to) = (s.x.to_u64(), std.num.min<u64>(s.right().to_u64(), g.cols))
+    if from >= to { return }
+    let (one, two): (Vec<u64>, Vec<u64>) = ([], [])
+    for y in s.y..s.bottom() {
+        if y.to_u64() >= g.rows { break }
+        let base = y.to_u64() * g.cols
+        one.clear()
+        two.clear()
+        for x in from..to {
+            let (p, q) = (g.next_a[base + x], g.next_b[base + x])
+            let (fresh, text) = a.shows_fresh(x.to_u16(), y)
+            let now = if fresh || q == clear { (p, q) } else { faded(p, q, text, host) }
+            one.push(now.0)
+            two.push(now.1)
+        }
+        let _ = terminal.put_lanes(mut g, y.to_u64(), from, one, two)
+    }
+}
+
+/// Whether a cell belongs to a pane with a fresh screen, and whether it shows a program.
+priv fn App.shows_fresh(a: App, x: u16, y: u16) -> (bool, bool) {
+    for t in a.tiles.tiles {
+        if !t.rect.has(x, y) { continue }
+        let stale = !a.online || (a.pane_at(t.term) is .Some(i) && a.panes[i].waits())
+        return (!stale, t.content.has(x, y))
+    }
+    (false, false)
+}

@@ -15,9 +15,9 @@ def test_quit_leaves_the_terminals_running(t):
 def test_the_core_goes_away_and_comes_back(t):
     t.ready()
     t.hc("server", "stop")
-    t.see("connection to hc is gone", 10)
+    t.see("reconnecting", 10)
     t.core("start", t.root)
-    t.gone("connection to hc is gone", 15)
+    t.gone("reconnecting", 15)
     t.act("c")
     t.see(r"^.{26}.*[$#%]$")
 

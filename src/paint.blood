@@ -1,0 +1,143 @@
+/// How a new screen takes the place of an old one without a blank or half a screen in between: after a lost line, or
+/// when the history of a pane was loaded.
+namespace jane
+
+/// hc ends every first paint with the terminal's win32 input mode, on or off, and puts nothing that looks like it
+/// before.
+priv const PAINT_END: str = "\u{1b}[?9001"
+
+/// Finds where a first paint ends in a stream, however that is cut.
+struct Paint { whole: bool = false, priv tail: Vec<u8> = [] }
+
+fn Paint.feed(mut p: Paint, data: [u8]) {
+    if p.whole { return }
+    p.tail.push_bytes(data)
+    let (n, mark) = (p.tail.len(), std.bytes.of_str(PAINT_END))
+    let at: u64 = 0
+    loop {
+        at = std.bytes.find(p.tail, at, n, mark)
+        if at + mark.len() >= n { break }
+        if p.tail[at + mark.len()] is 'h' | 'l' {
+            p.whole = true
+            p.tail.clear()
+            return
+        }
+        at += 1
+    }
+    if n > mark.len() { p.tail = p.tail[n - mark.len()..n].to_vec() }
+}
+
+/// The line is gone: the pane keeps its screen, and what was not sent yet is dropped.
+fn Pane.go_offline(mut p: Pane) needs { Gh } {
+    if p.link != Link.Ended { p.link = .Idle }
+    p.channel = 0
+    p.load_channel = 0
+    p.load_serial = 0
+    p.led = 0
+    p.focus = 0
+    p.queued.clear()
+    p.next.free()
+    p.load.free()
+    if p.synced_ns > 0 { p.vt.set_mode(MODE_SYNC, false) }
+    p.synced_ns = 0
+    p.stale = p.vt.is_open() && p.link != Link.Ended
+}
+
+/// Starts over with an empty terminal for a new attach. An old screen in view stays until the new one is whole.
+fn Pane.renew(mut p: Pane, move fresh: Vt) needs { Gh } {
+    p.paint = Paint {}
+    if p.stale && p.shown {
+        p.next.become(move fresh)
+        return
+    }
+    p.next.free()
+    p.vt.become(move fresh)
+    p.stale = false
+    p.alternate = false
+}
+
+/// Whether the new screen is there and only waits to be shown.
+fn Pane.is_painted(p: Pane) -> bool { p.next.is_open() && p.paint.whole }
+
+/// Puts whole new screens in place, at the rows that the old ones showed. A selection, copy mode or a drag holds rows
+/// of the terminal it began in, so its pane waits until that ends.
+fn App.take_screens(mut a: App) needs { Gh } {
+    let dragging = !(a.drag is .None)
+    for i in 0..a.panes.len() {
+        let loaded = a.panes[i].load_paint.whole && a.panes[i].load_channel != 0 && a.panes[i].link == Link.Attached
+        if !loaded && !a.panes[i].is_painted() { continue }
+        if dragging || a.picked.address == a.panes[i].address { continue }
+        if a.panes[i].is_painted() {
+            let fresh = std.mem.replace(mut a.panes[i].next, Vt.none())
+            fresh.scroll_as(a.panes[i].vt)
+            a.panes[i].vt.become(move fresh)
+            a.panes[i].stale = false
+            a.panes[i].synced_ns = if a.panes[i].vt.mode(MODE_SYNC) { now() } else { 0 }
+            a.panes[i].alternate = a.panes[i].vt.alternate()
+            a.stale = true
+            a.dirty = true
+        } else { a.take_history(i) }
+    }
+}
+
+priv fn App.take_history(mut a: App, i: u64) needs { Gh } {
+    let (old, owed) = (a.panes[i].channel, a.panes[i].owed)
+    if old != 0 {
+        if owed > 0 { a.credit(old, owed) }
+        a.frame(old, KIND_CLOSE, b"")
+    }
+    let fresh = std.mem.replace(mut a.panes[i].load, Vt.none())
+    fresh.scroll_as(a.panes[i].vt)
+    a.panes[i].vt.become(move fresh)
+    a.panes[i].channel = a.panes[i].load_channel
+    a.panes[i].serial = a.panes[i].load_serial
+    a.panes[i].owed = a.panes[i].load_owed
+    a.panes[i].load_channel = 0
+    a.panes[i].load_serial = 0
+    a.panes[i].load_owed = 0
+    a.panes[i].load_paint = Paint {}
+    let late = a.panes[i].twice.swap(now())
+    a.pass_on(a.panes[i].address.clone(), late)
+    a.panes[i].led = 0
+    a.panes[i].focus = 0
+    a.stale = true
+    a.dirty = true
+}
+
+/// The text of some rows, counted from the oldest: one line each, without what follows their last text. Empty rows
+/// at the end have no line.
+fn Vt.lines(v: Vt, from: u64, to: u64) -> Vec<str> needs { Gh } {
+    if v.term == 0 || to <= from { return [] }
+    let what = GridSelection {}
+    if Gh.grid_ref(v.term, move GridPoint { tag: 2, x: 0, y: from.to_u32() }, mut what.start) != 0 { return [] }
+    if Gh.grid_ref(v.term, move GridPoint { tag: 2, x: v.cols - 1, y: (to - 1).to_u32() }, mut what.end) != 0 { return [] }
+    let text = v.text_of(what, false)
+    let out: Vec<str> = []
+    for l in text.into_str_lossy().split("\n") { out.push(l.trim_end().clone()) }
+    while out.len() > 0 && out[out.len() - 1] == "" { out.truncate(out.len() - 1) }
+    out
+}
+
+/// Scrolls to the rows that `old` shows, a terminal with an earlier copy of the same text: more can have been
+/// printed since. As far from the end as `old`, when they are not found.
+fn Vt.scroll_as(v: Vt, old: Vt) needs { Gh } {
+    let was = old.bar()
+    let up = if was.most() > was.offset { was.most() - was.offset } else { 0 }
+    if up == 0 { return }
+    // Only rows that scrolled out of the screen: a program can redraw the others.
+    let seen = old.lines(was.offset, was.offset + std.num.min<u64>(up, old.rows.to_u64()))
+    let bar = v.bar()
+    let highest = if bar.total > v.rows.to_u64() + up { bar.total - v.rows.to_u64() - up } else { 0 }
+    let rows = v.lines(0, bar.total)
+    if seen.len() > 0 {
+        let at = std.num.min<u64>(highest + seen.len(), rows.len())
+        while at >= seen.len() {
+            if rows[at - seen.len()..at] == seen {
+                v.to_row(at - seen.len())
+                return
+            }
+            at -= 1
+        }
+    }
+    v.to_row(highest)
+}
