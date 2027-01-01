@@ -1,0 +1,55 @@
+namespace jane
+
+/// Runs what ssh would run, with a stand-in for hc whose script is `hc`.
+priv fn far_side(hc: str, session: str, packed: bool) -> std.sys.Output needs { std.sys.Env, std.sys.Process } {
+    let root = "/tmp/jane-test-far-${std.perf.now_ns()}"
+    let put = std.sys.shell_command("mkdir -p $root/bin && cat > $root/bin/herdr-core <<'END' && chmod +x $root/bin/herdr-core\n#!/bin/sh\n$hc\nEND\nunset HC_SESSION; export PATH=$root/bin:$$PATH; ${remote_command(session, packed)}; s=$$?; rm -rf $root; exit $$s")
+    std.sys.Process.run_status(put) ?? std.sys.Output { status: .Unknown, stdout: "", stderr: "", timed_out: false }
+}
+
+test "a target is one word and no option" {
+    assert bad_target("box") == "" && bad_target("me@box.example") == ""
+    for t in ["", "-oProxyCommand=evil", "two words", "two\nlines", "a\tb"] { assert bad_target(t) != "" }
+}
+
+test "every remote and session has its own name for preferences" {
+    assert remote_name("box", "") == "remote-box"
+    assert remote_name("box", "default") == "remote-box"
+    assert remote_name("me@box", "my work") == "remote-me_box-my_work"
+    assert remote_name("..", "/") == "remote-remote-_"
+}
+
+test "the far side gets the session as it is, and says its process id" {
+    provide { std.sys.Host } { for session in ["work", "my work", "a'b", "$$(echo nope);echo pwn", ""] {
+        for packed in [false, true] {
+            let out = far_side("printf '%s|%s|%s' \"$$HC_SESSION\" \"$$*\" \"$$$$\"", session, packed)
+            assert out.status == std.sys.Exit.Code { code: 0 }
+            let pid = says_bridge("Welcome!\r\n${out.stderr}")
+            assert pid > 1
+            if !packed { assert out.stdout == "$session|connect|$pid" }
+        }
+    } }
+}
+
+test "a machine without hc says so" {
+    provide { std.sys.Host } {
+    let gone = std.sys.shell_command("HOME=/nowhere PATH=/usr/bin:/bin; ${remote_command("", true)}")
+    let .Ok(out) = (try std.sys.Process.run_status(gone)) else { assert false; return }
+    assert out.status == std.sys.Exit.Code { code: 127 }
+    assert trouble("box", 127, out.stderr).0 == Trouble.Missing
+    }
+}
+
+test "errors of ssh say what to do" {
+    assert trouble("box", 255, "me@box: Permission denied (publickey).\n") == (Trouble.Login, "cannot log in to box: me@box: Permission denied (publickey).")
+    assert trouble("box", 255, "Host key verification failed.\r\n").0 == Trouble.Login
+    assert trouble("box", 255, "jane bridge 12\nssh: connect to host box port 22: Operation timed out\n\n") == (Trouble.Line, "cannot reach box: ssh: connect to host box port 22: Operation timed out")
+    assert trouble("box", 1, "") == (Trouble.Line, "cannot reach box: the connection closed")
+}
+
+test "ssh asks only when it may" {
+    let quiet = ssh_command("", "box", "run", false)
+    assert quiet[0] == "ssh" && quiet.contains("BatchMode=yes") && quiet[quiet.len() - 3] == "--"
+    assert ssh_command("", "box", "run", true).contains("BatchMode=no")
+    assert ssh_command("fake", "box", "run", false).len() == 3
+}

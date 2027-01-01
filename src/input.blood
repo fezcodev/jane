@@ -28,6 +28,10 @@ fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
     }
     // Shift, ctrl and such on their own.
     if p.code >= 57441 && p.code <= 57454 { return }
+    if a.away.paused && a.mode == Mode.Terminal && !a.covered() && (p.code == 'r' || p.code == terminal.KEY_ENTER) && p.mods == 0 {
+        a.away.again = true
+        return
+    }
     if a.error != "" {
         a.error = ""
         a.dirty = true
@@ -65,8 +69,10 @@ fn App.forward(mut a: App, p: Press) needs { Gh } {
     if !a.panes[i].vt.is_open() { return }
     let bytes = a.keys.encode(a.panes[i].vt, p)
     if bytes.len() == 0 { return }
+    a.pulse.typed = now()
+    if p.kind != terminal.KEY_RELEASE && a.picked.address != "" { a.unpick() }
+    if a.drops(i) { return }
     if p.kind != terminal.KEY_RELEASE {
-        if a.picked.address != "" { a.unpick() }
         if a.panes[i].vt.scrolled_back() {
             a.panes[i].vt.to_bottom()
             a.dirty = true
@@ -85,9 +91,15 @@ fn App.paste(mut a: App, text: [u8]) needs { Gh, std.sys.Random } {
         return
     }
     if a.mode != Mode.Terminal && a.mode != Mode.Prefix { return }
-    let address = a.focused()
+    a.paste_into(a.focused(), text)
+}
+
+/// Pastes text into a terminal as its program wants it.
+fn App.paste_into(mut a: App, address: str, text: [u8]) needs { Gh } {
     let .Some(i) = a.pane_at(address) else { return }
     if !a.panes[i].vt.is_open() { return }
+    a.pulse.typed = now()
+    if a.drops(i) { return }
     let bytes = a.panes[i].vt.paste(text)
     a.panes[i].vt.to_bottom()
     a.dirty = true
