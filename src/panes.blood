@@ -130,6 +130,7 @@ fn App.load_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
         a.frame(old, KIND_CLOSE, b"")
     }
     a.panes[i].vt.become(std.mem.replace(mut a.panes[i].load, Vt.none()))
+    a.loosen(i)
     a.panes[i].channel = a.panes[i].load_channel
     a.panes[i].serial = a.panes[i].load_serial
     a.panes[i].owed = a.panes[i].load_owed

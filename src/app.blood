@@ -61,7 +61,7 @@ struct App {
     bg: str = ""
 
     // upkeep.blood
-    /// The last time anything came in, and the pane whose scrollback gets packed first the next time.
+    /// The last time that a terminal or the layout changed, and the pane whose scrollback gets packed first the next time.
     stirred_ns: u64 = 0
     pack_at: u64 = 0
     packing: bool = false

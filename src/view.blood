@@ -135,6 +135,7 @@ fn App.sidebar_width(a: App) -> u16 { if a.collapsed { COMPACT } else if a.cols 
 /// Works out where everything goes, tells hc the new sizes, and attaches what is not attached yet.
 fn App.relayout(mut a: App) needs { Gh, Hooks } {
     a.stale = false
+    a.stirred()
     a.regions = regions(a.cols, a.rows, a.sidebar_width())
     let alternate: Vec<str> = []
     for p in a.panes { if p.alternate { alternate.push(p.address.clone()) } }

@@ -72,7 +72,7 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         for j in std.mem.take(mut a.jobs.todo) { let _ = todo.send(j.clone()) }
         let ok = w.send(mut a.out)
         // Wait for the host, hc, a job, or the next thing that is due.
-        let until = a.timers.next(now() + TICK_NS)
+        let until = a.timers.next(now() + LONG_TICK_NS)
         if held > 0 { until = std.num.min<u64>(until, held) }
         if what != Draw.Nothing { until = std.num.min<u64>(until, due) }
         if a.out.len() > 0 { until = std.num.min<u64>(until, now() + 2_000_000) }
@@ -81,7 +81,6 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         let t = now()
         let ready: i32 = if ok { wake.wait_host(mut h, w.raw(), if until > t { (until - t).to_i64() } else { 0 }) } else { 0 }
         if ready < 0 { break }
-        if ready != 0 { a.stirred() }
         if (ready & terminal.WAIT_RESIZE) != 0 {
             let s = h.size()
             u.fit(s.ws_col, s.ws_row)

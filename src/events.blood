@@ -64,6 +64,7 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
         // Agents turn a spinner in their title many times a second. Only the windows show titles.
         if kind == "title" && !a.covered() || a.terms[i] == before { return }
     }
+    a.stirred()
     a.dirty = true
 }
 

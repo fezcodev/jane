@@ -3,7 +3,7 @@ namespace jane
 
 const ADOPT_AFTER_MS: u64 = 2000
 
-/// Something came in, so there may be something to do.
+/// A terminal or the layout changed, so there may be something to do soon.
 fn App.stirred(mut a: App) {
     let at = now()
     if at > a.stirred_ns + LONG_TICK_NS { a.timers.set(.Tick, at + TICK_NS) }
@@ -13,7 +13,7 @@ fn App.stirred(mut a: App) {
 /// How long after new text its scrollback gets packed, and how long that may hold up everything else.
 const PACK_AFTER_NS: u64 = 1_000_000_000
 const PACK_NS: u64 = 2_000_000
-const PACK_AGAIN_NS: u64 = 25_000_000
+const PACK_AGAIN_NS: u64 = 250_000_000
 
 /// The scrollback of a pane may have pages to pack: new ones, or some that were read again.
 fn App.loosen(mut a: App, i: u64) {
