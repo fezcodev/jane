@@ -2,8 +2,8 @@
 namespace jane
 
 /// A terminal that hc was asked for. Its pane is in the layout already, with a name in place of the address, and keeps
-/// what is typed for it. Nothing of that is written before hc gives the address.
-struct Launch { machine: str, space: str, tab: str, pane: str, waiting: str }
+/// what is typed for it. Nothing of that is written before hc gives the address. `from` is the pane before it.
+struct Launch { machine: str, space: str, tab: str, pane: str, waiting: str, from: str = "" }
 
 fn is_pending(address: str) -> bool { address.contains("pending:") }
 
@@ -12,6 +12,7 @@ priv fn App.launch(mut a: App, folder: str, move l: Launch, move e: Edit) needs 
     let why = a.try_edit(move e)
     if why != "" { a.fail_with(why); return }
     a.mode = .Terminal
+    l.from = a.pane()
     a.show_pane(l.pane)
     let (cols, rows) = a.room_of(l.pane)
     let labels = "{\"herdr.space\":${quote(bare(l.machine, l.space))},\"herdr.tab\":${quote(bare(l.machine, l.tab))},\"herdr.seen\":\"0\"}"
@@ -35,8 +36,14 @@ fn App.launched(mut a: App, l: Launch, why: str, r: std.json.Value) needs { Gh }
     if a.launching.find_index({ t => t == l.tab }) is .Some(i) { let _ = a.launching.try_remove(i) }
     let term = if why != "" { "" } else { qualified(l.machine, bare(l.machine, text_of(r, "address"))) }
     if a.pane_at(l.waiting) is .Some(i) && term != "" { a.panes[i].address = term.clone() }
+    let here = a.pane() == l.pane
     a.settle(l.machine, l.waiting, term)
-    if term == "" { a.fail_with("cannot start a shell: $why"); return }
+    if term == "" {
+        // What is typed next is not for a neighbor.
+        if here { a.show_pane(l.from) }
+        a.fail_with("cannot start a shell: $why")
+        return
+    }
     // Somebody closed the pane, or what it was to split, while it was waiting.
     if a.machine_at(l.machine) is .Some(i) && a.machines.list[i].slot.doc.pane_of(term) == "" { a.kill(term) }
 }
