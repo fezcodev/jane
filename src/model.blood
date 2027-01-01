@@ -228,7 +228,7 @@ fn App.list_spaces(a: App, flat: bool) -> Vec<SpaceLine> {
             }
         }
         for n in first..out.len() {
-            out[n].size.h = a.space_height(a.model.spaces[out[n].space], out[n].label, out[n].mood, out[n].indented)
+            out[n].size.h = a.space_height(a.model.spaces[out[n].space], out[n])
             if n + 1 < out.len() && !out[n + 1].indented { out[n].size.gap = a.config.chrome.space_gap }
         }
     }

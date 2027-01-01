@@ -7,6 +7,7 @@ const LOGO_STEP_NS: u64 = 60_000_000
 @derive(Copy, Eq)
 enum Play { Rest, Write { step: u64 }, Shine { step: u64 } }
 
+@derive(Copy)
 struct Logo { play: Play = .Rest }
 
 /// The looks of the letters at this moment: 0 is hidden, 1 dim, 2 as always, 3 bright.

@@ -129,7 +129,7 @@ priv fn App.paint_space(a: App, mut p: Picture, row: Box4, i: u64, dragged: str,
     if bg is .Some(c) { p.stand(inner, c) }
     let away = r.stale || a.is_offline(r.machine)
     if away { p.fade(.Some(look.overlay0)) }
-    let lines = a.space_lines(r, l.label, l.mood, l.indented, shown, shown || held)
+    let lines = a.space_lines(r, l, shown, shown || held)
     let quiet = ink(look.overlay0)
     for n in 0..lines.len() {
         let y = inner.y + n.to_u16()

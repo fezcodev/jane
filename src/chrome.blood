@@ -99,7 +99,7 @@ priv fn number_of(v: toml.Value) -> Option<f64> {
 
 /// The number that a text is, if it is one.
 priv fn number_in(text: str) -> Option<f64> {
-    let n = std.num.parse_f64(text) catch { _ => return .None }
+    let n = std.num.parse_f64(text) catch { std.Malformed { .. } => return .None }
     if n - n == 0.0 { .Some(n) } else { .None }
 }
 

@@ -78,23 +78,23 @@ fn App.glyph(a: App, m: Mood) -> str { if !a.config.chrome.symbols && m is .Bloc
 priv fn Mood.word_of_space(m: Mood) -> str { if m is .None | .Unknown { "unknown" } else { m.word() } }
 
 /// What a token of a workspace says, or nothing.
-priv fn SpaceRow.says(r: SpaceRow, t: Token, label: str, mood: Mood, indented: bool) -> str {
+priv fn SpaceRow.says(r: SpaceRow, t: Token, l: SpaceLine) -> str {
     match t {
         .Icon => "●"
-        .State => mood.word_of_space()
-        .Workspace => label.clone()
-        .Branch => { if indented { "" } else { r.branch.clone() } }
-        .Git => { if indented || r.ahead + r.behind == 0 { "" } else { "↑" } }
+        .State => l.mood.word_of_space()
+        .Workspace => l.label.clone()
+        .Branch => { if l.indented { "" } else { r.branch.clone() } }
+        .Git => { if l.indented || r.ahead + r.behind == 0 { "" } else { "↑" } }
         _ => ""
     }
 }
 
 /// How many lines a workspace takes. A line on which no token says anything is left out.
-fn App.space_height(a: App, r: SpaceRow, label: str, mood: Mood, indented: bool) -> u16 {
+fn App.space_height(a: App, r: SpaceRow, l: SpaceLine) -> u16 {
     let out: u16 = 0
     for row in a.config.chrome.space_rows {
         for x in row {
-            let text = r.says(x.token, label, mood, indented)
+            let text = r.says(x.token, l)
             if text != "" && x.look_for(text) is .Some(_) {
                 out += 1
                 break
@@ -104,18 +104,18 @@ fn App.space_height(a: App, r: SpaceRow, label: str, mood: Mood, indented: bool)
     out
 }
 
-fn App.space_lines(a: App, r: SpaceRow, label: str, mood: Mood, indented: bool, here: bool, high: bool) -> Vec<Vec<Span>> {
+fn App.space_lines(a: App, r: SpaceRow, l: SpaceLine, here: bool, high: bool) -> Vec<Vec<Span>> {
     let look = a.config.theme
     let out: Vec<Vec<Span>> = []
     for row in a.config.chrome.space_rows {
         let line: Vec<Span> = []
         for x in row {
-            let text = r.says(x.token, label, mood, indented)
+            let text = r.says(x.token, l)
             if text == "" { continue }
             let .Some(own) = x.look_for(text) else { continue }
             match x.token {
-                .Icon => line.push(Span { kind: .Icon, text: a.glyph(mood), style: own.over(ink(mood.color(look))) })
-                .State => line.push(Span { kind: .Text, text, style: own.over(ink(mood.color(look))) })
+                .Icon => line.push(Span { kind: .Icon, text: a.glyph(l.mood), style: own.over(ink(l.mood.color(look))) })
+                .State => line.push(Span { kind: .Text, text, style: own.over(ink(l.mood.color(look))) })
                 .Workspace => line.push(Span { kind: .Text, text, style: own.over(if high { bold(look.text) } else { ink(look.subtext0) }) })
                 .Branch => line.push(Span { kind: .Text, text, style: own.over(ink(if here { look.mauve } else { look.overlay0 })) })
                 _ => line.push(Span {
