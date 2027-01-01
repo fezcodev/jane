@@ -28,7 +28,10 @@ def hurt(t, rng):
 
 
 def begin(t, starts, cols, rows):
-    return t.remote(cols=cols, rows=rows) if starts % 2 == 0 else t.start(cols, rows)
+    app = t.remote(cols=cols, rows=rows) if starts % 2 == 0 else t.start(cols, rows)
+    # Before jane has the terminal, ctrl+c ends it as it ends any program.
+    app.pump(5, lambda: app.bytes > 0)
+    return app
 
 
 def main():
@@ -37,7 +40,7 @@ def main():
     rng, log, starts, t = random.Random(seed), [], 1, Bed()
     t.config('[ui.toast]\ndelivery = "%s"\ndelay_seconds = 0\n' % rng.choice(["herdr", "terminal", "system"]))
     try:
-        app, t.ended = t.start(100, 30), set()
+        app, t.ended = begin(t, starts, 100, 30), set()
         over = 0
         end = time.monotonic() + seconds
         while time.monotonic() < end:
