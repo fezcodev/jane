@@ -1,0 +1,160 @@
+name: release
+
+# Builds jane for every system, tries the builds, and publishes them only when it was asked to. docs/releasing.md
+#
+# - A pull request that changes how releases are made, or "Run workflow" without the box: everything but publishing.
+# - "Run workflow" with the box, on main only, or a pushed tag v1.2.3: also makes the release.
+#
+# GitHub's own runners only. Only the last job may write, and it runs nothing from this repository or from a build:
+# it signs and uploads files that the jobs before it made. There is no secret here. No caches, so that a release
+# contains nothing that another run left behind.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Make the release, for everybody. Without this, it only tries.
+        type: boolean
+        default: false
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: [.github/workflows/release.yml, tools/**, install.sh, tests/install.sh, src/version.blood, changes.md]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          ASKED: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+        run: |
+          version="$(tools/release.sh version)"
+          tools/release.sh notes | tee -a "$GITHUB_STEP_SUMMARY"
+          publish=false
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+            [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::the tag is $GITHUB_REF_NAME, the code says $version"; exit 1; }
+            publish=true
+          elif [ "$ASKED" = true ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::a release comes from main, not from $GITHUB_REF"; exit 1; }
+            ! git ls-remote --exit-code --tags origin "v$version" >/dev/null || { echo "::error::v$version is there already"; exit 1; }
+            publish=true
+          fi
+          echo "publish=$publish" >>"$GITHUB_OUTPUT"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "Version $version, publish: $publish"
+
+  build:
+    needs: plan
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x86_64, os: ubuntu-24.04 }
+          - { name: Linux arm64, os: ubuntu-24.04-arm }
+          - { name: macOS Apple Silicon, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: tools/release.sh build dist
+      - name: The program in a terminal, against a real hc
+        run: |
+          mkdir try && tar -xzf dist/jane-*.tar.gz -C try
+          JANE="$PWD/try/jane" ./dev e2e
+          JANE="$PWD/try/jane" ./dev fuzz 30
+      - name: Install, update, go back
+        run: |
+          tools/release.sh build other 99.0.0
+          cp -R dist this
+          tools/release.sh finish this
+          tools/release.sh finish other 99.0.0
+          tools/release.sh shelve this shelf
+          tools/release.sh shelve other shelf
+          tests/install.sh shelf "$(tools/release.sh version)" 99.0.0
+      # An old glibc, and a system without glibc.
+      - name: The same on other distributions
+        if: runner.os == 'Linux'
+        run: |
+          try() { docker run --rm -v "$PWD/shelf:/shelf:ro" -v "$PWD/tests/install.sh:/install.sh:ro" "$1" sh -c "$2; sh /install.sh /shelf $(tools/release.sh version) 99.0.0"; }
+          try centos@sha256:be65f488b7764ad3638f236b7b515b3678369a5124c47b8d32916d6487418ea4 true # 7, from 2014
+          try alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f 'apk add -q curl' # 3.22
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.os }}
+          path: dist/jane-*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  collect:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums, latest.json and install.sh
+        run: |
+          [ "$(ls dist | wc -l)" = 3 ]
+          tools/release.sh finish dist
+          tools/release.sh notes >notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist
+            notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [plan, collect]
+    if: needs.plan.outputs.publish == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      # Says for everybody which run of which commit built each file: gh attestation verify FILE -R fezcodev/jane
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/jane-*.tar.gz
+            dist/install.sh
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.plan.outputs.version }}
+        run: |
+          more=()
+          if [ "$GITHUB_REF_TYPE" = tag ]; then more+=(--verify-tag); else more+=(--target "$GITHUB_SHA"); fi
+          case "$TAG" in *-*) more+=(--prerelease) ;; esac
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "jane $TAG" --notes-file notes.md "${more[@]}"

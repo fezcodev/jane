@@ -5,7 +5,7 @@ import os, random, signal, subprocess, sys, time
 from bed import PREFIX, Bed
 
 KEYS = [PREFIX + k for k in "?bagcvtzro[hHjJkKlLnNpP123xXwWDT-\t" + PREFIX]
-KEYS += ["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[5~", "\x1b[6~", "\x1b", "\r", *"qvyjkhlGg0$w", "é", "漢", "\x03", "\x1b[24~"]
+KEYS += ["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[5~", "\x1b[6~", "\x1b", "\r", *"qvyjkhlGgu0$w", "é", "漢", "\x03", "\x1b[24~"]
 KEYS += ["seq 1 300\r", "ls --color /usr\r", "\x1b[200~pasted\ntext\x1b[201~", "clear\r", "exit\r", "less /etc/services\r"]
 KEYS += ["printf '\\033]7501;state=blocked:app=pi\\033\\\\'\r", "printf '\\033]7501;state=working:app=pi\\033\\\\'\r", "printf '\\033[3J'\r"]
 KEYS += ["printf '\\a\\033]9;%3000s\\a\\033]777;notify;x\\a\\033]52;c;eA==\\a\\033]99;i=1:d=0;x\\a'\r", "sleep 2; printf '\\033]9;later\\a'\r"]
@@ -29,7 +29,10 @@ def hurt(t, rng):
 
 
 def begin(t, starts, cols, rows):
-    app = t.remote(cols=cols, rows=rows) if starts % 2 == 0 else t.start(cols, rows)
+    # There is always something new, so that a click finds the window for it. Over ssh it is only jane, as no stand-in
+    # for hc is there to be updated.
+    env = t.newer("99.0.0", "sleep 1; exit 1", "99.0.0")
+    app = t.remote(cols=cols, rows=rows, env=env[:1]) if starts % 2 == 0 else t.start(cols, rows, env=env)
     # Before jane has the terminal, ctrl+c ends it as it ends any program.
     app.pump(5, lambda: app.bytes > 0)
     return app

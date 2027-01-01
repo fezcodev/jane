@@ -1,12 +1,21 @@
 /// The settings. Everything reads them from `App.config`; nothing else reads the file.
 namespace jane
 
+/// Whether jane opens in a terminal of another hc.
+@derive(Copy)
+struct Experimental { allow_nested: bool = false }
+
+@derive(Copy)
+struct Updating { version_check: bool = true }
+
 struct Config {
     theme: Theme
     prefix: Chord
     binds: Vec<Bind>
     /// How wide the sidebar is when it is open.
     sidebar: u16 = 26
+    experimental: Experimental = Experimental {}
+    update: Updating = Updating {}
     /// Notifications, sounds and the title of the window: `telling.blood` and `titles.blood`.
     toasts: Toasts = Toasts {}
     sounds: Sounds = Sounds {}
@@ -50,6 +59,8 @@ fn Config.read(text: [u8]) -> Config {
             "theme" => c.read_theme(e.value)
             "keys" => c.read_keys(e.value)
             "ui" => c.read_ui(e.value)
+            "experimental" => { if e.value.get("allow_nested") is .Some(v) && v is .Bool { v: on } { c.experimental.allow_nested = on } }
+            "update" => { if e.value.get("version_check") is .Some(v) && v is .Bool { v: on } { c.update.version_check = on } }
             _ => c.problems.push("config: jane does not know [${e.key}]")
         }
     }
