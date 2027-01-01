@@ -63,7 +63,7 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
             let (old, title) = (still(a.terms[i].title), text_of(data, "title"))
             let same = old == still(title)
             a.terms[i].title = title
-            if same { return }
+            if same && !a.config.chrome.shows_spinners() { return }
         }
         else if kind == "labels" { if data.get_view("labels") is .Some(l) { a.terms[i].labels(l) } }
         else if kind == "foreground" { a.terms[i].foreground(data) }
@@ -78,7 +78,8 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
         }
     }
     a.rows_old()
-    a.dirty = true
+    // Most of what an agent says changes no more than its row, and `freshen` looks at that. Windows over the screen have rows of their own.
+    if a.covered() || !(kind is "title" | "status" | "turn" | "labels" | "keep" | "foreground") { a.dirty = true }
 }
 
 fn App.term_at(a: App, address: str) -> Option<u64> { a.terms.find_index { t => t.address == address } }

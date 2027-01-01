@@ -9,7 +9,7 @@ priv struct Shown { rev: u64 = 0, at: u64 = 0, shape: terminal.CursorShape = .De
 
 /// Runs until the user leaves. Returns the exit code.
 fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
-    let h = terminal.Host.open_options(terminal.HostOptions {})
+    let h = terminal.Host.open_options(terminal.HostOptions { mouse: a.config.ui.mouse_capture })
     if !h.is_tty() {
         let _ = h.close()
         say("needs a terminal")

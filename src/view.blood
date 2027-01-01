@@ -92,6 +92,7 @@ fn App.show_pane(mut a: App, id: str) {
     let old = a.focus.get_cloned(tab) ?? ""
     if old != id { a.zoomed.retain { z => z != old } }
     a.focus.insert(tab, id.clone())
+    a.reveal()
     a.fix_view()
     a.stale = true
     a.dirty = true
@@ -102,14 +103,22 @@ fn App.show_tab(mut a: App, id: str) {
     a.space = a.doc.spaces[at.0].id.clone()
     a.machines.picked = .None
     a.tabs.insert(a.space.clone(), id.clone())
+    a.reveal()
     a.fix_view()
     a.stale = true
     a.dirty = true
 }
 
+/// Scrolls the lists to what is shown now, also when it was before.
+priv fn App.reveal(mut a: App) {
+    a.side.reveal = true
+    a.side.reveal_tab = true
+}
+
 fn App.show_space(mut a: App, id: str) {
     a.space = id.clone()
     a.machines.picked = .None
+    a.reveal()
     a.fix_view()
     a.stale = true
     a.dirty = true
