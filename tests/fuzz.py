@@ -3,7 +3,7 @@ import random, subprocess, sys, time
 from bed import PREFIX, Bed
 
 KEYS = [PREFIX + k for k in "?bagcvtzr[hHjJkKlLnNpP123xXwWDT-\t" + PREFIX]
-KEYS += ["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[5~", "\x1b[6~", "\x1b", "\r", *"qvyjkhlGg0$w", "é", "漢", "\x03", "\x1b[24~"]
+KEYS += ["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[5~", "\x1b[6~", "\x1b", "\r", *"qvyjkhlGgu0$w", "é", "漢", "\x03", "\x1b[24~"]
 KEYS += ["seq 1 300\r", "ls --color /usr\r", "\x1b[200~pasted\ntext\x1b[201~", "clear\r", "exit\r", "less /etc/services\r"]
 KEYS += ["printf '\\033]7501;state=blocked:app=pi\\033\\\\'\r", "printf '\\033[3J'\r"]
 SIZES = [(1, 1), (2, 2), (10, 3), (27, 20), (30, 8), (65, 5), (80, 24), (100, 30), (200, 60)]
@@ -14,7 +14,9 @@ def main():
     print("seed", seed, flush=True)
     rng, log, starts, t = random.Random(seed), [], 1, Bed()
     try:
-        app = t.start(100, 30)
+        # There is always something new, so that a click finds the window for it.
+        env = t.newer("99.0.0", "sleep 1; exit 1", "99.0.0")
+        app = t.start(100, 30, env=env)
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             r = rng.random()
@@ -36,7 +38,7 @@ def main():
                     print(f"jane ended with {code} after {len(log)} actions, the last of them {log[-12:]}")
                     print(app.raw[-3000:].decode(errors="replace"))
                     return 1
-                app, starts = t.start(app.cols, app.rows), starts + 1
+                app, starts = t.start(app.cols, app.rows, env=env), starts + 1
         app.resize(100, 30)
         app.pump(1)
         if app.ended:

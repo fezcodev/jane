@@ -8,6 +8,10 @@ fn App.draw_sidebar(mut a: App, mut g: terminal.Grid) {
     fill(mut g, s, look.sidebar_bg)
     let split = std.num.max<u16>(s.h / 2, 3)
     let _ = put(mut g, 1, 0, w - 1, "jane", bold(look.accent))
+    if a.update_ready() {
+        put_right(mut g, Box4 { x: 0, y: 0, w, h: 1 }, 0, "● update", bold(look.accent))
+        a.hit(Box4 { x: 0, y: 0, w, h: 1 }, .Notice)
+    }
     // The spaces.
     let end = split - 1
     let n = a.slot.doc.spaces.len()

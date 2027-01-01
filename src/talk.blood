@@ -17,6 +17,9 @@ enum Ask {
     Attach { address: str, serial: u64 }
     Run { launch: Launch }
     Check { address: str }
+    Status
+    /// A program that hc runs.
+    Ran { what: Errand }
     Quiet
 }
 
@@ -73,7 +76,9 @@ fn App.greeted(mut a: App, line: [u8]) -> str {
         if v.get_view("error") is .Some(e) { return "hc refused the hello: ${text_of(e, "message")}" }
         return "hc gave no answer to the hello"
     }
-    if num_of(r, "generation") != 1 || !flag_of(r, "framed") { return "this hc speaks another protocol generation" }
+    if num_of(r, "generation") > 1 { return "this hc is newer than this jane understands; run `jane update`" }
+    if num_of(r, "generation") != 1 || !flag_of(r, "framed") { return "this hc is too old for jane; run `hc update`" }
+    a.hc_is(text_of(r, "version"))
     if r.get_view("core") is .Some(core) { a.core = text_of(core, "name") }
     if r.get_view("features") is .Some(f) && f is .List { items } {
         for i in 0..items.len() { if items[i].as_str_view() is .Some(s) && s == "automatic_input" { a.automatic = true } }
@@ -176,6 +181,8 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
     let r = if v.get_view("result") is .Some(x) { x.to_owned() } else { std.json.Value.Null }
     match what {
         .Quiet => ()
+        .Status => a.got_status(r)
+        .Ran { what } => a.ran(what, r)
         .Events => {
             if why != "" { a.fail_with(why); return }
             a.events_channel = num_of(r, "channel").to_u32()

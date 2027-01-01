@@ -5,7 +5,7 @@
 namespace jane
 
 /// What a program was run for, so that its answer finds its way.
-enum Errand { Branch { folder: str } }
+enum Errand { Branch { folder: str }, JaneNews, HcNews, HcUpdate }
 
 struct Job { id: u64, cmd: std.sys.Command }
 
@@ -25,10 +25,20 @@ fn App.start(mut a: App, move what: Errand, program: str, args: [str], seconds: 
     a.jobs.todo.push(Job { id, cmd: move cmd })
 }
 
-fn App.finished(mut a: App, move d: Done) {
-    let .Some(what) = a.jobs.errands.remove(d.id) else { return }
+fn App.finished(mut a: App, move d: Done) { if a.jobs.errands.remove(d.id) is .Some(what) { a.over(what, d) } }
+
+/// What `machine.exec` answered: a program that hc ran for us.
+fn App.ran(mut a: App, move what: Errand, r: std.json.Value) {
+    let out = std.enc.base64_decode_vec(std.bytes.of_str(text_of(r, "stdout")), .Standard) ?? []
+    a.over(move what, Done { id: 0, ok: r.get_view("code") is .Some(c) && c.as_i64() is .Some(0), out: std.text.from_utf8_lossy(out) })
+}
+
+priv fn App.over(mut a: App, move what: Errand, move d: Done) {
     match what {
         .Branch { folder } => a.got_branch(folder, d)
+        .JaneNews => a.got_news(false, d)
+        .HcNews => a.got_news(true, d)
+        .HcUpdate => a.hc_updated(d)
     }
 }
 

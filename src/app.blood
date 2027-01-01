@@ -29,6 +29,9 @@ struct App {
     // jobs.blood
     jobs: Jobs = Jobs {}
 
+    // updates.blood
+    updates: Updates = Updates {}
+
     // talk.blood
     next_id: u64 = 1
     asks: Map<u64, Ask> = Map.new()

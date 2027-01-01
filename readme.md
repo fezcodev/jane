@@ -3,7 +3,7 @@
 The missing TUI for [herdr-core](https://herdr.dev) (`hc`): all your terminals and coding agents in one window of text, with workspaces, tabs, splits, the mouse, and every terminal at once in a live view.
 
 > [!WARNING]
-> This is early. jane is written in [Blood](https://github.com/anomalyco/blood), a pre-alpha language, and many things are still missing. There are no releases yet: you build it yourself. Do not trust it with work that you cannot lose.
+> This is early. jane is written in [Blood](https://github.com/anomalyco/blood), a pre-alpha language, and many things are still missing. There are no releases yet, so for now you build it yourself. Do not trust it with work that you cannot lose.
 
 jane is unofficial and not affiliated with Herdr.
 
@@ -21,7 +21,35 @@ jane is unofficial and not affiliated with Herdr.
 - `ctrl+b a`: all terminals at once, live, with those that wait for you marked
 - hc goes away and comes back: jane connects again
 
-**Not yet:** a settings window, more themes, other machines (`--remote`), images, notifications and sounds, worktrees, updates. [docs/parity.md](docs/parity.md) has the whole list.
+**Not yet:** a settings window, more themes, other machines (`--remote`), images, notifications and sounds, worktrees. [docs/parity.md](docs/parity.md) has the whole list.
+
+## Install
+
+**Not available yet:** this works from the first release on. Until then, see [Build and try it](#build-and-try-it).
+
+```sh
+curl -fsSL https://github.com/fezcodev/jane/releases/latest/download/install.sh | sh
+```
+
+This downloads the program for your system, checks its SHA-256, and puts one file, `jane`, into `~/.local/bin`. It runs on any Linux with an x86_64 or arm64 processor, and on macOS 15 or later with Apple Silicon. You also need [`hc`](https://herdr.dev); `jane` starts it when it does not run.
+
+```sh
+jane                  # your terminals
+jane --session work   # another session of hc
+jane update           # the latest release
+jane update 0.1.0     # or a certain one, which is also the way back
+```
+
+To remove it, delete `~/.local/bin/jane` and `~/.config/jane`.
+
+**Updates.** At the start and every 30 minutes, jane looks for a newer release of itself and of `hc`, and shows `● update` at the top of the sidebar. A click says what is new. For that it reads one small public file from GitHub and one from herdr.dev. It sends nothing about you or your terminals; the two servers see your address, as with every download. To turn it off:
+
+```toml
+[update]
+version_check = false
+```
+
+On a Mac, use the line above and not a browser: macOS refuses programs from a browser whose maker has not paid Apple. `gh attestation verify` proves that a file was built here, from the code that you see ([docs/releasing.md](docs/releasing.md)).
 
 ## Build and try it
 
@@ -35,11 +63,7 @@ cd jane
 
 This downloads the pinned compiler, libraries and `hc` into `~/.cache/jane-tools` and checks each download. That happens once: 1.4 GB on Linux, of which 1 GB stays, and 150 MB on a Mac. Then it opens jane on a throwaway `hc` of its own. Your real terminals are not involved, and everything ends when you leave with `ctrl+b q`. `ctrl+b ?` shows the keys.
 
-For your real session, build with `./dev build` and name the socket of your `hc`:
-
-```sh
-./jane --socket PATH
-```
+For your real session, build with `./dev build` and run `./jane`. `./jane --session NAME` opens another session, and `./jane --socket PATH` the `hc` with that socket.
 
 The layout is shared with every other program on that `hc`. Closing a pane ends the program in it.
 
