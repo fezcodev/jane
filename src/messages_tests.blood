@@ -12,7 +12,7 @@ priv fn screen(mut a: App) -> str {
 priv fn news(title: str, pane: str) -> Card { Card { title: title.clone(), body: "work · 1", dot: .Red, pane: pane.clone() } }
 
 test "cards come one at a time, and the oldest of too many goes" {
-    provide { std.Unsafe, Gh, Hooks } {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
         let a = App.new(Config.standard(), "/me")
         a.resized(100, 20, 0, 0)
         for i in 0..11 { a.card(news("agent $i", "p$i")) }
@@ -41,7 +41,7 @@ test "cards come one at a time, and the oldest of too many goes" {
 }
 
 test "lasting lines move the card, and a narrow window gets one line" {
-    provide { std.Unsafe, Gh, Hooks } {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
         let a = App.new(Config.standard(), "/me")
         a.config.toasts.corner = .TopLeft
         a.resized(100, 20, 0, 0)
@@ -68,7 +68,7 @@ test "lasting lines move the card, and a narrow window gets one line" {
 }
 
 test "a note of something that takes long comes late, and a short one covers it" {
-    provide { std.Unsafe, Gh, Hooks } {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
         let a = App.new(Config.standard(), "/me")
         a.resized(100, 20, 0, 0)
         a.messages.busy = "uploading the image"

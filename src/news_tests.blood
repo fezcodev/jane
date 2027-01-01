@@ -1,0 +1,34 @@
+namespace jane
+
+test "the host terminal gets notifications as it takes them" {
+    assert host_notice(.None, false, "a", "b").len() == 0
+    assert host_notice(.Osc9, false, "a", "b").into_str_lossy() == "\u{1b}]9;a: b\u{1b}\\"
+    assert host_notice(.Osc9, false, "a", "").into_str_lossy() == "\u{1b}]9;a\u{1b}\\"
+    assert host_notice(.Osc777, false, "a;c", "b;d").into_str_lossy() == "\u{1b}]777;notify;a,c;b;d\u{1b}\\"
+    assert host_notice(.Osc99, true, "a", "b").into_str_lossy() == "\u{1b}Ptmux;\u{1b}\u{1b}]99;i=jane:d=0;a\u{1b}\u{1b}\\\u{1b}\u{1b}]99;i=jane:p=body;b\u{1b}\u{1b}\\\u{1b}\\"
+}
+
+test "the sounds are WAV files that fit in an argument" {
+    for attention in [true, false] {
+        let w = chime(attention)
+        assert w.len() == 44 + 14_400 * 2
+        assert w[0..4] == b"RIFF" && w[8..12] == b"WAVE" && w[36..40] == b"data"
+        // It begins and ends in silence.
+        assert w[44] == 0 && w[45] == 0
+        let last = std.bytes.load_u16_le(w, w.len() - 2)
+        assert last < 200 || last > 65_336
+        assert std.enc.base64_encoded_len(w.len(), .Standard) < 100_000
+    }
+}
+
+test "programs cannot say more than somebody can read" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        a.program_says("t1", "a", "b")
+        assert a.telling.news.len() == 0
+        a.config.toasts.delivery = .Herdr
+        for _i in 0..100 { a.program_says("t1", "a", "b") }
+        assert a.telling.news.len() == 5
+        a.keys.free()
+    }
+}

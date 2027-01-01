@@ -107,6 +107,6 @@ fn base_name(path: str) -> str {
 
 fn Term.agent(t: Term) -> str {
     if !t.has_status { return "" }
-    if t.app != "" { return if t.app == "claude-code" { "claude" } else { t.app.clone() } }
+    if t.app != "" { return match t.app { "claude-code" => "claude", "github-copilot" | "copilot-cli" => "copilot", "open-code" => "opencode", _ => t.app.clone() } }
     if t.live_name != "" { t.live_name.clone() } else { base_name(t.program) }
 }
