@@ -11,26 +11,28 @@ fn Help.paste(move w: Help, text: str) -> Help {
     w
 }
 
+priv fn or_unset(keys: str) -> str { if keys == "" { "unset" } else { keys.clone() } }
+
 /// The lines that have `want` in their keys or their text. A heading has no keys, and comes only with a line below it.
 fn App.help_lines(a: App, want: str) -> Vec<(str, str)> {
-    let prefix = a.config.prefix.label()
-    let all: Vec<(str, str)> = [("", "after $prefix"), (prefix, "type a $prefix")]
-    let group = ""
-    for k in all_known() {
-        if k.group != group {
-            group = k.group.clone()
-            all.push(("", group.clone()))
-        }
-        let keys = a.config.keys_of(k.act)
-        all.push((if keys == "" { "unset" } else { keys }, k.says.clone()))
+    let prefix = a.config.keys.prefix.label()
+    for x in a.config.keys.extra_prefixes { prefix.push(" / ${x.label()}") }
+    let all: Vec<(str, str)> = [("", "general"), (prefix, "the prefix; twice, it goes to the program")]
+    for group in ["general", "workspaces", "tabs", "panes"] {
+        if group != "general" { all.push(("", group.clone())) }
+        for k in all_known() { if k.group == group { all.push((or_unset(a.config.whole_keys_of(k.act)), k.says.clone())) } }
     }
     if a.config.keys.commands.len() > 0 { all.push(("", "your commands")) }
     for i in 0..a.config.keys.commands.len() {
         let c = a.config.keys.commands[i]
-        all.push((a.config.keys_of(.Command { n: i }), if c.description != "" { c.description.clone() } else { c.command.clone() }))
+        all.push((a.config.whole_keys_of(.Command { n: i }), if c.description != "" { c.description.clone() } else { c.command.clone() }))
+    }
+    all.push(("", "picking a workspace"))
+    for x in [(Act.NavUp, "the workspace above"), (Act.NavDown, "the workspace below"), (Act.FocusLeft, "focus the pane to the left"), (Act.FocusDown, "focus the pane below"), (Act.FocusUp, "focus the pane above"), (Act.FocusRight, "focus the pane to the right")] {
+        all.push((or_unset(a.config.navigate_keys_of(x.0)), x.1.clone()))
     }
     for x in [
-        ("", "picking a workspace"), ("up / down", "choose"), ("enter", "go there"), ("left / right", "focus a pane"), ("tab", "next pane"), ("esc", "back")
+        ("enter", "go there"), ("1..9", "go to workspace"), ("tab / shift+tab", "next and previous pane"), ("esc", "back")
         ("", "copy mode"), ("h j k l", "move"), ("v", "select"), ("/ and ?", "search"), ("n / N", "next and previous match"), ("y", "copy")
         ("", "mouse"), ("drag", "select and copy, or move a border"), ("double click", "copy a word"), ("wheel", "scroll back"), ("right click", "menu of a workspace, tab, pane or agent")
     ] { all.push((x.0.clone(), x.1.clone())) }

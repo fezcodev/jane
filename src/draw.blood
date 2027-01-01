@@ -34,7 +34,7 @@ fn App.draw_bar(mut a: App, mut g: terminal.Grid) {
     }
     let parts: Vec<(str, str)> = match a.mode {
         .Terminal => []
-        .Prefix => [("", " PREFIX "), ("esc", "cancel"), (a.config.prefix.label(), "send prefix"), (a.config.keys_of(.Navigate), "workspace nav"), (a.config.keys_of(.Help), "keybinds")]
+        .Prefix => [("", " PREFIX "), ("esc", "cancel"), (a.config.keys.prefix.label(), "send prefix"), (a.config.keys_of(.Navigate), "workspace nav"), (a.config.keys_of(.Help), "keybinds")]
         .Navigate => [("", " NAVIGATE "), ("esc", "back"), ("↑/↓", "workspace"), ("enter", "go"), ("tab", "pane"), (a.config.keys_of(.Help), "keybinds")]
         .Resize => [("", " RESIZE "), ("h/l", "width"), ("j/k", "height"), ("esc", "done")]
         .Copy => [("", " COPY "), ("h/j/k/l 0 $ g G ^u ^d", "move"), ("v/space", if a.picked.active { "selecting" } else { "select" }), ("y/enter", "copy"), ("q", "exit")]

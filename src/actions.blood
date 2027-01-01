@@ -7,7 +7,10 @@ enum Act {
     NewTab, RenameTab, PreviousTab, NextTab, CloseTab, TabNumber { n: u64 }
     SplitRight, SplitDown, ClosePane, RenamePane, Zoom, CopyMode, FocusLeft, FocusDown, FocusUp, FocusRight
     SwapLeft, SwapDown, SwapUp, SwapRight, CycleNext, CyclePrevious, LastPane, ResizeMode, Sidebar, OpenCard
-    ResizeLeft, ResizeDown, ResizeUp, ResizeRight, Settings, EditScrollback, ClearPane, MoveTabPrevious, MoveTabNext, Command { n: u64 }
+    SpaceNumber { n: u64 }, AgentNumber { n: u64 }, ResizeLeft, ResizeDown, ResizeUp, ResizeRight, NavUp, NavDown, Command { n: u64 }
+    Settings, EditScrollback, ClearPane, MoveTabPrevious, MoveTabNext
+    // Not built yet.
+    Machines, ReloadConfig, NewWorktree, OpenWorktree, RemoveWorktree
 }
 
 fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
@@ -58,10 +61,6 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .CyclePrevious => a.step_pane(-1)
         .LastPane => a.show_pane(a.last_pane.clone())
         .ResizeMode => { a.mode = .Resize }
-        .ResizeLeft => a.push_seam(false, -2)
-        .ResizeDown => a.push_seam(true, 1)
-        .ResizeUp => a.push_seam(true, -1)
-        .ResizeRight => a.push_seam(false, 2)
         .OpenCard => a.open_card()
         .Settings => a.open_settings()
         .EditScrollback => a.edit_scrollback()
@@ -74,5 +73,17 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
             a.save_side()
             a.stale = true
         }
+        .SpaceNumber(n) => { if n < a.slot.doc.spaces.len() { a.show_space(a.slot.doc.spaces[n].id.clone()) } }
+        .AgentNumber(n) => {
+            let list = a.agents()
+            if n < list.len() { a.show_pane(list[n].pane) }
+        }
+        .ResizeLeft => a.push_seam(false, -2)
+        .ResizeDown => a.push_seam(true, 1)
+        .ResizeUp => a.push_seam(true, -1)
+        .ResizeRight => a.push_seam(false, 2)
+        .NavUp => a.step_nav(-1)
+        .NavDown => a.step_nav(1)
+        .Machines | .ReloadConfig | .NewWorktree | .OpenWorktree | .RemoveWorktree => a.fail_with("jane cannot do this yet")
     }
 }

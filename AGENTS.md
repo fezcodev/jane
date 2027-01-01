@@ -30,9 +30,9 @@ One file for each part, all in the namespace `jane`. Put something new into a fi
 
 | New | File of its own, plus |
 | --- | --- |
-| action | a line in `all_known` (`bindings.blood`), a variant in `Act` and a line in `App.run` (`actions.blood`) |
+| action | a line in `all_known` (`bindings.blood`), a variant in `Act` and a line in `App.run` (`actions.blood`). All of Herdr's have a name and a key already |
 | window | `..._key` and `draw_...`, a variant and two lines in `overlays.blood` |
-| setting | a field in `Config` and its reading (`config.blood`) |
+| setting | a field of its section and its reading (`settings.blood`); the path is the same as in the file |
 | message to the user | a call from `messages.blood`; something that lasts is a variant of `Banner` there |
 | something that is due later | a variant and a line in `timers.blood` |
 | program to run | a variant and a line in `jobs.blood`; never run one in the main loop |

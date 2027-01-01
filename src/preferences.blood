@@ -177,3 +177,20 @@ fn App.draw_settings(mut a: App, mut g: terminal.Grid, mut w: Settings) -> HostC
     if foot > 0 { a.draw_buttons(mut g, Box4 { y: inner.bottom() - 1, h: 1, ..inner }, [Button { label: " ↵ apply ", color: look.accent, does: .Apply }, Button { label: " esc close ", color: .Default, does: .Close }]) }
     HostCursor {}
 }
+
+/// Writes one setting to the config file. Returns why not, or nothing.
+fn App.save_setting(mut _a: App, _section: str, _key: str, _value: str) -> str { "jane cannot write its config yet" }
+
+/// Writes the theme to the config file.
+fn App.save_theme(mut _a: App, _name: str) -> str { "jane cannot write its config yet" }
+
+/// The name of the theme that shows.
+fn App.theme_name(a: App) -> str { real_name(a.config.themes.shown(a.light == .Some(true))) }
+
+/// How that theme looks with the colors of the config.
+fn App.theme_preview(a: App, name: str) -> Theme {
+    let t = a.config.themes.clone()
+    t.name = name.clone()
+    t.auto_switch = false
+    t.theme(a.config.ui.accent, false)
+}

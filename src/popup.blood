@@ -125,7 +125,7 @@ fn App.peek(mut a: App, address: str) needs { Gh } {
     let name = if a.term_at(address) is .Some(i) { a.terms[i].kid_name() } else { base_name(address) }
     let keys = a.config.keys_of(.Detach)
     a.show_popup(Popup {
-        title: "$name · ${a.config.prefix.label()} ${if keys == "" { "q" } else { keys }} close", width: .Some(.Percent { n: 80 }), height: .Some(.Percent { n: 80 })
+        title: "$name · ${a.config.keys.prefix.label()} ${if keys == "" { "q" } else { keys }} close", width: .Some(.Percent { n: 80 }), height: .Some(.Percent { n: 80 })
         peek: true, term: address.clone()
     })
     a.laid_out()

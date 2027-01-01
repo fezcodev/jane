@@ -36,11 +36,11 @@ def test_help_filters_and_scrolls(t):
     t.ready(cols=100, rows=20)
     t.act("?")
     t.see("keybinds")
-    t.see("after ctrl\\+b")
+    t.see("twice, it goes to the program")
     t.send("jjj")
-    t.gone("after ctrl\\+b")
+    t.gone("twice, it goes to the program")
     t.send("kkk")
-    t.see("after ctrl\\+b")
+    t.see("twice, it goes to the program")
     t.send("\x1b[F")
     t.see("menu of a workspace")
     t.send("/")
@@ -54,7 +54,7 @@ def test_help_filters_and_scrolls(t):
     t.see("split to the right")
     esc(t)
     t.see("esc close")
-    t.see("after ctrl\\+b")
+    t.see("twice, it goes to the program")
     esc(t)
     t.gone("keybinds")
 
@@ -62,10 +62,10 @@ def test_help_filters_and_scrolls(t):
 def test_help_by_mouse(t):
     t.ready(cols=100, rows=20)
     t.act("?")
-    t.see("after ctrl\\+b")
+    t.see("twice, it goes to the program")
     for _ in range(3):
         wheel(t, 40, 10)
-    t.gone("after ctrl\\+b")
+    t.gone("twice, it goes to the program")
     press(t, "press / to filter")
     t.see("esc back")
     t.send("zoom")
@@ -75,7 +75,7 @@ def test_help_by_mouse(t):
     press(t, " esc close")
     t.gone("keybinds")
     t.act("?")
-    t.see("after ctrl\\+b")
+    t.see("twice, it goes to the program")
     # The thumb of the scrollbar goes along with the mouse.
     x, y = t.find("▐")
     t.drag(x, y, x, 18)
@@ -213,12 +213,25 @@ def test_the_last_pane_of_a_workspace_asks_before_it_goes(t):
 
 
 def test_settings(t):
+    t.config('[theme]\nname = "terminal"\n')
     t.ready()
     t.act("s")
     t.see("settings")
     t.see(r"▸ terminal ✓")
+
+    def title():
+        x, y = t.find("settings")
+        fg = t.app.cells()[y][x][1].fg
+        return fg.r, fg.g, fg.b
+
+    # A theme shows while it is chosen, and goes again with the section.
+    before = title()
+    t.send("jjjj")
+    t.see(r"▸ nord")
+    t.until("the colors of the theme", lambda: title() == (0xEC, 0xEF, 0xF4))
     t.send(RIGHT)
     t.see("color dots")
+    t.until("the colors from before", lambda: title() == before)
     t.send("j" + ENTER)
     t.see(r"distinct symbols.* ✓")
     press(t, " toasts ")

@@ -1,7 +1,15 @@
-/// The commands that the config binds to keys.
+/// All bindings together: who gets a key that is wanted twice, and what a key does in each mode.
 namespace jane
 
-struct Keymap { commands: Vec<UserCommand> = [] }
+struct Keymap {
+    prefix: Chord = Chord { code: 'b', mods: terminal.MOD_CTRL }
+    /// More keys that do the same as the prefix.
+    extra_prefixes: Vec<Chord> = []
+    binds: Vec<Bind> = []
+    /// Those of navigate mode alone.
+    navigate: Vec<Bind> = []
+    commands: Vec<UserCommand> = []
+}
 
 @derive(Copy, Eq)
 enum CommandKind { Shell, Pane, Popup }
@@ -12,21 +20,289 @@ enum PopupSize { Cells { n: u16 }, Percent { n: u16 } }
 /// A `[[keys.command]]` of the config. `Act.Command` has its place in the list.
 struct UserCommand { command: str, kind: CommandKind = .Shell, description: str = "", width: Option<PopupSize> = .None, height: Option<PopupSize> = .None }
 
-priv fn popup_size(v: toml.Value, key: str) -> Option<PopupSize> {
-    if v.get_int(key) is .Some(n) && n >= 0 && n <= 65535 { return .Some(.Cells { n: n.to_u16() }) }
-    if v.get_str(key) is .Some(text) && text.ends_with("%") {
-        let n = text[0..text.len() - 1].parse_u64() ?? 0
-        if n >= 1 && n <= 100 { return .Some(.Percent { n: n.to_u16() }) }
+/// What a key does in navigate mode: leave it, go to the marked workspace, or an action, after which the mode
+/// stays or ends.
+@derive(Copy, Eq)
+enum Step { None, Leave, Open, Stay { act: Act }, Run { act: Act } }
+
+/// Who has a key already.
+struct Owner { chord: Chord, name: str, user: bool }
+
+priv struct KeyMaker {
+    map: Keymap = Keymap {}
+    own_prefix: bool = false
+    owners: Vec<Owner> = []
+    navigate_owners: Vec<Owner> = []
+    notes: Vec<str> = []
+}
+
+/// One entry of the file, or the default of one that is not there.
+struct Wanted { name: str, act: Act, keys: Vec<str>, user: bool }
+
+/// Reads `[keys]`. What the user binds comes first; a default that wants the same key gives way.
+fn Keymap.read(mut s: Section) -> Keymap {
+    let m = KeyMaker {}
+    m.read_prefixes(mut s)
+    let navigate: Vec<Wanted> = []
+    for k in navigate_known() { navigate.push(s.wanted(k)) }
+    let all: Vec<Wanted> = []
+    for k in all_known() { all.push(s.wanted(k)) }
+    let _ = s.text("remote_image_paste", "")
+    let commands = s.commands()
+    let digits = s.table("indexed")
+    let own_digits = s.entries.any({ e => e.key == "indexed" })
+    let old: Vec<(str, str, Act)> = []
+    for x in [("tabs", Act.TabNumber { n: 0 }), ("workspaces", Act.SpaceNumber { n: 0 }), ("agents", Act.AgentNumber { n: 0 })] { old.push((x.0.clone(), digits.text(x.0, ""), x.1)) }
+    s.join(move digits)
+    for user in [true, false] {
+        for w in navigate { if w.user == user { m.bind(w, true) } }
+        for w in all {
+            // The old form takes the place of the default.
+            let replaced = old.any({ o => o.1.trim() != "" && o.2 == w.act })
+            if w.user == user && (user || !replaced) { m.bind(w, false) }
+        }
+        if user && own_digits { for o in old { if o.1.trim() != "" { m.bind_digits("indexed.${o.0}", o.1, o.2) } } }
+        if user { for c in commands { m.bind_command(c.0, c.1, c.2) } }
     }
+    s.notes.append_cloned(m.notes)
+    m.map
+}
+
+fn Keymap.standard() -> Keymap {
+    let s = Section { at: "keys" }
+    Keymap.read(mut s)
+}
+
+/// The keys of one entry: a text or a list of texts.
+priv fn Section.keys(mut s: Section, key: str) -> Option<Vec<str>> {
+    let .Some(v) = s.value(key) else { return .None }
+    if v is .Str { v: one } { return .Some([one.clone()]) }
+    if v is .Array { .. } { return .Some(s.texts(key)) }
+    s.fail(key, "must be a text in quotes or a list of them")
     .None
 }
 
-fn Config.read_commands(mut c: Config, v: toml.Value) {
-    let .Array { items } = v else { c.problems.push("config: keys.command must be written as [[keys.command]]"); return }
-    for x in items {
-        let kind = match x.get_str("type") ?? "shell" { "shell" => CommandKind.Shell, "pane" => CommandKind.Pane, "popup" => CommandKind.Popup, _ => { c.problems.push("config: keys.command has an unknown type"); continue } }
-        let n = c.keys.commands.len()
-        for b in read_binds(.Command { n }, x.get_str("key") ?? "") ?? [] { c.binds.push(b) }
-        c.keys.commands.push(UserCommand { command: x.get_str("command") ?? "", kind, description: x.get_str("description") ?? "", width: popup_size(x, "width"), height: popup_size(x, "height") })
+priv fn Section.wanted(mut s: Section, k: Known) -> Wanted {
+    let found = s.keys(k.name)
+    if k.name == "zoom" {
+        // Its older name.
+        let old = s.keys("fullscreen")
+        if found is .None { found = move old }
     }
+    let user = found is .Some(_)
+    Wanted { name: k.name.clone(), act: k.act, keys: found ?? [k.keys.clone()], user }
+}
+
+priv fn KeyMaker.say(mut m: KeyMaker, name: str, why: str) { m.notes.push("config: keys.$name $why") }
+
+priv fn KeyMaker.read_prefixes(mut m: KeyMaker, mut s: Section) {
+    let (first, more) = (s.keys("prefix"), s.keys("extra_prefixes"))
+    m.own_prefix = first is .Some(_) || more is .Some(_)
+    if !m.own_prefix { return }
+    let found: Vec<Chord> = []
+    for list in [first ?? [], more ?? []] {
+        for text in list {
+            let .Some(chord) = Chord.read(text) else { m.say("prefix", "cannot be \"$text\""); continue }
+            if !found.any({ c => c == chord }) { found.push(chord) }
+        }
+    }
+    if found.len() == 0 {
+        s.weaken("prefix", "has no key that jane knows; it is ctrl+b")
+        return
+    }
+    m.map.prefix = found[0]
+    for i in 1..found.len() { m.map.extra_prefixes.push(found[i]) }
+}
+
+priv fn KeyMaker.bind(mut m: KeyMaker, w: Wanted, navigate: bool) {
+    let numbered = w.act is .TabNumber { .. } | .SpaceNumber { .. } | .AgentNumber { .. }
+    for raw in w.keys {
+        let text = raw.trim()
+        if text == "" { continue }
+        if text.ends_with("1..9") {
+            let stem = text[0..text.len() - 4].clone()
+            if Bind.read("${stem}1", w.act) is .None { m.say(w.name, "cannot be \"$text\""); continue }
+            if !numbered { m.say(w.name, "cannot be \"$text\": only switch_tab, switch_workspace and focus_agent take 1..9"); continue }
+            m.bind_range(w.name, stem, w.act, w.user)
+            continue
+        }
+        let .Some(b) = Bind.read(text, w.act) else { m.say(w.name, "cannot be \"$text\""); continue }
+        if numbered {
+            let digit = b.says.byte(b.says.len() - 1)
+            if digit < '1' || digit > '9' || b.chord.code > 127 { m.say(w.name, "cannot be \"$text\": it must end in a digit from 1 to 9"); continue }
+            b.act = w.act.numbered((digit - '1').to_u64())
+        }
+        if navigate { m.add_navigate(w.name, move b, w.user) } else { let _ = m.add(w.name, move b, w.user) }
+    }
+}
+
+/// The nine keys of `stem` with 1 to 9.
+priv fn KeyMaker.bind_range(mut m: KeyMaker, name: str, stem: str, act: Act, user: bool) {
+    for n in 0..9 {
+        let .Some(b) = Bind.read("$stem${n + 1}", act.numbered(n)) else { continue }
+        // One message says it for all nine.
+        if n == 0 && b.chord.steals_text() { m.say(name, "cannot be \"${stem}1..9\", because you could not type digits any more; write \"prefix+1..9\""); return }
+        let _ = m.add(name, move b, user)
+    }
+}
+
+/// The older form of numbered keys: modifiers alone.
+priv fn KeyMaker.bind_digits(mut m: KeyMaker, name: str, mods: str, act: Act) {
+    if read_modifiers(mods) is .None { m.say(name, "cannot be \"$mods\": it takes modifiers alone, such as \"ctrl+alt\""); return }
+    m.bind_range(name, "${mods.trim()}+", act, true)
+}
+
+fn Act.numbered(act: Act, n: u64) -> Act {
+    match act { .TabNumber { .. } => .TabNumber { n }, .SpaceNumber { .. } => .SpaceNumber { n }, .AgentNumber { .. } => .AgentNumber { n }, _ => act }
+}
+
+/// The prefix itself, before or after the prefix, never gets to an action.
+fn Keymap.is_prefix_chord(k: Keymap, c: Chord) -> bool {
+    (k.prefix.code == c.code && k.prefix.mods == c.mods) || k.extra_prefixes.any({ x => x.code == c.code && x.mods == c.mods })
+}
+
+/// False when the key stays with somebody else.
+priv fn KeyMaker.add(mut m: KeyMaker, name: str, move b: Bind, user: bool) -> bool {
+    let label = b.label()
+    if m.map.is_prefix_chord(b.chord) {
+        if user || !m.own_prefix { m.say(name, if b.chord.prefixed { "cannot be \"$label\": the prefix pressed twice goes to the program" } else { "cannot be \"$label\", which is the prefix" }) }
+        return false
+    }
+    if m.owners.find_index({ o => o.chord == b.chord }) is .Some(i) {
+        if user { m.say(name, "goes without $label, which keys.${m.owners[i].name} has") }
+        return false
+    }
+    if b.chord.steals_text() { m.say(name, "cannot be \"$label\", because you could not type it any more; write \"prefix+$label\""); return false }
+    m.owners.push(Owner { chord: b.chord, name: name.clone(), user })
+    m.map.binds.push(move b)
+    true
+}
+
+priv fn KeyMaker.add_navigate(mut m: KeyMaker, name: str, move b: Bind, user: bool) {
+    let label = b.label()
+    if b.chord.prefixed { m.say(name, "cannot be \"$label\": it works without the prefix, so leave that out"); return }
+    let c = b.chord
+    let plain = c.mods == 0 && ([terminal.KEY_ENTER, terminal.KEY_TAB, terminal.KEY_LEFT, terminal.KEY_RIGHT].any({ x => x == c.code }) || (c.code >= '1' && c.code <= '9'))
+    let fixed = c.code == terminal.KEY_ESCAPE || plain || (c.code == terminal.KEY_TAB && c.mods == terminal.MOD_SHIFT) || m.map.is_prefix_chord(c)
+    if fixed {
+        if user { m.say(name, "cannot be \"$label\", which has a fixed meaning there") }
+        return
+    }
+    if m.navigate_owners.find_index({ o => o.chord == c }) is .Some(i) {
+        if user { m.say(name, "goes without $label, which keys.${m.navigate_owners[i].name} has") }
+        return
+    }
+    m.navigate_owners.push(Owner { chord: c, name: name.clone(), user })
+    m.map.navigate.push(move b)
+}
+
+/// The commands of the file with their names for messages and their keys.
+priv fn Section.commands(mut s: Section) -> Vec<(str, UserCommand, Vec<str>)> {
+    let out: Vec<(str, UserCommand, Vec<str>)> = []
+    let .Some(v) = s.value("command") else { return out }
+    let .Array { items } = v else { s.fail("command", "must be written as [[keys.command]]"); return out }
+    for i in 0..items.len() {
+        let c = Section.of("keys.command.$i", items[i])
+        let command = c.text("command", "")
+        let keys = c.keys("key") ?? []
+        let kind = c.choice("type", ["shell", "pane", "popup", "plugin_action"], 0)
+        let made = UserCommand { command, kind: [CommandKind.Shell, CommandKind.Pane, CommandKind.Popup, CommandKind.Shell][kind], description: c.text("description", ""), width: c.popup_size("width"), height: c.popup_size("height") }
+        let sized = made.width is .Some(_) || made.height is .Some(_)
+        if made.command.trim() == "" { c.note("command", "is empty, so its key does nothing") }
+        else if kind == 3 { c.note("type", "cannot be \"plugin_action\": jane has no plugins") }
+        else {
+            if sized && made.kind != CommandKind.Popup {
+                c.note("width", "and height count only for type = \"popup\"")
+                made.width = .None
+                made.height = .None
+            }
+            out.push(("command.$i.key", move made, keys))
+        }
+        s.join(move c)
+    }
+    out
+}
+
+priv fn Section.popup_size(mut s: Section, key: str) -> Option<PopupSize> {
+    let .Some(v) = s.value(key) else { return .None }
+    if v is .Int { v: n } && n >= 0 && n <= 65535 { return .Some(.Cells { n: n.to_u16() }) }
+    if v is .Str { v: text } && text.ends_with("%") {
+        let n = text[0..text.len() - 1].parse_u64() ?? 0
+        if n >= 1 && n <= 100 { return .Some(.Percent { n: n.to_u16() }) }
+    }
+    s.fail(key, "must be a number of cells, or a part of the screen from \"1%\" to \"100%\"")
+    .None
+}
+
+priv fn KeyMaker.bind_command(mut m: KeyMaker, name: str, c: UserCommand, keys: [str]) {
+    let act = Act.Command { n: m.map.commands.len() }
+    let bound = false
+    for raw in keys {
+        let text = raw.trim()
+        if text == "" { continue }
+        let .Some(b) = Bind.read(text, act) else { m.say(name, "cannot be \"$text\""); continue }
+        if m.add(name, move b, true) { bound = true }
+    }
+    if bound { m.map.commands.push(c.clone()) }
+}
+
+/// The whole key, such as `prefix+shift+n`.
+fn Bind.label(b: Bind) -> str { if b.chord.prefixed { "prefix+${b.says}" } else { b.says.clone() } }
+
+fn Config.is_prefix(c: Config, p: Press) -> bool { c.keys.prefix.matches(p) || c.keys.extra_prefixes.any({ x => x.matches(p) }) }
+
+/// What a key does: after the prefix, or directly.
+fn Config.act(c: Config, p: Press, prefixed: bool) -> Act {
+    let (code, mods) = p.settled()
+    for b in c.keys.binds { if b.chord.code == code && b.chord.mods == mods && b.chord.prefixed == prefixed { return b.act } }
+    .None
+}
+
+/// What a key does in navigate mode.
+fn Config.step(c: Config, p: Press) -> Step {
+    let (code, mods) = p.settled()
+    if p.code == terminal.KEY_ESCAPE || c.is_prefix(p) { return .Leave }
+    for b in c.keys.navigate { if b.chord.matches(p) { return .Stay { act: b.act } } }
+    if mods == 0 {
+        if code == terminal.KEY_ENTER { return .Open }
+        if code >= '1' && code <= '9' { return .Run { act: .SpaceNumber { n: (code - '1').to_u64() } } }
+        if code == terminal.KEY_TAB { return .Run { act: .CycleNext } }
+        if code == terminal.KEY_LEFT { return .Stay { act: .FocusLeft } }
+        if code == terminal.KEY_RIGHT { return .Stay { act: .FocusRight } }
+    }
+    if code == terminal.KEY_TAB && mods == terminal.MOD_SHIFT { return .Run { act: .CyclePrevious } }
+    let act = c.act(p, true)
+    // Panes have their own keys here.
+    if act != Act.None && !(act is .FocusLeft | .FocusDown | .FocusUp | .FocusRight) { return .Run { act } }
+    if code == '[' && mods == terminal.MOD_CTRL { .Leave } else { .None }
+}
+
+/// The keys of an action as a person reads them, or nothing. Those after the prefix come without it.
+fn Config.keys_of(c: Config, act: Act) -> str { join_keys(c.keys.binds, act, false) }
+
+/// The same with `prefix+` where it belongs.
+fn Config.whole_keys_of(c: Config, act: Act) -> str { join_keys(c.keys.binds, act, true) }
+
+/// The keys of an action inside navigate mode.
+fn Config.navigate_keys_of(c: Config, act: Act) -> str { join_keys(c.keys.navigate, act, false) }
+
+/// Nine keys for 1 to 9 become one.
+priv fn join_keys(binds: [Bind], act: Act, whole: bool) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < binds.len() {
+        let b = binds[i]
+        let same = b.act == act || (act.numbered(0) == act && b.act.numbered(0) == act && act is .TabNumber { .. } | .SpaceNumber { .. } | .AgentNumber { .. })
+        if !same { i += 1; continue }
+        let label = if whole { b.label() } else { b.says.clone() }
+        let run: u64 = 0
+        while i + run < binds.len() && run < 9 && binds[i + run].act == act.numbered(run) && binds[i + run].says == "${b.says[0..b.says.len() - 1]}${run + 1}" { run += 1 }
+        if run == 9 {
+            label.push("..9")
+            i += 9
+        } else { i += 1 }
+        if out != "" { out.push(" / ") }
+        out.push(label)
+    }
+    out
 }

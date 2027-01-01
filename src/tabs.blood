@@ -29,7 +29,7 @@ fn App.draw_tabs(mut a: App, mut g: terminal.Grid) {
         if w == 0 { break }
         let area = Box4 { x, y: bar.y, w, h: 1 }
         let named = a.slot.doc.spaces[a.space_at].tabs[j].name != ""
-        let style = if j == a.tab_at { if named { look.badge(look.accent) } else { terminal.style_fg_bg(look.surface_dim, look.accent) } }
+        let style = if j == a.tab_at { if named { look.badge(look.accent) } else { terminal.style_fg_bg(look.contrast(), look.accent) } }
             else { terminal.style_fg_bg(if named { look.overlay1 } else { look.overlay0 }, look.surface0) }
         fill(mut g, area, style.bg)
         let pad = less(w, width_of(names[j])) / 2

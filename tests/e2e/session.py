@@ -55,7 +55,7 @@ def test_the_config_changes_the_keys(t):
     with open(t.root + "/config/jane/config.toml", "w") as f:
         f.write('[ui]\nprompt_new_tab_name = false\n[keys]\nprefix = "backtick"\nnew_tab = ["prefix+t", "ctrl+alt+t"]\nfly = "prefix+f"\n')
     t.start()
-    t.see("there is no action fly")
+    t.see("jane does not know keys.fly")
     t.see(r"[$#%]$", 15)
     t.send("`t")
     t.see(r"^.{27,40} 2 ")

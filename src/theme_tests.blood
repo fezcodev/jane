@@ -1,0 +1,46 @@
+namespace jane
+
+priv fn theme_config(text: str) -> Config { Config.read(std.bytes.of_str("[theme]\n$text")) }
+
+test "every theme is there under its name" {
+    assert theme_names().len() == 18
+    for name in theme_names() { assert Theme.named(name) is .Some(_) && theme_config("name = \"$name\"").problems.len() == 0 }
+    assert Config.standard().theme == (Theme.named("catppuccin") ?? Theme.terminal())
+    assert Theme.named("Tokyo Night") == Theme.named("tokyo-night") && Theme.named("rose_pine") == Theme.named("rosepine") && Theme.named("light") == Theme.named("catppuccin-latte")
+    assert theme_config("name = \"nord\"").theme.accent == terminal.rgb(0x88, 0xc0, 0xd0) && theme_config("name = \"vesper\"").theme.peach == terminal.rgb(0xff, 0xc7, 0x99)
+}
+
+test "a theme that is not there" {
+    let c = theme_config("name = \"neon\"")
+    assert c.problems.len() == 1 && c.problems[0].starts_with("config: theme.name is \"neon\", and there is no such theme; jane shows catppuccin.") && c.theme == Config.standard().theme
+}
+
+test "own colors" {
+    let c = theme_config("name = \"terminal\"\n[theme.custom]\naccent = \"#f80\"\nred = \"rgb(1, 2, 3)\"\nsurface1 = \"reset\"\nblue = \"Dark Gray\"\npeach = \"darkgrey\"")
+    assert c.theme.accent == terminal.rgb(255, 136, 0) && c.theme.red == terminal.rgb(1, 2, 3) && c.theme.surface1 == terminal.Color.Default && c.theme.peach == terminal.ansi(8)
+    // What is no color is cyan, as in Herdr.
+    assert c.theme.blue == terminal.ansi(6) && c.problems.len() == 1
+    for text in ["#12", "#12345g", "rgb(1,2)", "rgb(1,2,256)", "pinkish", ""] { assert read_color(text) is .None }
+    let old = Config.read(std.bytes.of_str("[ui]\naccent = \"magenta\""))
+    assert old.theme.accent == terminal.ansi(5) && old.problems.len() == 0
+    assert Config.read(std.bytes.of_str("[ui]\naccent = \"magenta\"\n[theme.custom]\naccent = \"red\"")).theme.accent == terminal.ansi(1)
+}
+
+test "a dark and a light theme" {
+    let t = theme_config("name = \"tokyo-night-day\"\nauto_switch = true\n[theme.custom]\nred = \"red\"\ntext = \"red\"\n[theme.custom.light]\ntext = \"blue\"\n[theme.custom.dark]\ntext = \"green\"").themes
+    let (dark, light) = (t.theme("cyan", false), t.theme("cyan", true))
+    assert t.shown(false) == "tokyo-night" && t.shown(true) == "tokyo-night-day"
+    assert dark.accent == terminal.rgb(0x7a, 0xa2, 0xf7) && light.accent == terminal.rgb(0x2e, 0x7d, 0xe9)
+    assert dark.red == terminal.ansi(1) && light.red == terminal.ansi(1) && dark.text == terminal.ansi(2) && light.text == terminal.ansi(4)
+    // The colors of one mode count only while the modes switch.
+    t.auto_switch = false
+    assert t.theme("cyan", true).text == terminal.ansi(1) && t.shown(false) == "tokyo-night-day"
+    assert both_forms("nord") == ("nord", "nord")
+    let own = theme_config("auto_switch = true\ndark_name = \"nord\"\nlight_name = \"glow\"")
+    assert own.themes.theme("cyan", false) == (Theme.named("nord") ?? Theme.terminal()) && own.themes.theme("cyan", true) == (Theme.named("catppuccin-latte") ?? Theme.terminal()) && own.problems.len() == 1
+}
+
+test "text on a colored ground can be read" {
+    assert Theme.terminal().badge(terminal.ansi(4)).fg == terminal.ansi(8)
+    assert Config.standard().theme.contrast() == terminal.rgb(0x18, 0x18, 0x25)
+}
