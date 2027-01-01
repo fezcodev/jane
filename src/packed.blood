@@ -1,0 +1,130 @@
+/// Compression of what a remote hc sends. `ssh -C` asks for it too, but not every ssh server offers it, so a few
+/// lines of Perl on the other side pack it above ssh. Nothing is installed there.
+namespace jane
+
+/// The far shell says this line right before it starts Perl.
+const HANDED: str = "jane-perl"
+/// After this line all that comes from the far side is one gzip stream.
+priv const PACKED: str = "jane-gzip-1"
+
+/// Runs `herdr-core connect` with its output through a child that packs it. Each read goes out at once, flushed.
+/// `connect` keeps the process that ssh started, so its exit status, its signals and its input are as without Perl.
+/// Without the zlib module it runs alone. Where its input and output are one socket, `connect` can make both
+/// non-blocking, so the child waits for room by itself.
+///
+/// The login shell reads this inside single quotes, as one line for csh: no `'` and no `!`.
+fn perl() -> str {
+    let lines = r#"
+my $c = shift;
+if (eval { require Compress::Raw::Zlib; 1 }) {
+  my ($z) = Compress::Raw::Zlib::Deflate->new(-Level => 3, -WindowBits => 31, -AppendOutput => 1);
+  if ($z && pipe(my $r, my $w)) {
+    my $p = fork;
+    if (defined $p && $p == 0) {
+      close $w; close STDIN; binmode $r; binmode STDOUT; $SIG{PIPE} = "DEFAULT";
+      my $out = sub {
+        my ($o, $bad) = (shift, 0);
+        while (length $o) {
+          my $n = syswrite STDOUT, $o;
+          if ($n) { substr($o, 0, $n) = ""; $bad = 0 }
+          else { exit 1 if $bad++ > 99; vec(my $v = "", 1, 1) = 1; select undef, $v, undef, undef }
+        }
+      };
+      $out->("jane-gzip-1\n");
+      while (sysread $r, my $b, 65536) {
+        my $o = ""; $z->deflate($b, $o); $z->flush($o, Compress::Raw::Zlib::Z_SYNC_FLUSH()); $out->($o)
+      }
+      my $o = ""; $z->flush($o); $out->($o); exit
+    }
+    open STDOUT, ">&", $w if $p
+  }
+}
+exec $c, "connect"; exit 126"#
+    let out = ""
+    for l in lines.lines() { if l != "" { out.push("${l.trim()} ") } }
+    out
+}
+
+/// How long Perl may take to its line before jane dials plain beside it. The short limit is for a second line
+/// that replaces a dead one: a Perl that hangs just then must not look like a line that was held up.
+const PERL_STARTS: u64 = 500_000_000
+/// The same for hc after that line. A plain dial would wait for a slow hc just as long, and could then win.
+const HC_ANSWERS: u64 = 6_000_000_000
+/// A line that breaks sooner than this broke at its start.
+const START_NS: u64 = 10_000_000_000
+/// How many broken starts in a row make jane dial plain, and for how long.
+const BROKEN_STARTS: u64 = 2
+const PLAIN_FOR: u64 = 600_000_000_000
+
+/// How much one step unpacks at most. The next one follows once that is used.
+const STEP: u64 = 262144
+
+/// How far a line came. What comes after `Ended` needs no compression to have gone wrong.
+@derive(Copy, Eq)
+enum Stage {
+    Dialing
+    /// The far shell started Perl.
+    Handed
+    /// The child that packs said its line.
+    Packing
+    /// hc answered the hello.
+    Open
+    /// `connect` ended, and the stream with it.
+    Ended
+    /// The stream stopped in the middle, after hc had answered.
+    Cut
+    Damaged
+}
+
+/// Whether compression works with this remote.
+struct Habit { priv broken: u64 = 0, priv last: u64 = 0 }
+
+/// Whether the next line should do without.
+fn Habit.avoids(mut h: Habit, at: u64) -> bool {
+    if h.broken > 0 && at >= h.last + PLAIN_FOR { h.broken = 0 }
+    h.broken >= BROKEN_STARTS
+}
+
+priv fn Habit.worse(mut h: Habit, by: u64, at: u64) {
+    h.broken += by
+    h.last = at
+}
+
+/// Only the line without compression worked.
+fn Habit.plain_worked(mut h: Habit, at: u64) { h.worse(BROKEN_STARTS, at) }
+
+/// Learns from a line that asked for compression and is over.
+fn Habit.learn(mut h: Habit, last: Stage, began: u64, at: u64) {
+    let soon = at < began + START_NS
+    match last {
+        .Damaged => h.worse(BROKEN_STARTS, at)
+        .Handed | .Packing => h.worse(1, at)
+        .Cut => { if soon { h.worse(1, at) } else { h.broken = 0 } }
+        .Open | .Ended => { if !soon { h.broken = 0 } }
+        .Dialing => ()
+    }
+}
+
+/// Undoes the packing.
+struct Unpack { priv stream: std.compress.gzip.Decoder, packed: std.bytes.Bytes, priv more: bool = false }
+
+fn Unpack.new() -> Unpack {
+    Unpack { stream: std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX }), packed: std.bytes.Bytes.new() }
+}
+
+/// Whether the stream is whole, once nothing more comes.
+fn Unpack.ended(mut u: Unpack) -> bool {
+    let rest: Vec<u8> = []
+    (try u.stream.finish(mut rest)) is .Ok(_)
+}
+
+/// Unpacks one step of `packed` onto `plain`. `.Some(false)` when only more input can help, `.None` when this is
+/// no such stream.
+fn Unpack.step(mut u: Unpack, mut plain: std.bytes.Bytes) -> Option<bool> {
+    if u.packed.len() == 0 && !u.more { return .Some(false) }
+    let got = plain.with_vec({ v => try u.stream.push_bounded(u.packed.view_of(), STEP, mut v) })
+    let .Ok(n) = got else { return .None }
+    u.packed.consume(n.0)
+    u.more = n.1 >= STEP
+    .Some(n.1 > 0)
+}

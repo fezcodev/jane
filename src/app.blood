@@ -29,12 +29,16 @@ struct App {
 
     // talk.blood
     next_id: u64 = 1
-    asks: Map<u64, Ask> = Map.new()
+    asks: Map<u64, Asked> = Map.new()
     early: Vec<Early> = []
     online: bool = false
     core: str = ""
     core_id: str = ""
     automatic: bool = false
+
+    // pulse.blood and away.blood
+    pulse: Pulse = Pulse {}
+    away: Away = Away {}
 
     // events.blood
     events_channel: u32 = 0

@@ -36,8 +36,11 @@ fn App.launched(mut a: App, l: Launch, r: std.json.Value) needs { Gh, std.sys.Ra
 fn App.new_folder(a: App) -> str {
     if a.term_at(a.focused()) is .Some(i) && a.terms[i].live_cwd != "" { return a.terms[i].live_cwd.clone() }
     if a.slot.doc.space_index(a.space) is .Some(s) && a.slot.doc.spaces[s].folder != "" { return a.slot.doc.spaces[s].folder.clone() }
-    a.home.clone()
+    a.start_folder()
 }
+
+/// Where the first terminal starts. Another machine has a home of its own, which hc takes without a folder.
+fn App.start_folder(a: App) -> str { if a.away.remote { "" } else { a.home.clone() } }
 
 fn App.new_space(mut a: App, folder: str, move kill: Vec<str>) needs { std.sys.Random } {
     let l = Launch { space: a.fresh("sp"), tab: a.fresh("tb"), pane: a.fresh("p"), plan: .Space { folder: folder.clone(), kill: move kill } }
@@ -45,14 +48,14 @@ fn App.new_space(mut a: App, folder: str, move kill: Vec<str>) needs { std.sys.R
 }
 
 fn App.new_tab(mut a: App) needs { std.sys.Random } {
-    if a.space == "" { a.new_space(a.home.clone(), []); return }
+    if a.space == "" { a.new_space(a.start_folder(), []); return }
     let l = Launch { space: a.space.clone(), tab: a.fresh("tb"), pane: a.fresh("p"), plan: .Tab }
     a.launch(a.new_folder(), move l)
 }
 
 fn App.split(mut a: App, column: bool) needs { std.sys.Random } {
     let target = a.pane()
-    if target == "" { a.new_space(a.home.clone(), []); return }
+    if target == "" { a.new_space(a.start_folder(), []); return }
     let l = Launch { space: a.space.clone(), tab: a.tab(), pane: a.fresh("p"), plan: .Split { target, column } }
     a.launch(a.new_folder(), move l)
 }
@@ -64,7 +67,7 @@ fn App.close(mut a: App, move e: Edit, terms: Vec<str>) needs { Gh, std.sys.Rand
     let last = after.spaces.len() == 0
     a.edit(move e)
     for t in terms { a.kill(t) }
-    if last { a.new_space(a.home.clone(), []) }
+    if last { a.new_space(a.start_folder(), []) }
 }
 
 fn App.close_space(mut a: App, space: str) needs { Gh, std.sys.Random } {

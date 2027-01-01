@@ -1,0 +1,93 @@
+/// Whether the line to hc is alive: what went out, what came back, and since when something waits for an answer.
+/// Only what the rules in `wire.blood` need; it does nothing by itself.
+namespace jane
+
+/// More than this at once keeps a slow line busy for a while, as a large paste does.
+priv const BUSY_BYTES: u64 = 16384
+/// A request of this size holds up everything behind it.
+priv const BULK_BYTES: u64 = 65536
+/// A large request that gets no answer for so long is no reason to wait any more.
+priv const BULK_NS: u64 = 10_000_000_000
+
+struct Pulse {
+    /// When something last came from hc.
+    heard: u64 = 0
+    /// When the first input since then went out. 0 for none.
+    asked: u64 = 0
+    /// Bytes that went out since then.
+    priv sent: u64 = 0
+    /// A lot went out: the first request whose answer shows that hc has all of it, and when.
+    busy: u64 = 0
+    priv busy_at: u64 = 0
+    /// Large requests without an answer, and until when they count.
+    priv bulk: u64 = 0
+    priv bulk_until: u64 = 0
+    /// The shortest time a request took. 0 before the first answer.
+    trip: u64 = 0
+    /// Whether a question to hc, only to hear from it, is on its way, and when the last one went out.
+    probing: bool = false
+    probed: u64 = 0
+    /// It was asked because this machine woke up.
+    woke: bool = false
+    /// When the user last typed something for a program.
+    typed: u64 = 0
+    /// What was typed after this may be lost: the last line ended without an answer to it. 0 for none.
+    unsure: u64 = 0
+}
+
+/// A new line: only what was typed stays known.
+fn Pulse.renew(mut p: Pulse, at: u64) { p = Pulse { heard: at, typed: p.typed, unsure: p.unsure } }
+
+fn Pulse.heard_now(mut p: Pulse, at: u64) {
+    p.heard = at
+    p.asked = 0
+    p.sent = 0
+}
+
+/// Something went out. `next` is the id of the next request; a request itself has the one before.
+fn Pulse.went(mut p: Pulse, bytes: u64, request: bool, next: u64, at: u64) {
+    p.sent += bytes
+    if p.sent > BUSY_BYTES {
+        p.sent = 0
+        p.busy = next - (if request { 1 } else { 0 })
+        p.busy_at = at
+    }
+    if request && bytes >= BULK_BYTES {
+        p.bulk += 1
+        p.bulk_until = at + BULK_NS
+    }
+}
+
+/// Input for a program went out, which mostly gets an echo.
+fn Pulse.input(mut p: Pulse, at: u64) { if p.asked == 0 { p.asked = at } }
+
+/// The answer to a request came, which went out at `sent` and was `bytes` long.
+fn Pulse.answered(mut p: Pulse, id: u64, sent: u64, bytes: u64, at: u64) {
+    if id >= p.busy { p.busy = 0 }
+    if bytes >= BULK_BYTES && p.bulk > 0 { p.bulk -= 1 }
+    let took = std.num.max<u64>(at - sent, 1)
+    if p.trip == 0 || took < p.trip { p.trip = took }
+}
+
+/// Whether the line may still carry a lot that was sent. Everything sent later waits behind it, so no answer then
+/// says little about the line.
+fn Pulse.is_busy(p: Pulse) -> bool { p.busy > 0 }
+
+fn Pulse.uploads(p: Pulse, at: u64) -> bool { p.bulk > 0 && at < p.bulk_until }
+
+/// What was sent before this has had its answer. What came sooner after a key was on its way already, so it does
+/// not answer that key. An echo is often faster than the quickest request, so this takes half of that.
+fn Pulse.answered_until(p: Pulse) -> u64 {
+    let last = p.heard - std.num.min<u64>(p.trip / 2, p.heard)
+    if p.busy > 0 { std.num.min<u64>(last, p.busy_at) } else { last }
+}
+
+/// The line is gone. What had no answer may be lost, and nobody can tell.
+fn Pulse.lost(mut p: Pulse) { if p.unsure == 0 { p.unsure = std.num.max<u64>(p.answered_until(), 1) } }
+
+/// Whether something was typed that hc never answered. It says so once.
+fn Pulse.take_unsure(mut p: Pulse) -> bool {
+    let since = p.unsure
+    p.unsure = 0
+    since > 0 && p.typed > since
+}

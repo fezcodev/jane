@@ -35,6 +35,8 @@ struct Pane {
     queued: Vec<u8> = []
     synced_ns: u64 = 0
     alternate: bool = false
+    /// `vt` still has the screen of a line that ended.
+    stale: bool = false
 }
 
 fn App.pane_at(a: App, address: str) -> Option<u64> { a.panes.find_index { p => p.address == address } }
@@ -42,6 +44,7 @@ fn App.pane_at(a: App, address: str) -> Option<u64> { a.panes.find_index { p => 
 fn App.input(mut a: App, address: str, data: [u8]) {
     if data.len() == 0 { return }
     let .Some(i) = a.pane_at(address) else { return }
+    if a.drops(i) { return }
     match a.panes[i].link {
         .Attached => {
             let channel = a.panes[i].channel
@@ -51,6 +54,9 @@ fn App.input(mut a: App, address: str, data: [u8]) {
         .Ended => ()
     }
 }
+
+/// Whether the new screen is there and only waits to be shown.
+fn Pane.is_painted(_p: Pane) -> bool { false }
 
 fn App.kill(mut a: App, address: str) {
     if address == "" { return }

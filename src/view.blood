@@ -2,6 +2,10 @@
 namespace jane
 
 fn App.edit(mut a: App, move e: Edit) needs { Gh } {
+    if !a.online {
+        a.fail_with("${a.place()} is not connected")
+        return
+    }
     a.slot.edit(move e)
     a.laid_out()
 }

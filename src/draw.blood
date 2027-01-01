@@ -19,7 +19,7 @@ fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs 
 
 fn App.draw_bar(mut a: App, mut g: terminal.Grid) {
     let look = a.config.theme
-    let error = if a.online { a.error.clone() } else { "the connection to hc is gone; trying again" }
+    let error = a.error.clone()
     if a.mode == Mode.Terminal && error == "" { return }
     let s = a.regions.surface
     if s.h == 0 { return }

@@ -1,0 +1,75 @@
+namespace jane
+
+const SECOND: u64 = 1_000_000_000
+
+test "links that break at their start turn compression off for a while" {
+    let h = Habit {}
+    h.learn(.Cut, 0, SECOND)
+    assert !h.avoids(SECOND)
+    h.learn(.Cut, 0, START_NS)
+    h.learn(.Cut, 0, SECOND)
+    assert !h.avoids(SECOND)
+    // An answer that never came counts too, however long it took.
+    h.learn(.Packing, 0, START_NS)
+    assert h.avoids(START_NS)
+    assert !h.avoids(START_NS + PLAIN_FOR)
+    h.learn(.Cut, 0, SECOND)
+    assert !h.avoids(SECOND)
+    for last in [Stage.Open, Stage.Ended, Stage.Dialing] {
+        let other = Habit {}
+        for _i in 0..3 { other.learn(last, 0, SECOND) }
+        assert !other.avoids(SECOND)
+    }
+    h = Habit {}
+    h.learn(.Damaged, 0, START_NS * 9)
+    assert h.avoids(START_NS * 9)
+    h = Habit {}
+    h.plain_worked(5)
+    assert h.avoids(6)
+}
+
+test "the Perl survives every login shell" {
+    let p = perl()
+    assert !p.contains("'") && !p.contains("!") && !p.contains("\n")
+}
+
+test "a packed stream comes out whole in any pieces, a step at a time" {
+    let plain = "a line of a log\r\n".repeat(60000)
+    let all = std.compress.gzip.compress(std.bytes.of_str(plain))
+    for piece in [1u64, 7, 4096, all.len()] {
+        if piece == 1 && all.len() > 100000 { continue }
+        let (u, out) = (Unpack.new(), std.bytes.Bytes.new())
+        let at: u64 = 0
+        while at < all.len() {
+            let end = std.num.min<u64>(at + piece, all.len())
+            u.packed.push_bytes(all.view_of()[at..end])
+            at = end
+            loop {
+                let had = out.len()
+                let more = u.step(mut out)
+                assert more is .Some(_)
+                assert out.len() - had <= STEP + 65536
+                if more is .Some(false) { break }
+            }
+        }
+        assert out.len() == plain.len()
+        assert std.text.from_utf8_lossy(out.view_of()) == plain
+        u.packed.push_str("more and more")
+        assert u.step(mut out) is .None
+        assert !u.ended()
+    }
+}
+
+test "a packed stream says whether it ended, and what is none is refused" {
+    let all = std.compress.gzip.compress(std.bytes.of_str("hello"))
+    for cut in [0u64, 3] {
+        let (v, got) = (Unpack.new(), std.bytes.Bytes.new())
+        v.packed.push_bytes(all.view_of()[0..all.len() - cut])
+        assert v.step(mut got) is .Some(true)
+        assert got.len() == 5
+        assert v.ended() == (cut == 0)
+    }
+    let (u, out) = (Unpack.new(), std.bytes.Bytes.new())
+    u.packed.push_str("perl: command not found")
+    assert u.step(mut out) is .None
+}

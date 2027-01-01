@@ -74,6 +74,31 @@ class Bed:
         jane = os.environ.get("JANE", HERE + "/jane")
         return Screen([CORE, "run", self.root, jane, "--socket", self.socket], cols, rows)
 
+    def remote(self, before="", session="", args=(), env=(), **size):
+        """Starts jane with `--remote box`, over a stand-in for ssh that runs the command here. It notes the process
+        id of each dial in `dials` and then runs `before`, a piece of shell in which `$n` is 1 for the first dial."""
+        self.leave()
+        fake = self.root + "/ssh"
+        with open(fake, "w") as f:
+            f.write(f'#!/bin/sh\necho $$ >> "$HOME/dials"\nn=$(wc -l < "$HOME/dials" | tr -d " ")\n{before}\nshift\neval "exec $1"\n')
+        os.chmod(fake, 0o755)
+        if not os.path.exists(self.root + "/bin/herdr-core"):
+            os.makedirs(self.root + "/bin", exist_ok=True)
+            os.symlink(os.environ["HC_BIN"], self.root + "/bin/herdr-core")
+        jane = os.environ.get("JANE", HERE + "/jane")
+        where = ["--remote", "box", *(["--session", session] if session else [])]
+        path = f"PATH={self.root}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        self.app = Screen([CORE, "run", self.root, "env", path, f"HC_SSH={fake}", *env, jane, *where, *args], **{"cols": 120, "rows": 34, **size})
+        return self.app
+
+    def dials(self):
+        """The process ids of the dials so far."""
+        try:
+            with open(self.root + "/dials") as f:
+                return [int(x) for x in f.read().split()]
+        except FileNotFoundError:
+            return []
+
     def ready(self, **size):
         """Starts jane and waits for a shell with the prompt `ready> `."""
         self.start(**size)

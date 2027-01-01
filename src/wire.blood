@@ -1,54 +1,93 @@
-/// The connection to hc: how it is made, what goes through, and making it again.
+/// The connection to hc: which line is used, when another one is dialed, and when a dead one is left.
 ///
-/// Another way to reach an hc, such as through ssh, is another `Target` that ends up with a file descriptor
-/// which reads and writes hc's stream. Nothing outside this file knows which one it is.
+/// Everybody else sends with `App.ask` and `App.frame`. The main loop waits on `Wire.raw`, which is ready when any
+/// line has something, and calls `watch` in every turn, which does what is due.
+///
+/// The rules for a remote: after 1 s without anything from hc since something was typed, hc is asked. Without an
+/// answer a second line is dialed beside the first. It takes over only when the first one has said nothing at all
+/// since that dial began: a login takes many round trips and an answer takes one, so a line that is only slow wins.
 namespace jane
 
-const REDIAL_NS: u64 = 1_000_000_000
+const MS: u64 = 1_000_000
+const FIRST_RETRY: u64 = 250 * MS
+const LAST_RETRY: u64 = 5000 * MS
+/// The clock on the wall may run ahead of the other one by so much before this machine must have slept.
+const WAKE_GAP: u64 = 3000 * MS
+/// A line that said nothing for so long is asked.
+const IDLE_AFTER: u64 = 15000 * MS
+const PROBE_LIMIT: u64 = 3000 * MS
+/// How long input may wait for anything at all before hc is asked.
+const ANSWER_WITHIN: u64 = 1000 * MS
+/// How long hc has to answer before a second line is dialed: this, or three round trips. A healthy line answers
+/// sooner, so it costs no extra login.
+const SPARE_AFTER: u64 = 250 * MS
+/// The shortest time from one second dial that failed to the next.
+const SPARE_EVERY: u64 = 1000 * MS
+/// How long the first line may still answer once a second one works, or one round trip. When hc itself hung, both
+/// answer in the same moment.
+const LAST_CHANCE: u64 = 50 * MS
+/// The first line keeps at least this long after the input. TCP repeats what a break of about 1 s swallowed only
+/// then, and a login on a fast line takes less.
+const LEAVE_AFTER: u64 = 2400 * MS
+/// A second dial that failed, or took so much longer than usual, met a break of the whole line: TCP repeats the
+/// first packet of a dial after 1 s. The first line then keeps until `SHORT_BREAK`, as TCP repeats ever more rarely.
+const HELD_UP: u64 = 900 * MS
+const SHORT_BREAK: u64 = 5000 * MS
+/// The first dial may wait for the user to unlock a key. A later one that hangs holds up the next, so it gets three
+/// times what the quickest took, within these.
+const DIAL_LEAST: u64 = 10000 * MS
+const DIAL_MOST: u64 = 20000 * MS
+/// How long ssh may take to say why it failed.
+const LAST_WORDS: u64 = 2000 * MS
 
-enum Target { Socket { path: str } }
-
-/// What came of reading.
-enum Heard { Fine, Gone, Refused { why: str } }
+enum Target { Socket { path: str }, Remote { name: str, session: str } }
 
 struct Wire {
     to: Target
-    priv fd: Option<std.os.Fd> = .None
-    priv inbox: std.bytes.Bytes
-    /// hc answered the hello.
-    priv greeted: bool = false
+    /// The program that takes the place of ssh, for tests and other ways to another machine.
+    priv ssh: str = ""
+    priv packs: bool = true
+    priv habit: Habit = Habit {}
+    priv lines: Vec<Line>
+    priv ready: Ready
+    /// When the dial began that is under way. 0 for none.
+    priv dialing: u64 = 0
+    priv took: u64 = 0
+    /// Whether it is a second one, and how it began: after the machine woke, or after one that failed.
+    priv second: bool = false
+    priv second_woke: bool = false
+    priv second_again: bool = false
+    /// When the second line that waits to take over was ready.
+    priv spare_at: u64 = 0
+    /// The last second dial that failed: what the first line had last said then, and whether another is no use.
+    priv spare_failed: u64 = 0
+    priv spare_useless: bool = false
+    priv spare_from: u64 = 0
+    priv retry_at: u64 = 0
+    priv backoff: u64 = 0
+    /// ssh wants to ask something, so the loop has to give it the terminal.
+    wants_terminal: bool = false
+    /// The last dial failed because of the login.
+    priv refused: bool = false
+    /// The far side of the last line, to end once a new one works.
+    priv old_bridge: i32 = 0
+    /// Programs that were ended and not waited for yet.
+    priv dead: Vec<i32> = []
+    priv wake_probe: u64 = 0
+    priv seen: u64 = 0
+    priv seen_wall: u64 = 0
+    /// When something is due next.
+    priv next: u64 = 0
     /// The lock that says which of several janes speaks for this core, and the core that it is for.
     priv voice: Option<std.os.Fd> = .None
     priv voice_for: str = ""
 }
 
-fn Wire.new(move to: Target) -> Wire { Wire { to: move to, inbox: std.bytes.Bytes.new() } }
-
-/// Connects and starts the talk. Returns why it did not work, or nothing.
-fn Wire.dial(mut w: Wire, mut a: App) -> str needs { std.os.Libc } {
-    w.greeted = false
-    w.inbox.clear()
-    match w.to {
-        .Socket { path } => {
-            let fd = std.os.unix_connect_nonblocking(path) catch { std.os.Errno { code } => return "cannot connect to $path (error $code)" }
-            let old = std.mem.replace(mut w.fd, Option.Some(move fd))
-            if move old is .Some(o) { std.os.close_quiet(move o) }
-        }
-    }
-    a.hello()
-    ""
+fn Wire.open(move to: Target) -> Wire needs { std.sys.Env, std.os.Libc } {
+    Wire { to: move to, ssh: std.sys.Env.var_non_empty("HC_SSH") ?? "", packs: (std.sys.Env.var_non_empty("JANE_REMOTE_COMPRESS") ?? "") != "0", lines: Vec.new_linear<Line>(), ready: Ready.open() }
 }
 
-/// What the main loop waits on, or -1.
-fn Wire.raw(w: Wire) -> i32 { if w.fd is .Some(f) { f.borrow().raw_fd() } else { -1 } }
-
-fn Wire.hang_up(mut w: Wire) needs { std.os.Libc } {
-    let old = std.mem.replace(mut w.fd, Option<std.os.Fd>.None)
-    if move old is .Some(f) { std.os.close_quiet(move f) }
-    w.greeted = false
-    w.inbox.clear()
-    w.hush()
-}
+fn Wire.is_remote(w: Wire) -> bool { w.to is .Remote { .. } }
 
 priv fn Wire.hush(mut w: Wire) needs { std.os.Libc } {
     let old = std.mem.replace(mut w.voice, Option<std.os.Fd>.None)
@@ -73,43 +112,385 @@ fn Wire.speaks(mut w: Wire, run_dir: str, core: str) -> bool needs { std.os.Libc
     true
 }
 
+/// What the main loop waits on.
+fn Wire.raw(w: Wire) -> i32 { w.ready.raw() }
+
+priv fn Wire.at(w: Wire, part: Part) -> Option<u64> { w.lines.find_index { l => l.part == part } }
+
 /// Ends it for good.
 fn Wire.close(move w: Wire) needs { std.os.Libc } {
     w.hush()
-    let Wire { fd, voice, .. } = w
-    if move fd is .Some(f) { std.os.close_quiet(move f) }
+    while w.lines.len() > 0 { w.drop_line(w.lines.len() - 1, 0) }
+    let Wire { lines, ready, voice, .. } = move w
+    lines.drain_with { move l => let _ = l.close() }
+    ready.close()
     if move voice is .Some(f) { std.os.close_quiet(move f) }
 }
 
-/// Sends as much as goes without waiting. False when the connection is gone.
-fn Wire.send(w: Wire, mut out: std.bytes.Bytes) -> bool needs { std.os.Libc } {
-    let .Some(fd) = w.fd else { return true }
-    while out.len() > 0 {
-        let n = std.os.send(fd, out.view_of()) catch { std.os.Errno { code } => return code == std.os.EINTR || code == std.os.EAGAIN }
-        out.consume(n)
+priv fn Wire.drop_line(mut w: Wire, i: u64, at: u64) needs { std.os.Libc } {
+    w.ready.forget(w.lines[i].raw())
+    w.ready.forget(w.lines[i].raw_errors())
+    if w.lines[i].packed && at > 0 { w.habit.learn(w.lines[i].stage, w.lines[i].began, at) }
+    let got = try w.lines.remove(i)
+    if move got is .Ok(l) {
+        let pid = l.close()
+        if pid > 0 { w.dead.push(pid) }
     }
-    true
 }
 
-/// Reads what is there and gives it to the program.
-fn Wire.read(mut w: Wire, mut a: App) -> Heard needs { Gh, Hooks, std.sys.Random, std.os.Libc } {
-    let .Some(fd) = w.fd else { return .Fine }
-    let n = w.inbox.read_from_fd(fd, 262144) catch { std.os.Errno { code } => return if code == std.os.EINTR || code == std.os.EAGAIN { .Fine } else { .Gone } }
-    if n == 0 { return .Gone }
-    if !w.greeted {
-        let end = std.bytes.find_byte(w.inbox.view_of(), 0, w.inbox.len(), '\n')
-        if end >= w.inbox.len() { return .Fine }
-        let why = a.greeted(w.inbox.view_range(0, end))
-        if why != "" { return .Refused { why } }
-        w.greeted = true
-        w.inbox.consume(end + 1)
-    }
-    if a.receive(mut w.inbox) { .Fine } else { .Gone }
+priv fn Wire.drop_part(mut w: Wire, part: Part, at: u64) needs { std.os.Libc } { if w.at(part) is .Some(i) { w.drop_line(i, at) } }
+
+/// Something is due then.
+priv fn Wire.soon(mut w: Wire, at: u64) { if w.next == 0 || at < w.next { w.next = at } }
+
+/// Starts a dial. Returns why it could not even start, or nothing.
+fn Wire.dial(mut w: Wire, asks: bool, at: u64) -> str needs { std.os.Libc } {
+    w.retry_at = 0
+    w.dialing = at
+    w.wants_terminal = false
+    let why = w.start_line(.First, w.packs && !w.habit.avoids(at), asks, at)
+    if why != "" { w.dialing = 0 }
+    why
 }
 
-/// The connection broke: everything that hung on it goes, and a new one comes soon.
-fn Wire.broke(mut w: Wire, mut a: App) needs { std.os.Libc } {
-    w.hang_up()
+priv fn Wire.start_line(mut w: Wire, part: Part, packed: bool, asks: bool, at: u64) -> str needs { std.os.Libc } {
+    let made = match w.to {
+        .Socket { path } => Line.local(path, at)
+        .Remote { name, session } => Line.remote(ssh_command(w.ssh, name, remote_command(session, packed), asks), packed, asks, at)
+    }
+    match move made {
+        .Err(why) => why
+        .Ok(l) => {
+            l.part = part
+            w.lines.push_linear(move l)
+            let i = w.lines.len() - 1
+            let _ = w.lines[i].send(mut std.bytes.Bytes.new())
+            w.ready.watch(w.lines[i].raw(), w.lines[i].waits_for_room())
+            w.ready.watch(w.lines[i].raw_errors(), false)
+            ""
+        }
+    }
+}
+
+/// Sends as much as goes without waiting. What does not go now goes as soon as there is room.
+fn Wire.send(mut w: Wire, mut out: std.bytes.Bytes) needs { std.os.Libc } {
+    for i in 0..w.lines.len() {
+        let none = std.bytes.Bytes.new()
+        let used = w.lines[i].part == Part.Now
+        // A line that broke says so when it is read.
+        let fine = if used { w.lines[i].send(mut out) } else if w.lines[i].waits_for_room() { w.lines[i].send(mut none) } else { true }
+        w.ready.watch(w.lines[i].raw(), fine && (w.lines[i].waits_for_room() || (used && out.len() > 0)))
+    }
+}
+
+/// Reads what is there on every line, and gives what hc says to the program.
+fn Wire.read(mut w: Wire, mut a: App) needs { Gh, Hooks, std.sys.Random, std.os.Libc } {
+    let at = now()
+    for i in 0..w.lines.len() {
+        let got = w.lines[i].read(at)
+        if got == Read.Nothing { continue }
+        if w.lines[i].part == Part.Now {
+            if got == Read.Some { a.pulse.heard_now(at) }
+            w.use_line(mut a, i, at)
+        } else if !w.lines[i].greet(at) { w.lines[i].over = at }
+    }
+    w.ready.settle()
+}
+
+priv fn Wire.use_line(mut w: Wire, mut a: App, i: u64, at: u64) needs { Gh, Hooks, std.sys.Random } {
+    loop {
+        if !a.receive(mut w.lines[i].inbox) { w.lines[i].damaged(at) }
+        if !w.lines[i].step(at) { break }
+    }
+}
+
+/// Does what is due, and sets the timer for what is due next.
+fn Wire.watch(mut w: Wire, mut a: App) needs { Gh, Hooks, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let at = now()
+    if w.is_remote() && w.woke(at, std.sys.Clock.wall().ns.to_u64()) { w.wake(mut a, at) }
+    if a.away.again {
+        a.away.again = false
+        w.backoff = 0
+        if w.refused { w.wants_terminal = true } else {
+            a.back()
+            w.retry_at = at
+        }
+    }
+    w.next = 0
+    w.reap(at)
+    if w.at(.Now) is .Some(i) && w.lines[i].over > 0 { w.lose(mut a, true, at) }
+    w.watch_dial(mut a, at)
+    if w.is_remote() {
+        w.watch_line(mut a, at)
+        w.watch_spare(mut a, at)
+    }
+    if w.at(.Now) is .None && w.dialing == 0 && w.retry_at > 0 {
+        if at >= w.retry_at {
+            let why = w.dial(false, at)
+            if why != "" { w.failed(mut a, .Line, why, at) }
+        }
+        w.soon(if w.retry_at > 0 { w.retry_at } else { at + 10 * MS })
+    }
+    if w.next > 0 { a.timers.set(.Line, w.next) } else { a.timers.stop(.Line) }
+}
+
+priv fn Wire.reap(mut w: Wire, at: u64) needs { std.os.Libc } {
+    if w.dead.len() == 0 { return }
+    w.dead.retain { pid => !reap(pid) }
+    if w.dead.len() > 0 { w.soon(at + 100 * MS) }
+}
+
+// ---- Dialing ----
+
+priv fn Wire.limit(w: Wire) -> u64 { if w.took == 0 { DIAL_MOST } else { std.num.min<u64>(std.num.max<u64>(w.took * 3, DIAL_LEAST), DIAL_MOST) } }
+
+priv fn Wire.watch_dial(mut w: Wire, mut a: App, at: u64) needs { Gh, Hooks, std.sys.Random, std.os.Libc } {
+    if w.dialing == 0 { return }
+    for part in [Part.First, Part.Beside] {
+        let .Some(i) = w.at(part) else { continue }
+        if w.lines[i].answer != "" {
+            w.won(mut a, i, at)
+            return
+        }
+        if w.lines[i].over == 0 { continue }
+        if !w.lines[i].ended() && at < w.lines[i].over + LAST_WORDS {
+            w.soon(at + 5 * MS)
+            continue
+        }
+        // Perl started and no word came from hc: that says nothing about the line.
+        if w.lines[i].stage is .Handed | .Packing {
+            let asks = w.lines[i].asks
+            w.drop_line(i, at)
+            if w.at(.Beside) is .None { let _ = w.start_line(.Beside, false, asks, at) }
+            continue
+        }
+        let (kind, why) = w.why(i)
+        w.drop_dial(at)
+        w.failed(mut a, kind, why, at)
+        return
+    }
+    let first = w.at(.First)
+    if first is .None && w.at(.Beside) is .None {
+        w.dialing = 0
+        w.failed(mut a, .Line, "cannot start a connection", at)
+        return
+    }
+    if first is .Some(i) && !w.lines[i].asks && w.at(.Beside) is .None {
+        let late = w.lines[i].stage_at + (if w.lines[i].stage == Stage.Handed { PERL_STARTS } else { HC_ANSWERS })
+        if w.lines[i].stage is .Handed | .Packing { if at >= late { let _ = w.start_line(.Beside, false, false, at) } else { w.soon(late) } }
+    }
+    let asks = first is .Some(f) && w.lines[f].asks
+    if asks { return }
+    if at >= w.dialing + w.limit() {
+        w.drop_dial(at)
+        w.failed(mut a, .Line, "hc on ${a.place()} gave no answer within ${w.limit() / 1_000_000_000} s", at)
+    } else { w.soon(w.dialing + w.limit()) }
+}
+
+/// Why a line that is over did not work.
+priv fn Wire.why(w: Wire, i: u64) -> (Trouble, str) {
+    match w.to {
+        .Socket { path } => (.Line, "hc at $path closed the connection")
+        .Remote { name, .. } => trouble(name, w.lines[i].status, w.lines[i].errors_said())
+    }
+}
+
+priv fn Wire.drop_dial(mut w: Wire, at: u64) needs { std.os.Libc } {
+    w.drop_part(.First, at)
+    w.drop_part(.Beside, at)
+    w.dialing = 0
+}
+
+/// A line has hc's answer: the first one that does is taken.
+priv fn Wire.won(mut w: Wire, mut a: App, i: u64, at: u64) needs { Gh, Hooks, std.sys.Random, std.os.Libc } {
+    if w.lines[i].part == Part.Beside { w.habit.plain_worked(at) }
+    w.lines[i].part = .Spare
+    w.spare_at = at
+    let began = w.dialing
+    let second = w.second
+    w.drop_dial(at)
+    if second && w.at(.Now) is .Some(_) {
+        // `watch_spare` decides.
+        w.dialing = 0
+        w.spare_from = began
+        return
+    }
+    w.take_spare(mut a, began, at)
+}
+
+/// From now on the program uses the line that waits.
+priv fn Wire.take_spare(mut w: Wire, mut a: App, began: u64, at: u64) needs { Gh, Hooks, std.sys.Random, std.os.Libc } {
+    let .Some(i) = w.at(.Spare) else { return }
+    let why = a.greeted(std.bytes.of_str(w.lines[i].answer))
+    w.second = false
+    if why != "" {
+        w.drop_part(.Spare, 0)
+        w.failed(mut a, .Missing, why, at)
+        return
+    }
+    w.lines[i].part = .Now
+    let took = w.spare_at - began
+    w.took = if w.took == 0 { took } else { std.num.min<u64>(w.took, took) }
+    w.backoff = 0
+    w.retry_at = 0
+    w.spare_failed = 0
+    w.spare_useless = false
+    w.spare_from = 0
+    w.wake_probe = 0
+    a.pulse.renew(at)
+    a.back()
+    if w.old_bridge > 0 {
+        a.end_bridge(w.old_bridge)
+        w.old_bridge = 0
+    }
+    w.use_line(mut a, i, at)
+}
+
+/// A dial did not work.
+priv fn Wire.failed(mut w: Wire, mut a: App, kind: Trouble, why: str, at: u64) needs { Gh } {
+    w.second = false
+    if w.at(.Now) is .Some(_) {
+        w.spare_failed = std.num.max<u64>(a.pulse.heard, 1)
+        w.spare_useless = kind != Trouble.Line
+        return
+    }
+    w.refused = kind == Trouble.Login
+    a.cut(why, kind != Trouble.Line)
+    if kind == Trouble.Line { w.retry(at) } else if kind == Trouble.Login && !a.slot.ready { w.wants_terminal = true }
+}
+
+priv fn Wire.retry(mut w: Wire, since: u64) {
+    w.backoff = if w.backoff == 0 { FIRST_RETRY } else { std.num.min<u64>(w.backoff * 2, LAST_RETRY) }
+    w.retry_at = std.num.max<u64>(since + w.backoff, 1)
+}
+
+/// Lets ssh ask in the terminal, which nobody else may use meanwhile. Returns why that did not work, or nothing.
+fn Wire.ask(mut w: Wire, mut a: App, wake: terminal.WakeChannel) -> str needs { Gh, Hooks, std.sys.Clock, std.sys.Random, std.os.Libc, terminal.TermWakeCtlSys } {
+    say("logging in to ${a.place()}")
+    a.back()
+    let why = w.dial(true, now())
+    if why != "" { return why }
+    while w.dialing > 0 {
+        let _ = wake.wait(-1, w.raw(), 20_000_000)
+        w.read(mut a)
+        w.send(mut a.out)
+        w.watch(mut a)
+    }
+    w.wants_terminal = false
+    if a.away.paused { a.away.why.clone() } else { "" }
+}
+
+// ---- Leaving a dead line ----
+
+/// The line that is used is gone. `tells` shows that, and is false when another one takes over at once.
+priv fn Wire.lose(mut w: Wire, mut a: App, tells: bool, at: u64) needs { Gh, std.sys.Clock, std.os.Libc } {
+    let .Some(i) = w.at(.Now) else { return }
+    if w.is_remote() {
+        a.pulse.lost()
+        let bridge = w.lines[i].bridge()
+        if bridge > 0 { w.old_bridge = bridge }
+    }
+    let (_, why) = if w.lines[i].ended() { w.why(i) } else { (Trouble.Line, "the connection to ${a.place()} is gone") }
+    w.drop_line(i, at)
     a.lost()
-    a.timers.set(.Redial, now() + REDIAL_NS)
+    w.wake_probe = 0
+    if !tells { return }
+    w.hush()
+    a.gone_away(std.sys.Clock.wall().ns.to_u64())
+    a.cut(why, false)
+    if w.at(.Spare) is .Some(_) { return }
+    if w.dialing == 0 { w.retry(at) }
+}
+
+/// Asks hc for anything when the line may be dead.
+priv fn Wire.watch_line(mut w: Wire, mut a: App, at: u64) needs { Gh, std.sys.Clock, std.os.Libc } {
+    if w.at(.Now) is .None { return }
+    let uploads = a.pulse.uploads(at)
+    if w.wake_probe > 0 {
+        if a.pulse.heard >= w.wake_probe { w.wake_probe = 0 } else if !uploads && !a.pulse.probing {
+            w.wake_probe = 0
+            a.probe(true, at)
+        }
+    }
+    if !a.pulse.probing {
+        if uploads { w.soon(at + 100 * MS); return }
+        let asked = a.pulse.asked
+        if asked > 0 && at >= asked + ANSWER_WITHIN || a.pulse.is_busy() || at >= std.num.max<u64>(a.pulse.heard, a.pulse.probed) + IDLE_AFTER { a.probe(false, at) } else {
+            if asked > 0 { w.soon(asked + ANSWER_WITHIN) }
+            w.soon(std.num.max<u64>(a.pulse.heard, a.pulse.probed) + IDLE_AFTER)
+            return
+        }
+    }
+    let asked = a.pulse.probed
+    if at < asked + PROBE_LIMIT { w.soon(asked + PROBE_LIMIT) } else {
+        // Input can still arrive on this line, so it is left only for one that works, or once it was silent for as
+        // long as an idle one may be. After a wake it is most likely dead, unless something came since: what ssh
+        // had read before the sleep comes right away and does not count.
+        if a.pulse.heard > asked + SPARE_AFTER || (!a.pulse.woke && at < a.pulse.heard + IDLE_AFTER) { a.pulse.probing = false } else {
+            w.lose(mut a, true, at)
+            return
+        }
+        w.soon(at)
+    }
+    // A second line, but not behind a large paste, where an answer takes as long as the line needs to carry it.
+    if a.pulse.is_busy() || w.dialing > 0 || w.at(.Spare) is .Some(_) || !a.pulse.probing { return }
+    let failed = w.spare_failed > 0 && w.spare_failed == std.num.max<u64>(a.pulse.heard, 1)
+    if failed && w.spare_useless { return }
+    let from = std.num.max<u64>(asked + std.num.max<u64>(SPARE_AFTER, a.pulse.trip * 3), if failed { w.spare_from + SPARE_EVERY } else { 0 })
+    if at < from { w.soon(from); return }
+    w.second = true
+    w.second_woke = a.pulse.woke
+    w.second_again = failed
+    w.spare_from = at
+    let why = w.dial(false, at)
+    if why != "" { w.failed(mut a, .Line, why, at) } else { w.soon(at + w.limit()) }
+}
+
+/// Takes the second line when the first is gone, or has said nothing since that one was dialed, and had its time.
+priv fn Wire.watch_spare(mut w: Wire, mut a: App, at: u64) needs { Gh, Hooks, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let .Some(i) = w.at(.Spare) else { return }
+    let began = w.spare_from
+    if w.at(.Now) is .None {
+        w.take_spare(mut a, began, at)
+        return
+    }
+    if w.lines[i].over > 0 {
+        w.drop_part(.Spare, at)
+        w.failed(mut a, .Line, "", at)
+        w.soon(at)
+        return
+    }
+    if a.pulse.heard > began {
+        w.drop_part(.Spare, at)
+        w.second = false
+        return
+    }
+    let until = leave_at(a.pulse, began, w.spare_at, w.took, w.second_woke, w.second_again)
+    if at < until { w.soon(until); return }
+    w.lose(mut a, false, at)
+    w.take_spare(mut a, began, at)
+}
+
+/// Until when the first line may still answer, after a second one was dialed at `began` and worked at `ready`.
+fn leave_at(p: Pulse, began: u64, ready: u64, usual: u64, woke: bool, again: bool) -> u64 {
+    let keep = if again || ready > began + usual + HELD_UP { SHORT_BREAK } else if woke { 0 } else { LEAVE_AFTER }
+    // Since the input, or since hc was asked when that was longer ago. After a wake only input counts.
+    let since = if woke { if p.asked > 0 { p.asked } else { ready - std.num.min<u64>(keep, ready) } } else if p.asked > 0 { std.num.min<u64>(p.asked, p.probed) } else { p.probed }
+    std.num.max<u64>(since + keep, ready + std.num.max<u64>(LAST_CHANCE, p.trip))
+}
+
+/// Whether this machine slept since the last call: the clock on the wall went on and the other one did not, or
+/// this program stood still for long.
+priv fn Wire.woke(mut w: Wire, at: u64, wall: u64) -> bool {
+    let (seen, seen_wall) = (w.seen, w.seen_wall)
+    w.seen = at
+    w.seen_wall = wall
+    seen > 0 && (at - seen >= WAKE_GAP || wall > seen_wall && wall - seen_wall >= at - seen + WAKE_GAP)
+}
+
+priv fn Wire.wake(mut w: Wire, mut a: App, at: u64) {
+    if w.at(.Now) is .Some(_) { w.wake_probe = at } else if w.dialing == 0 && w.retry_at > 0 {
+        w.backoff = 0
+        w.retry_at = at
+    }
 }
