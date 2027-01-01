@@ -72,24 +72,28 @@ fn Clip.holds(mut c: Clip, address: str, bytes: [u8]) -> bool {
 }
 
 priv fn App.look(mut a: App) {
-    while a.clip.held.len() > 0 && !a.clip.held[0].looks {
-        let .Some(h) = a.clip.held.try_remove(0) else { return }
-        a.reach(h.address, h.bytes)
-    }
-    if a.clip.looking || a.clip.held.len() == 0 { return }
+    if a.clip.looking { return }
     a.clip.looking = true
     if std.os.target() is .MacOs { a.start_bytes(.Looked, "osascript", ["-l", "JavaScript", "-e", LOOK_MACOS], LOOK_SECONDS, 1 << 16) } else { a.start_bytes(.Looked, "sh", ["-c", LOOK_LINUX], LOOK_SECONDS, 1 << 16) }
 }
 
+/// One look answers all keys that were pressed meanwhile, or the waits would add up.
 fn App.looked(mut a: App, types: [u8]) {
     a.clip.looking = false
-    let .Some(h) = a.clip.held.try_remove(0) else { return }
     let kind = best_kind(std.text.from_utf8_lossy(types))
-    if kind == "" { a.reach(h.address, h.bytes) } else {
-        a.clip.found.push(Found { address: h.address.clone(), kind })
-        a.read_image()
+    for h in std.mem.take(mut a.clip.held) {
+        if h.looks && kind != "" { a.clip.found.push(Found { address: h.address.clone(), kind: kind.clone() }) } else { a.reach(h.address, h.bytes) }
     }
-    a.look()
+    a.read_image()
+}
+
+/// The line is gone. What waited was meant for the old screen.
+fn App.clipboard_lost(mut a: App) {
+    a.clip.held.clear()
+    if a.clip.found.len() == 0 { return }
+    // The first one is being read. Without an address it goes nowhere.
+    a.clip.found = [Found { address: "", kind: "" }]
+    a.fail_with("cannot paste the image: the connection was lost")
 }
 
 /// The first of the kinds that we take, or nothing.
@@ -110,7 +114,8 @@ fn App.got_image(mut a: App, move d: Done) needs { std.sys.Random } {
     a.clip.reading = false
     let .Some(f) = a.clip.found.try_remove(0) else { return }
     let ext = extension(d.bytes)
-    if d.cut { a.fail_with("cannot paste the image: it is larger than 8 MB") }
+    if f.address == "" { () }
+    else if d.cut { a.fail_with("cannot paste the image: it is larger than 8 MB") }
     else if !d.ok || ext == "" { a.fail_with("cannot paste the image: the clipboard did not give it") }
     else { put_file(mut a, f.address, "clipboard.$ext", std.mem.take(mut d.bytes)) }
     a.read_image()

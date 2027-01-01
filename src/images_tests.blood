@@ -150,7 +150,7 @@ test "after the host lost what it had, it gets all of it again" {
     }
 }
 
-test "a large image goes in slices, and other commands wait for its end" {
+test "a large image goes in slices, and a frame meanwhile neither sends the rest nor anything in between" {
     provide { std.Unsafe, Gh, Hooks, Mem, std.sys.Host } {
         let a = with_panes(["t1"])
         let g = terminal.new_grid(20, 10)
@@ -170,12 +170,13 @@ test "a large image goes in slices, and other commands wait for its end" {
                 assert a.images.next_slice().len() < 100_000
                 a.panes[0].vt.feed(b"\x1b_Ga=d,d=I,i=5,q=2\x1b\\")
             } else {
-                assert !a.images.busy()
-                let (end, gone) = (out.find("m=0;") ?? 0, out.find("a=d,d=I") ?? 0)
-                assert end > 0 && gone > end
+                assert out == ""
+                assert a.images.busy()
             }
         }
-        assert frame_of(mut a, 0).contains("a=p,")
+        let last = frame_of(mut a, 0)
+        let (end, gone, placed) = (last.find("m=0;") ?? 0, last.find("a=d,d=I") ?? 0, last.find("a=p,") ?? 0)
+        assert end > 0 && gone > end && placed > end
         a.free()
     }
 }

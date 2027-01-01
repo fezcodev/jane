@@ -68,6 +68,36 @@ def test_a_clipboard_that_hangs_holds_nothing_up_for_long(t):
     t.until("the keys", lambda: shown(t) == "^Vabc", 3)
 
 
+def test_many_presses_wait_for_one_look(t):
+    clipboard(t, look=0.5)
+    plain(t)
+    t.send(CTRL_V * 6 + "x")
+    t.until("the keys", lambda: shown(t) == "^V" * 6 + "x", 1)
+
+
+def loses_the_line(t, seconds, **how):
+    """What waits for the clipboard when the line is lost must not reach the program later."""
+    clipboard(t, noise(5, 5).png(), start=t.remote, **how)
+    plain(t)
+    t.send(CTRL_V + "abc")
+    t.wait(seconds)
+    before = shown(t)
+    os.kill(t.dials()[-1], signal.SIGKILL)
+    t.wait(3.5)
+    # A message at the bottom may say so.
+    same(shown(t).split(" ERROR ")[0].rstrip(), before)
+    t.send("d")
+    t.until("a new key", lambda: shown(t) == before + "d")
+
+
+def test_keys_behind_a_look_are_dropped_with_the_line(t):
+    loses_the_line(t, 0.1, look=0.9)
+
+
+def test_an_image_that_is_being_read_is_dropped_with_the_line(t):
+    loses_the_line(t, 0.5, read=2.5)
+
+
 def test_typing_goes_on_while_an_image_is_read(t):
     images = [noise(10 + i, 10).png() for i in range(3)]
     clipboard(t, *images, read=0.7)

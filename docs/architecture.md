@@ -77,8 +77,9 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 
 Programs send images with the kitty graphics protocol to their own terminal in jane. After each frame Ghostty says which images are on the screen of each shown pane and where, and `images.blood` brings the host in line with that.
 
+- **Programs hear that images work only when the host said so.** Until then, and in tmux or screen, a terminal keeps none and answers no question about them, so programs show their text instead.
 - **The pixels go once.** jane knows what the host has by the number of an image and its generation, and keeps it while its tab is hidden. Programs such as pi send the same image again when they draw anew: then a hash finds that the host has those pixels already.
-- **In slices.** A screenshot is 7 MB of pixels. It goes between the frames, in slices that the host takes in about 4 ms, so no key waits for it. The protocol allows no other image command before the last slice. A frame that needs one sends the rest first.
+- **In slices.** A screenshot is 7 MB of pixels. It goes between the frames, in slices that the host takes in about 4 ms, so no key waits for it. The protocol allows no other image command before the last slice. Until then the text goes on, and the images that show stay where they are.
 - **Compressed where that is safe.** Ghostty before 1.4.0 crashes on some valid compressed images, so only hosts that were tried get them (`inflates`). A sample decides for each image: photos hardly shrink.
 - **Images lie above text**, so whatever is drawn over a pane cuts them: `App.cover` takes the cells. An image then shows as several pieces, each a placement of its own. A piece that stays as it is costs nothing, and one that moves keeps its number.
 - **Limits.** A terminal keeps its newest 64 MB for each screen, which Ghostty looks after. jane leaves at most 256 MB on the host, as hosts drop images by themselves from 320 MB on. What was not seen for the longest time goes first, and is sent again when it shows up.
@@ -90,7 +91,7 @@ Programs send images with the kitty graphics protocol to their own terminal in j
 
 `clipboard.blood` asks `wl-paste`, `xclip` or `osascript`, as jobs, and hands the file to `upload.blood`.
 
-- First comes a quick look at whether there is an image. Programs use `ctrl+v` too, so what is typed into that terminal waits for this look, for one second at most. Otherwise `ctrl+v` and then `j` would arrive the other way round.
+- First comes a quick look at whether there is an image. Programs use `ctrl+v` too, so what is typed into that terminal waits for this look, for one second at most. One look answers all presses that came meanwhile. Otherwise `ctrl+v` and then `j` would arrive the other way round.
 - Reading and sending can take long, and nothing waits for them. Images take turns, so their paths arrive in the order of the keys.
 - A key that is held down goes to the program without a look.
 

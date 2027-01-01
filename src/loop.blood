@@ -176,7 +176,7 @@ priv fn hear(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut keys:
             let text = u.rx.view_span(span).to_vec()
             a.paste(text)
         } else if ev is terminal.Event.Unknown { span } {
-            if a.images.answered(u.rx.view_span(span)) { a.dirty = true }
+            a.images_answered(u.rx.view_span(span))
         } else {
             if ev is terminal.Event.TermVersion { .. } { a.images.packs = inflates(named(u.rx.view_of())) }
             a.host_event(ev)

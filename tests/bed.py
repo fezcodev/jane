@@ -116,11 +116,11 @@ class Bed:
                     if answer.get("id") == 1:
                         return answer["result"]
 
-    def start(self, cols=120, rows=34, args=(), home=None, name=None, env=()):
+    def start(self, cols=120, rows=34, args=(), home=None, name=None, env=(), images=True):
         """Starts jane. The one before, if any, is closed."""
         self.leave()
         jane = os.environ.get("JANE", HERE + "/jane")
-        self.app = Screen([CORE, "run", self.root, "env", f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args], cols, rows, name=name)
+        self.app = Screen([CORE, "run", self.root, "env", f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args], cols, rows, name=name, images=images)
         return self.app
 
     def another(self, cols=120, rows=34):

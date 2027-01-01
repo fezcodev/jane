@@ -27,10 +27,11 @@ struct Shot {
 /// Pixels of 3 bytes, or of 4 with alpha.
 struct Pixels { w: u32, h: u32, alpha: bool, data: Vec<u8> }
 
-/// Keeps no images. Programs that ask hear that they do not work here.
-fn Vt.refuse_images(v: Vt) needs { Gh } {
-    let none: u64 = 0
-    let _ = Gh.set_u64(v.term, SET_IMAGE_LIMIT, mut none)
+/// Without images, programs that ask hear that they do not work here.
+fn Vt.keep_images(v: Vt, yes: bool) needs { Gh } {
+    if !v.is_open() { return }
+    let most = if yes { IMAGE_BYTES } else { 0 }
+    let _ = Gh.set_u64(v.term, SET_IMAGE_LIMIT, mut most)
 }
 
 /// The images on the screen as the last draw saw it, the lowest first.

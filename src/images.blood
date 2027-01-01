@@ -6,7 +6,7 @@
 /// over a pane says so with `App.cover`.
 ///
 /// Pixels go in slices between the frames, so a large image holds up no key. The protocol allows no other image
-/// command before the last slice, so a frame that needs one sends the rest first.
+/// command before the last slice, so until then the images that show stay as they are.
 namespace jane
 
 /// What jane leaves on the host at most, in bytes of pixels. Hosts drop images by themselves above 320 MB, and
@@ -76,16 +76,20 @@ struct Images {
     priv frame: u64 = 0
 }
 
-/// Asks the host whether it shows images. Its answer comes to `Images.answered`.
+/// Asks the host whether it shows images. Its answer comes to `App.images_answered`.
 const IMAGES_QUESTION: str = "\u{1b}_Gi=4207,s=1,v=1,a=q,t=d,f=24;AAAA\u{1b}\\"
 const IMAGES_QUESTION_ID: u32 = 4207
 
-/// True when this is the host's word that it shows images.
-fn Images.answered(mut m: Images, reply: [u8]) -> bool {
-    let .Some(r) = terminal.parse_kitty_apc_reply(reply) else { return false }
-    if r.image_id != IMAGES_QUESTION_ID || !(r.status is .Ok) || !m.wanted { return false }
-    m.works = true
-    true
+/// When this is the host's word that it shows images, programs may hear it, too.
+fn App.images_answered(mut a: App, reply: [u8]) needs { Gh } {
+    let .Some(r) = terminal.parse_kitty_apc_reply(reply) else { return }
+    if r.image_id != IMAGES_QUESTION_ID || !(r.status is .Ok) || !a.images.wanted { return }
+    a.images.works = true
+    for p in a.panes {
+        p.vt.keep_images(true)
+        p.next.keep_images(true)
+    }
+    a.dirty = true
 }
 
 /// Only terminals that were tried get compressed images. Ghostty before 1.4.0 crashes on some valid ones.
@@ -137,6 +141,11 @@ fn App.place_images(mut a: App) -> Vec<u8> needs { Gh, Mem } {
     let out: Vec<u8> = []
     let seen = std.mem.take(mut a.images.seen)
     if !a.images.works || (seen.len() == 0 && a.images.held.len() == 0) { return out }
+    if a.images.sending is .Some(s) && s.at > 0 {
+        // The main loop asks for another frame after the last slice.
+        if s.data.len() - s.at > a.images.slice { return out }
+        out = a.images.send(a.images.slice)
+    }
     a.images.frame += 1
     let missing: Vec<Source> = []
     for s in seen {
@@ -164,12 +173,7 @@ fn App.place_images(mut a: App) -> Vec<u8> needs { Gh, Mem } {
         }
     }
     a.images.place(goals, mut out)
-    if out.len() == 0 || !(a.images.sending is .Some(s) && s.at > 0) { return out }
-    let all = a.images.send(std.u64.MAX)
-    all.push_bytes(out)
-    // Now it can be placed.
-    a.dirty = true
-    all
+    out
 }
 
 /// Deletes the images on the host that their panes do not have any more. Programs such as pi send an image again

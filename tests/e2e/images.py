@@ -272,6 +272,17 @@ def test_images_can_be_turned_off(t):
     same(UPLOAD in t.app.raw, False)
 
 
+def test_programs_hear_whether_the_host_shows_images(t):
+    for images in (False, True):
+        t.start(images=images)
+        t.see(r"[$#%]$")
+        t.wait(0.3)
+        # A question about images, and one that every terminal answers.
+        t.send("clear; stty -echo; printf '\\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\\033\\\\\\033[c'; read -t 1 -d c x; printf %q \"<$x>\"; stty echo\r")
+        t.see(r"\[\?62")
+        same("i=31" in t.app.text(), images)
+
+
 def test_what_pi_sends(t):
     """pi draws an image scaled to cells, and sends all it shows again when it draws its screen anew."""
     t.ready()

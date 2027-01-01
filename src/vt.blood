@@ -39,8 +39,7 @@ fn Vt.open(cols: u16, rows: u16) -> Vt needs { Gh, Hooks } {
     v.effects = std.hot.box_new<Effects>(move Effects {})
     let limit = SCROLLBACK_BYTES
     let _ = Gh.set_u64(v.term, SET_SCROLLBACK_BYTES, mut limit)
-    let images = IMAGE_BYTES
-    let _ = Gh.set_u64(v.term, SET_IMAGE_LIMIT, mut images)
+    v.keep_images(true)
     let _ = Gh.set_mode(v.term, SET_MODE_DEFAULT, ModeValue { mode: MODE_GRAPHEMES, on: true })
     let _ = Gh.set_raw(v.term, SET_USERDATA, v.effects)
     let _ = Gh.set_pty(v.term, SET_WRITE_PTY, Hooks.on_reply())

@@ -35,9 +35,9 @@ CELL_W, CELL_H = 10, 20
 IMAGE_BYTES = 320_000_000
 
 
-def sized(cols, rows):
-    """A terminal that keeps as many images as Ghostty does."""
-    term, most = P(), C.c_uint64(IMAGE_BYTES)
+def sized(cols, rows, images=True):
+    """A terminal that keeps as many images as Ghostty does, or that knows nothing of images."""
+    term, most = P(), C.c_uint64(IMAGE_BYTES if images else 0)
     assert lib.ghostty_terminal_new(None, C.byref(term), C.c_uint16(cols), C.c_uint16(rows)) == 0
     assert lib.ghostty_terminal_set(term, C.c_int(16), C.byref(most)) == 0
     lib.ghostty_terminal_resize(term, C.c_uint16(cols), C.c_uint16(rows), C.c_uint32(CELL_W), C.c_uint32(CELL_H))
@@ -47,9 +47,9 @@ def sized(cols, rows):
 class Screen:
     """Runs `argv` in a terminal of `cols` by `rows`, which calls itself `name`."""
 
-    def __init__(self, argv, cols=120, rows=36, env=None, name=None):
+    def __init__(self, argv, cols=120, rows=36, env=None, name=None, images=True):
         self.cols, self.rows = cols, rows
-        self.term, self.state, self.row_it, self.cell_it = sized(cols, rows), P(), P(), P()
+        self.term, self.state, self.row_it, self.cell_it = sized(cols, rows, images), P(), P(), P()
         assert lib.ghostty_render_state_new(None, C.byref(self.state)) == 0
         assert lib.ghostty_render_state_row_iterator_new(None, C.byref(self.row_it)) == 0
         assert lib.ghostty_render_state_row_cells_new(None, C.byref(self.cell_it)) == 0
