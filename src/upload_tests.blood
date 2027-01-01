@@ -59,8 +59,8 @@ test "a large file goes in pieces, and one that hc refuses goes again" {
         a.pieces = true
         let data: Vec<u8> = []
         for i in 0..700_000 { data.push(((i * 7 + i / 251) & 255).to_u8()) }
-        a.put("t1", "a.png", data.clone())
-        a.put("t1", "b.png", [1, 2, 3])
+        put_file(mut a, "t1", "a.png", data.clone())
+        put_file(mut a, "t1", "b.png", [1, 2, 3])
         let none: Vec<u8> = []
         let got: Vec<u8> = []
         let refused: u64 = 0
