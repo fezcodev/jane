@@ -12,8 +12,8 @@ priv const LEAST_PIECE: u64 = 8192
 /// What hc takes in one piece.
 priv const MOST_PIECE: u64 = 1 << 20
 /// How long a piece fills the line: one round trip within these, so that two keep it busy. A key waits for up to
-/// two pieces.
-priv const FILLS_LEAST: u64 = 50_000_000
+/// two pieces. With 50 ms, a line of 2 Mbit/s stood idle for a third of the time.
+priv const FILLS_LEAST: u64 = 75_000_000
 priv const FILLS_MOST: u64 = 250_000_000
 /// With a shorter round trip than this, the line is hardly idle between two pieces.
 priv const WORTH_TWO: u64 = 5_000_000
