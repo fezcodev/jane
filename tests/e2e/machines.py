@@ -279,3 +279,17 @@ def test_a_workspace_without_tabs_gets_one(t):
     t.see("far-work")
     t.act("c")
     t.until("a tab in it", lambda: len([s for s in c.layout()[0]["spaces"] if s["id"] == "bare"][0]["tabs"]) == 1)
+
+
+def test_after_the_last_shell_here_ends_its_row_still_makes_a_new_one(t):
+    t.link("box")
+    c, _ = far_space(t)
+    t.ready()
+    t.see("far-work")
+    t.send("exit\r")
+    t.see("I am box")
+    t.until("none left here", lambda: not t.client().layout()[0]["spaces"])
+    t.click(*t.find("Local"))
+    t.act("N")
+    t.until("one here", lambda: len(t.client().layout()[0]["spaces"]) == 1)
+    same(len(c.layout()[0]["spaces"]), 1)
