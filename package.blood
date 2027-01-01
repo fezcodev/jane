@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.30"
     entry: "jane.main"
-    deps: [Dep { name: "ui.tokens", source: .Blood }, Dep { name: "toml", source: .Blood }, Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }]
+    deps: [Dep { name: "ui.tokens", source: .Blood }, Dep { name: "toml", source: .Blood }, Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }, Dep { name: "semver", source: .Blood }]
     ffi: Ffi {
         symbols: ["ghostty_*", "jane_*"]
         linux: Link { lib_dirs: ["vendor/lib"], libs: ["ghostty-vt"] }

@@ -10,7 +10,7 @@ enum Drag {
 }
 
 /// Something on the screen that a click does.
-enum Click { Tab { id: str }, Space { id: str }, Pane { id: str }, NewTab, NewSpace, Help, Sidebar, Close }
+enum Click { Tab { id: str }, Space { id: str }, Pane { id: str }, NewTab, NewSpace, Help, Sidebar, Close, Notice, UpdateHc }
 
 struct Hit { area: Box4, click: Click }
 
@@ -91,6 +91,11 @@ fn App.click(mut a: App, move what: Click) needs { Gh, std.sys.Random } {
         .NewSpace => a.new_space(a.new_folder(), [])
         .Help => a.run(.Help)
         .Close => ()
+        .Notice => a.open_notice()
+        .UpdateHc => {
+            a.update_hc()
+            a.open_notice()
+        }
         .Sidebar => a.run(.Sidebar)
     }
 }

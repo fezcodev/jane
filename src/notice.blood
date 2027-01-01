@@ -1,0 +1,114 @@
+/// The window that says which updates there are, with their notes.
+namespace jane
+
+@derive(Copy, Eq)
+priv enum Tone { Strong, Plain, Quiet, Busy, Failed }
+
+priv struct NoticeLine { text: str, tone: Tone }
+
+/// Breaks text at spaces into lines of at most `w` columns. Items of a list stay indented.
+fn wrap(text: str, w: u16) -> Vec<str> {
+    let room = std.num.max<u16>(w, 4)
+    let out: Vec<str> = []
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if line == "" {
+            if out.len() > 0 && out[out.len() - 1] != "" { out.push("") }
+            continue
+        }
+        let item = line.starts_with("- ") || line.starts_with("* ")
+        let (now, next) = if item { ("- ", "  ") } else { ("", "") }
+        let empty = true
+        for word in (if item { line[2..line.len()].clone() } else { line.clone() }).split(" ") {
+            if word == "" { continue }
+            if !empty && width_of(now) + 1 + width_of(word) > room {
+                out.push(now)
+                now = next.clone()
+                empty = true
+            }
+            if !empty { now.push(" ") }
+            // A word longer than a line goes on in the next one.
+            for c in word.chars() {
+                let one = ""
+                one.push_scalar(scalar(c))
+                if width_of(now) + width_of(one) > room {
+                    out.push(now)
+                    now = next.clone()
+                }
+                now.push(one)
+            }
+            empty = false
+        }
+        out.push(now)
+    }
+    while out.len() > 0 && out[out.len() - 1] == "" { let _ = out.pop() ?? "" }
+    out
+}
+
+priv fn add(mut to: Vec<NoticeLine>, text: str, w: u16, tone: Tone) { for l in wrap(text, w) { to.push(NoticeLine { text: l.clone(), tone }) } }
+
+priv fn App.notice_lines(a: App, w: u16) -> Vec<NoticeLine> {
+    let out: Vec<NoticeLine> = []
+    if a.updates.jane is .Some(u) {
+        out.push(NoticeLine { text: "jane  ${u.have} → ${u.latest}", tone: .Strong })
+        add(mut out, "Leave with ${a.config.keys.prefix.label()} ${a.config.keys_of(.Detach)}, run `jane update`, and open jane again. Your terminals go on.", w, .Plain)
+        add(mut out, u.notes, w, .Quiet)
+    }
+    if a.updates.hc is .Some(u) {
+        if out.len() > 0 { out.push(NoticeLine { text: "", tone: .Plain }) }
+        out.push(NoticeLine { text: "hc${if a.away.remote { " on ${a.away.label}" } else { "" }}  ${u.have} → ${u.latest}", tone: .Strong })
+        if a.updates.busy { add(mut out, "Updating hc. Your terminals go on.", w, .Busy) }
+        else if a.updates.why != "" { add(mut out, "That failed: ${a.updates.why}", w, .Failed) }
+        else { add(mut out, "Your terminals go on meanwhile.", w, .Plain) }
+        add(mut out, u.notes, w, .Quiet)
+    }
+    out
+}
+
+fn App.notice_key(mut a: App, top: u64, p: Press) {
+    // ctrl+u scrolls elsewhere, and this one cannot be taken back.
+    if p.code == 'u' && (p.mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)) == 0 { a.update_hc() }
+    if p.code == 'q' || p.code == terminal.KEY_ENTER { return }
+    let to = if p.code == 'j' || p.code == terminal.KEY_DOWN { top + 1 }
+        else if p.code == 'k' || p.code == terminal.KEY_UP { if top > 0 { top - 1 } else { 0 } }
+        else if p.code == terminal.KEY_PAGE_DOWN { top + 8 }
+        else if p.code == terminal.KEY_PAGE_UP { if top > 8 { top - 8 } else { 0 } }
+        else if p.code == 'g' || p.code == terminal.KEY_HOME { 0 }
+        else if p.code == 'G' || p.code == terminal.KEY_END { std.u32.MAX.to_u64() }
+        else { top }
+    let (area, text) = a.notice_room()
+    a.open(.Notice { top: std.num.min<u64>(to, if text > area { text - area } else { 0 }) })
+}
+
+priv const WIDTH: u16 = 74
+priv const HEIGHT: u16 = 22
+
+/// How many lines fit, and how many there are.
+priv fn App.notice_room(a: App) -> (u64, u64) {
+    let box = popup(a.cols, a.rows, WIDTH, HEIGHT)
+    (less(box.h, 5).to_u64(), a.notice_lines(less(box.w, 4)).len())
+}
+
+fn App.draw_notice(mut a: App, mut g: terminal.Grid, top: u64) -> HostCursor {
+    let look = a.config.theme
+    let lines = a.notice_lines(less(popup(a.cols, a.rows, WIDTH, HEIGHT).w, 4))
+    let inner = a.draw_window(mut g, WIDTH, std.num.min<u64>(lines.len() + 6, HEIGHT.to_u64()).to_u16(), "● update ready")
+    let room = less(inner.h, 3).to_u64()
+    let first = std.num.min<u64>(top, if lines.len() > room { lines.len() - room } else { 0 })
+    for i in 0..room {
+        if first + i >= lines.len() { break }
+        let line = lines[first + i].clone()
+        let style = match line.tone { .Strong => bold(look.text), .Plain => ink(look.text), .Quiet => ink(look.overlay1), .Busy => ink(look.yellow), .Failed => ink(look.red) }
+        let _ = put(mut g, inner.x + 1, inner.y + 2 + i.to_u16(), less(inner.w, 2), line.text, on(style, look.panel_bg))
+    }
+    if inner.h < 3 { return HostCursor {} }
+    let foot = inner.bottom() - 1
+    if lines.len() > room { let _ = put(mut g, inner.x + 1, foot, less(inner.w, 2), "↑/↓ scroll", on(ink(look.overlay0), look.panel_bg)) }
+    if a.updates.hc is .Some(_) && !a.updates.busy {
+        let label = if a.updates.why == "" { " u update hc " } else { " u try again " }
+        put_right(mut g, inner, foot, label, look.badge(look.accent))
+        let w = std.num.min<u16>(width_of(label), inner.w)
+        a.hit(Box4 { x: inner.right() - w, y: foot, w, h: 1 }, .UpdateHc)
+    }
+    HostCursor {}
+}
