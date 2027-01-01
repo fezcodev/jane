@@ -55,19 +55,21 @@ fn App.keeps_screen(a: App) -> bool { a.away.since > 0 && !a.away.paused && a.ti
 fn Pane.waits(p: Pane) -> bool { p.stale && p.link != Link.Ended }
 
 /// Whether keys and pastes for a pane are dropped.
-fn App.drops(a: App, i: u64) -> bool { a.away.since > 0 && (!a.online || a.panes[i].waits()) || a.away.paused }
+fn App.drops(a: App, i: u64) -> bool { a.panes[i].waits() || a.away.since > 0 && !a.online || a.away.paused }
 
 /// Looks whether everything is fresh again, and keeps the line at the top right true. Called before each frame.
 fn App.look_away(mut a: App, wall: u64) {
-    if a.away.since == 0 {
-        if a.online && a.pulse.unsure > 0 && a.slot.ready { a.tell_unsure() }
-        return
-    }
     let focused = a.pane_at(a.focused())
     let here = focused is .Some(f) && a.panes[f].waits()
+    // A second line took over unseen, but what the user copies holds the old screen.
+    if here && focused is .Some(f) && a.panes[f].is_painted() { a.gone_away(wall) }
+    if a.away.since == 0 {
+        if a.online && !here && a.pulse.unsure > 0 && a.slot.ready { a.tell_unsure() }
+        return
+    }
     let kept = !a.online || a.slot.stale || a.slot.reading
     let old = kept
-    for p in a.panes { if p.shown && p.waits() { old = true } }
+    for p in a.panes { if p.waits() && (p.shown || p.is_painted()) { old = true } }
     if !old {
         a.away.since = 0
         a.banner(.Line { tint: .Gray }, "")

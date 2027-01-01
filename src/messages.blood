@@ -33,6 +33,8 @@ struct Card {
     seconds: u64 = 5
     /// The pane that it is about, or empty.
     pane: str = ""
+    /// The state of the agent there that it tells of.
+    mood: Mood = .None
     /// It cannot wait. The one that it covers goes on after it.
     first: bool = false
     /// What is left of its time when another one covered it.
@@ -173,10 +175,14 @@ fn App.card_gone(mut a: App) {
     a.messages.card = .None
     a.timers.stop(.CardGone)
     a.dirty = true
-    if a.messages.waiting.len() == 0 { return }
-    let c = a.messages.waiting[0].clone()
-    let _ = a.messages.waiting.try_remove(0)
-    a.show_card(move c)
+    while a.messages.waiting.len() > 0 {
+        let c = a.messages.waiting[0].clone()
+        let _ = a.messages.waiting.try_remove(0)
+        if a.still_news(c) {
+            a.show_card(move c)
+            return
+        }
+    }
 }
 
 /// Takes away what was said about a pane, because there is something newer.

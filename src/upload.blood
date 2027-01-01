@@ -228,6 +228,8 @@ priv fn App.push_text(mut a: App, t: u64) {
 
 /// The line is gone, and with it what was on its way.
 fn App.uploads_lost(mut a: App) {
+    // The rest of a long text counts as typed until now.
+    if a.uploads.texts.len() > 0 { a.pulse.typed = now() }
     a.uploads.texts.clear()
     if a.uploads.puts.len() == 0 { return }
     a.uploads.puts.clear()

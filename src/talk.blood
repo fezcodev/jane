@@ -17,6 +17,7 @@ enum Ask {
     Attach { address: str, serial: u64 }
     Run { launch: Launch }
     Check { address: str }
+    Kill { address: str }
     Probe
     Upload { step: Sent }
     Ran { what: Errand }
@@ -186,6 +187,7 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
     match what {
         .Quiet => ()
         .Ran { what } => a.ran(what, r)
+        .Kill { address } => a.ending.retain { e => e != address }
         .Probe => { a.pulse.probing = false }
         .Upload { step } => a.uploaded(step, at, why, kind, text_of(r, "path"))
         .Events => {

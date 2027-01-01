@@ -66,6 +66,8 @@ fn App.close(mut a: App, move e: Edit, terms: Vec<str>) needs { Gh, std.sys.Rand
     after.apply(e)
     let last = after.spaces.len() == 0
     a.edit(move e)
+    // Without a line the layout stays as it is, and so do its programs.
+    if !a.online { return }
     for t in terms { a.kill(t) }
     if last { a.new_space(a.start_folder(), []) }
 }

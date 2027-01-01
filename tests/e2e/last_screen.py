@@ -138,6 +138,39 @@ def test_the_old_screen_scrolls_and_copies_even_when_the_program_has_the_mouse(t
         raise Failed("not copied")
 
 
+def test_what_is_copied_holds_the_old_screen_and_keeps_pastes_away(t):
+    start(t)
+    lines(t, 200)
+    t.act("c")
+    t.see(r"^.{27,40} 2 ")
+    t.see(r"^.{26}.*[$#%]$")
+    t.act("1")
+    t.see("line-200")
+    row = 12
+    t.app.mouse(0, 26, row)
+    t.app.mouse(32, 26 + 7, row)
+    t.app.mouse(0, 26 + 7, row, up=True)
+    t.wait(0.3)
+    cut(t)
+    t.see(OFF)
+    up(t)
+    t.see("● box · connected · finish copying to go on")
+    # Also after another tab was in view.
+    t.act("2")
+    t.gone("finish copying")
+    t.act("1")
+    t.see("finish copying to go on")
+    t.send("\x1b[200~pasted\x1b[201~")
+    t.wait(0.3)
+    t.see("finish copying to go on")
+    t.send("x")
+    t.gone("finish copying")
+    t.send("echo back-$((40+2))\r")
+    t.see("back-42")
+    if "pasted" in t.app.text():
+        raise Failed(t.app.text())
+
+
 def test_a_scrolled_pane_stays_at_its_lines_when_more_came_meanwhile(t):
     start(t)
     lines(t, 200)

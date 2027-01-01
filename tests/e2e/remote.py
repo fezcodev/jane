@@ -140,6 +140,18 @@ def test_a_perl_that_hangs_costs_half_a_second(t):
     same((packs(t), len(t.dials())), (False, 2))
 
 
+def test_a_perl_that_hangs_after_a_password_makes_ssh_ask_once_more(t):
+    perl(t, "exec sleep 60\n")
+    open(t.root + "/locked", "w").close()
+    t.remote(ASKS)
+    t.see("me@box's password:$")
+    t.send("secret\r")
+    t.see(r"(?s)password:.*me@box's password:$")
+    t.send("secret\r")
+    works(t)
+    same(packs(t), False)
+
+
 def test_a_stream_that_breaks_is_replaced_by_a_plain_line(t):
     """The child that packs ends in the middle, twice."""
     t.remote()
