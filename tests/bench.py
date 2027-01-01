@@ -374,8 +374,8 @@ def shake(run, what, step):
 
 @case
 def history(b):
-    """Scrolling back and searching in 50,000 lines."""
-    with Tabs([[["full", 50000, 0]]]) as t:
+    """Scrolling back and searching in the 2,000 lines of history that a client loads."""
+    with Tabs([[["full", 3000, 0]]]) as t:
         t.settle()
         def work(run, i):
             run.rest(2)

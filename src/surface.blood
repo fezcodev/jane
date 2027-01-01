@@ -69,7 +69,11 @@ fn App.draw_content(mut a: App, mut g: terminal.Grid, mut l: Lanes, x: Tile, i: 
     }
     let bar = a.panes[i].vt.bar()
     if x.gutter { draw_scrollbar(mut g, look, Box4 { x: x.content.right(), y: x.content.y, w: 1, h: x.content.h }, bar, here) }
-    if a.picked.copying && a.picked.address == x.term { return }
+    if a.picked.copying && a.picked.address == x.term {
+        let head = a.panes[i].vt.pinned(PIN_HEAD).y
+        a.picked.row = if head >= bar.offset && head < bar.offset + x.content.h.to_u64() { .Some(x.content.y + (head - bar.offset).to_u16()) } else { .None }
+        return
+    }
     if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() && !a.drops(i) {
         a.cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }
     }

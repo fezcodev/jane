@@ -26,7 +26,9 @@ fn App.bar_area(a: App) -> Box4 {
     if a.mode == Mode.Terminal && a.error == "" { return Box4 {} }
     if a.regions.tabs.h > 0 && a.config.chrome.tabs_below { return a.regions.tabs }
     let s = a.regions.surface
-    if s.h == 0 { Box4 {} } else { Box4 { y: s.bottom() - 1, h: 1, ..s } }
+    if s.h == 0 { return Box4 {} }
+    let last = s.bottom() - 1
+    Box4 { y: if a.mode == Mode.Copy && a.picked.row == .Some(last) { s.y } else { last }, h: 1, ..s }
 }
 
 @derive(Copy, Eq)

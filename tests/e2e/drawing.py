@@ -1,5 +1,5 @@
 """What reaches the host terminal, and what happens when it is slow."""
-import os, random, subprocess, sys, time
+import os, random, shlex, subprocess, sys, time
 import actor
 from bed import HERE, Failed
 from screen import Screen
@@ -46,7 +46,7 @@ def test_leaving_while_the_host_takes_nothing(t):
 
 
 def noise(t, own, seed):
-    t.send(f"exec {sys.executable} {HERE}/tests/actor.py noise {own} {seed}\r")
+    t.send("exec " + shlex.join([sys.executable, HERE + "/tests/actor.py", "noise", str(own), str(seed)]) + "\r")
 
 
 def cell(text, style, bg):
