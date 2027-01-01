@@ -498,14 +498,14 @@ fn Doc.close_tab(mut d: Doc, i: u64, j: u64) {
     }
 }
 
-/// Takes a pane out: the one that shows `term`, or without one the pane `id`.
-priv fn Doc.close_pane(mut d: Doc, id: str, term: str) {
+/// Takes a pane out: the one that shows `term`, or without one the pane `id`. False when there is none.
+priv fn Doc.close_pane(mut d: Doc, id: str, term: str) -> bool {
     for i in 0..d.spaces.len() {
         for j in 0..d.spaces[i].tabs.len() {
             let root = d.spaces[i].tabs[j].root
             // Another program can save a tab that is only the pane itself.
             if root.is_pane() {
-                if if term != "" { root.term == term } else { root.id == id } { d.close_tab(i, j); return }
+                if if term != "" { root.term == term } else { root.id == id } { d.close_tab(i, j); return true }
                 continue
             }
             if !d.spaces[i].tabs[j].root.remove(id, term) { continue }
@@ -514,9 +514,10 @@ priv fn Doc.close_pane(mut d: Doc, id: str, term: str) {
             let left: Vec<(str, str)> = []
             d.spaces[i].tabs[j].root.panes(mut left)
             if left.len() == 0 { d.close_tab(i, j) }
-            return
+            return true
         }
     }
+    false
 }
 
 fn new_tab(id: str, pane: str, term: str) -> Tab {
@@ -556,11 +557,11 @@ fn Doc.apply(mut d: Doc, machine: str, e: Edit) {
         .Split { target, column, pane, term, wrap } => {
             if d.pane_of(term) == "" { d.split(target, column, pane, term, wrap) }
         }
-        .ClosePane { pane } => { if pane != "" { d.close_pane(pane, "") } }
+        .ClosePane { pane } => { if pane != "" { let _ = d.close_pane(pane, "") } }
         .CloseTab { tab } => { if d.tab_place(tab) is .Some(at) { d.close_tab(at.0, at.1) } }
         .CloseSpace { space } => { if d.space_index(space) is .Some(i) { let _ = d.spaces.try_remove(i) } }
         .Gone { term } => {
-            while term != "" && d.pane_of(term) != "" { d.close_pane("", term) }
+            while term != "" && d.close_pane("", term) {}
         }
         .RenameTab { tab, name } => { if d.tab_place(tab) is .Some(at) { d.spaces[at.0].tabs[at.1].name = name.trim() } }
         .RenameSpace { space, name } => { if d.space_index(space) is .Some(i) { d.spaces[i].name = name.trim() } }

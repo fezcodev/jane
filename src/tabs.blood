@@ -19,7 +19,7 @@ fn App.draw_tabs(mut a: App, mut g: terminal.Grid) {
     let first: u64 = 0
     loop {
         let used: u16 = 0
-        for j in first..a.tab_at + 1 { used += widths[j] + 1 }
+        for j in first..std.num.min<u64>(a.tab_at + 1, tabs) { used += widths[j] + 1 }
         if used <= less(bar.w, 3) || first >= a.tab_at { break }
         first += 1
     }

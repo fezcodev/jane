@@ -212,3 +212,15 @@ def test_the_last_workspace_here_makes_a_new_one_beside_a_linked_machine(t):
     t.send("\r")
     t.until("another one", lambda: [s["id"] for s in t.client().layout()[0]["spaces"]] not in ([], [before]))
     t.until("its shell", lambda: len([x for x in t.terminals() if x["state"] == "live" and "/" not in x["address"]]) == 1)
+
+
+def test_a_workspace_without_tabs_gets_one(t):
+    t.link("box")
+    c, _ = far_space(t)
+    c.change(lambda d: d["spaces"].append({"id": "bare", "name": "bare-one", "folder": "", "tabs": []}))
+    t.ready()
+    t.click(*t.find("bare-one"))
+    t.wait(1)
+    t.see("far-work")
+    t.act("c")
+    t.until("a tab in it", lambda: len([s for s in c.layout()[0]["spaces"] if s["id"] == "bare"][0]["tabs"]) == 1)

@@ -101,6 +101,13 @@ test "a split with the id of a pane, and a pane without an id, stay" {
     assert d.terms() == ["t1"]
 }
 
+test "a terminal in a pane that is the whole tab and has children ends nothing and hangs nothing" {
+    let text = "{\"spaces\":[{\"id\":\"a\",\"tabs\":[{\"id\":\"b\",\"root\":{\"id\":\"r\",\"type\":\"block\",\"content\":{\"terminal\":\"t1\"},\"children\":[{\"id\":\"x\",\"type\":\"block\",\"content\":{\"terminal\":\"t2\"}}]}}]}]}"
+    let d = read(text, "")
+    d.apply("", .Gone { term: "t2" })
+    assert d.pane_of("t1") == "r"
+}
+
 priv fn trouble_of(text: str) -> str { trouble_in(std.json.Value.parse(text) ?? std.json.Value.Null) }
 
 test "a layout that nobody here can read is told" {
