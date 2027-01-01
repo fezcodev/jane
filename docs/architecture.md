@@ -16,7 +16,7 @@ What keeps it fast, and should stay that way:
 
 - **Drawing never asks and never waits.** All that a frame needs is already in `App`.
 - **Nothing slow in the loop.** Programs run through `jobs.blood`. Writing to `hc` never blocks: what does not fit waits in `App.out`.
-- **A flood is paid for once per frame.** `hc` sends only as much as jane has paid for (`App.pay`). Paying after a frame instead of after each piece lets `hc` skip what would have scrolled past unseen.
+- **A flood is paid for once per frame.** `hc` sends only as much as jane has paid for (`App.pay`). Paying after a frame instead of after each piece lets `hc` skip what would have scrolled past unseen. Output with an image is paid for at once, because `hc` would skip the image, too.
 - **Hidden panes cost little.** A pane that is not shown attaches without its history, keeps its size, and loads the history when it is first shown.
 - **Programs that change much at once are not shown halfway** (synchronized updates), for at most one second.
 - Scrollback that nobody looks at is packed a little at a time, on the tick.

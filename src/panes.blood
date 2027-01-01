@@ -82,6 +82,12 @@ fn App.kill_again(mut a: App) {
 
 fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     a.panes[i].owed += data.len()
+    if a.images.works && a.panes[i].channel != 0 && has_image(data) {
+        // When hc is far behind, it skips to the last screen, which it paints without images.
+        let (channel, n) = (a.panes[i].channel, a.panes[i].owed)
+        a.panes[i].owed = 0
+        a.credit(channel, n)
+    }
     let waits = a.panes[i].next.is_open()
     if waits {
         a.panes[i].paint.feed(data)

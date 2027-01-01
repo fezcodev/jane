@@ -283,6 +283,25 @@ def test_programs_hear_whether_the_host_shows_images(t):
         same("i=31" in t.app.text(), images)
 
 
+def test_images_larger_than_what_hc_keeps_for_a_slow_client(t):
+    t.ready()
+    # 6 MB of output that does not shrink, in one go.
+    picture = Picture(500, 400, lambda x, y: (0, 0, 0, 255))
+    texts = []
+    for i in range(6):
+        picture.data = random.Random(i).randbytes(len(picture.data))
+        texts.append(f"\x1b[{1 + i // 4 * 12};{1 + i % 4 * 22}H" + picture.command(f"a=T,C=1,i={i + 1},c=20,r=10", "raw"))
+    show(t, "".join(texts) + "\x1b[30;1Hall sent")
+    # Looking at the screen after each piece would make this a slow terminal, and hc gives up on a slow one.
+    t.wait(3)
+    t.see("all sent")
+    image = part(host(t.app), *PANE)
+    for i in range(6):
+        x, y = i % 4 * 22 * 10 + 50, i // 4 * 12 * 20 + 50
+        if image[y][x] is None:
+            raise Failed(f"image {i + 1} is missing")
+
+
 def test_what_pi_sends(t):
     """pi draws an image scaled to cells, and sends all it shows again when it draws its screen anew."""
     t.ready()

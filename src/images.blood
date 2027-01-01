@@ -92,6 +92,9 @@ fn App.images_answered(mut a: App, reply: [u8]) needs { Gh } {
     a.dirty = true
 }
 
+/// Whether output carries a part of an image.
+fn has_image(data: [u8]) -> bool { std.bytes.find(data, 0, data.len(), b"\x1b_G") < data.len() }
+
 /// Only terminals that were tried get compressed images. Ghostty before 1.4.0 crashes on some valid ones.
 fn inflates(name: str) -> bool {
     if name.starts_with("kitty(") || name.starts_with("WezTerm ") { return true }
