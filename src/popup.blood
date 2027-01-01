@@ -62,7 +62,7 @@ fn App.has_popup(a: App) -> bool { a.popup.number != 0 }
 /// Runs a program over the panes.
 fn App.start_popup(mut a: App, move p: Popup) needs { Gh } {
     if a.has_popup() { a.fail_with("there is a popup already"); return }
-    if !a.online { a.fail_with("there is no connection to hc"); return }
+    if !a.online { a.fail_with("${a.place()} is not connected"); return }
     let .Some(b) = popup_box(p.width, p.height, a.regions.surface) else { a.fail_with("the window is too small for a popup"); return }
     let params = "{\"argv\":${json_list(p.argv)},\"env\":${json_map(p.env)},\"rm\":true,\"no_parent\":true,\"display\":${a.display()}"
     params.push(",\"labels\":{\"$POPUP_LABEL\":\"1\",\"$OWNER_LABEL\":${quote(a.popup_owner)}}")

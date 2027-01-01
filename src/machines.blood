@@ -181,7 +181,7 @@ fn App.fresh_on(a: App, machine: str, prefix: str) -> str needs { std.sys.Random
 
 /// Why the layout of a machine cannot change now, or nothing.
 fn App.refusal(a: App, machine: str) -> str {
-    if !a.online { return "no connection to hc" }
+    if !a.online { return "${a.place()} is not connected" }
     let .Some(i) = a.machine_at(machine) else { return "$machine is no machine of hc any more" }
     let m = a.machines.list[i]
     if !m.is_up() { return "$machine is not connected" }

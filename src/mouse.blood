@@ -40,8 +40,8 @@ struct Hit { area: Box4, click: Click }
 fn App.hit(mut a: App, area: Box4, move click: Click) { a.hits.push(Hit { area, click: move click }) }
 
 fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {
-    a.hover_link(kind == terminal.MOUSE_MOVE, mods, x, y)
-    if a.covered() {
+    a.hover_link(kind == terminal.MOUSE_MOVE && !a.away.paused, mods, x, y)
+    if a.overlays.len() > 0 || (a.has_popup() && !a.away.paused) {
         if a.overlays.len() > 0 { a.overlay_mouse(kind, button, x, y) } else { a.popup_mouse(kind, button, mods, x, y) }
         return
     }
@@ -55,6 +55,8 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
         if kind == terminal.MOUSE_PRESS && button == 0 { let _ = a.press_around(x, y) }
         return
     }
+    // Without a line the panes may be covered.
+    if a.away.paused && a.regions.surface.has(x, y) { return }
     // The line with the mode lies over the panes, and is nothing to click on.
     let tile: Option<u64> = if a.bar_area().has(x, y) { .None } else { a.tiles.tiles.find_index { t => t.rect.has(x, y) } }
     if kind >= terminal.MOUSE_SCROLL_UP {
@@ -228,7 +230,8 @@ fn App.to_program(mut a: App, t: Tile, kind: u8, button: u8, mods: u8, x: u16, y
     let address = t.term.clone()
     let c = t.content
     let .Some(i) = a.pane_at(address) else { return false }
-    if !a.panes[i].vt.is_open() || !a.panes[i].vt.wants_mouse() { return false }
+    // The mouse scrolls and selects an old screen, whatever its program wanted.
+    if !a.panes[i].vt.is_open() || !a.panes[i].vt.wants_mouse() || a.drops(i) { return false }
     let cx = std.num.min<u16>(less(x, c.x), less(c.w, 1))
     let cy = std.num.min<u16>(less(y, c.y), less(c.h, 1))
     let bytes = a.keys.mouse(a.panes[i].vt, kind, button, mods, cx, cy, a.cell_w, a.cell_h)

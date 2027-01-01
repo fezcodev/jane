@@ -54,7 +54,7 @@ fn App.new_folder(a: App, machine: str) -> str {
 }
 
 /// The home folder on a machine, or empty when only hc there knows it.
-fn App.home_on(a: App, machine: str) -> str { if machine == "" { a.home.clone() } else { "" } }
+fn App.home_on(a: App, machine: str) -> str { if machine == "" && !a.away.remote { a.home.clone() } else { "" } }
 
 /// Opens a space in a folder of a machine, and ends `kill` once it is there.
 fn App.new_space_on(mut a: App, machine: str, folder: str, move kill: Vec<str>) needs { std.sys.Random } { a.open_space(machine, folder, move kill, "") }

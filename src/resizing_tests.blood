@@ -7,14 +7,14 @@ test "a border is that of the nearest line with a neighbour on that side" {
     let hidden = Node { hidden: true, ..pane_node("x", "") }
     let low = kid("low", .Row, [pane_node("c", ""), hidden, pane_node("d", "")])
     let root = kid("top", .Row, [pane_node("a", ""), kid("col", .Column, [pane_node("b", ""), low])])
-    assert root.divider("a", false, true) == .Some(("top", 0))
-    assert root.divider("a", false, false) is .None
-    assert root.divider("c", false, false) == .Some(("top", 0))
-    assert root.divider("c", false, true) == .Some(("low", 0))
-    assert root.divider("d", false, false) == .Some(("low", 0))
-    assert root.divider("d", false, true) is .None
-    assert root.divider("d", true, false) == .Some(("col", 0))
-    assert root.divider("b", true, true) == .Some(("col", 0))
+    assert root.divider("a", .Right) == .Some(("top", 0))
+    assert root.divider("a", .Left) is .None
+    assert root.divider("c", .Left) == .Some(("top", 0))
+    assert root.divider("c", .Right) == .Some(("low", 0))
+    assert root.divider("d", .Left) == .Some(("low", 0))
+    assert root.divider("d", .Right) is .None
+    assert root.divider("d", .Up) == .Some(("col", 0))
+    assert root.divider("b", .Down) == .Some(("col", 0))
     let all: Vec<str> = []
     root.in_view(mut all)
     assert all == ["a", "b", "c", "d"]

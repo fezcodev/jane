@@ -1,0 +1,136 @@
+/// What the user sees and can do while hc is out of reach: the last screen stays, faded, until each pane has its
+/// new one. Keys for a pane are dropped as long as it shows the old one, because its program may ask something else
+/// by now.
+namespace jane
+
+const UNSURE_SECONDS: u64 = 8
+
+struct Away {
+    /// Whether hc is on another machine, and what the user calls it.
+    remote: bool = false
+    label: str = "hc"
+    /// The name for files that are kept apart for each remote, such as its preferences. Empty on this machine.
+    kept_as: str = ""
+    /// When hc went out of reach, by the clock on the wall, since others stand still while a machine sleeps. 0 when
+    /// everything on the screen is fresh.
+    priv since: u64 = 0
+    /// Why there is no line, for as long as there is none.
+    why: str = ""
+    /// Nothing happens before the user presses a key.
+    paused: bool = false
+    /// The user pressed it.
+    again: bool = false
+}
+
+/// There is no line, or a dial failed. `stops` when another one is no use without the user.
+fn App.cut(mut a: App, why: str, stops: bool) needs { Gh } {
+    a.away.why = clean(why, 400)
+    a.away.paused = stops
+    a.dirty = true
+    if !stops { return }
+    // The screen asks for a key, which must not go to one that it covers.
+    a.unpick()
+    a.mode = .Terminal
+    a.drop_drag()
+}
+
+/// hc went out of reach while it was in use.
+fn App.gone_away(mut a: App, wall: u64) { if a.away.since == 0 && a.has_layout() { a.away.since = wall } }
+
+/// A line works again. The old screen stays until the new one is there.
+fn App.back(mut a: App) {
+    a.away.why = ""
+    a.away.paused = false
+    a.dirty = true
+}
+
+fn App.is_away(a: App) -> bool { a.away.since > 0 || a.pulse.unsure > 0 }
+
+/// Whether the layout of the machine where hc is was read once.
+fn App.has_layout(a: App) -> bool { a.machines.list[0].slot.ready }
+
+fn App.place(a: App) -> str { a.away.label.clone() }
+
+/// Whether the last screen shows, until the fresh one is there.
+fn App.keeps_screen(a: App) -> bool { a.away.since > 0 && !a.away.paused && a.tiles.tiles.len() > 0 }
+
+/// Whether this pane still shows what it did before the line was lost, and a new screen is to come.
+fn Pane.waits(p: Pane) -> bool { p.stale && p.link != Link.Ended }
+
+/// Whether keys and pastes for a pane are dropped.
+fn App.drops(a: App, i: u64) -> bool { a.panes[i].waits() || a.away.since > 0 && !a.online || a.away.paused }
+
+/// Looks whether everything is fresh again, and keeps the line at the top right true. Called before each frame.
+fn App.look_away(mut a: App, wall: u64) {
+    let focused = a.pane_at(a.focused())
+    let here = focused is .Some(f) && a.panes[f].waits()
+    // A second line took over unseen, but what the user copies holds the old screen.
+    if here && focused is .Some(f) && a.panes[f].is_painted() { a.gone_away(wall) }
+    if a.away.since == 0 {
+        if a.online && !here && a.pulse.unsure > 0 && a.has_layout() { a.tell_unsure() }
+        return
+    }
+    let kept = !a.online || a.machines.list[0].slot.stale || a.machines.list[0].slot.reading
+    let old = kept
+    for p in a.panes { if p.waits() && (p.shown || p.is_painted()) { old = true } }
+    if !old {
+        a.away.since = 0
+        a.banner(.Line { tint: .Gray }, "")
+        a.timers.stop(.Away)
+        a.dirty = true
+        a.tell_unsure()
+        return
+    }
+    if a.away.paused || a.tiles.tiles.len() == 0 {
+        a.banner(.Line { tint: .Gray }, "")
+        return
+    }
+    // The line speaks of the pane that the keys go to: one that is fresh takes them, whatever the others do.
+    if !kept && !here {
+        a.banner(.Line { tint: .Gray }, "")
+        a.tell_unsure()
+        return
+    }
+    if here && focused is .Some(f) && a.panes[f].is_painted() {
+        a.banner(.Line { tint: .Green }, "● ${a.place()} · connected · finish copying to go on")
+        return
+    }
+    let s = if wall > a.away.since { (wall - a.away.since) / 1_000_000_000 } else { 0 }
+    let time = if s == 0 { "" } else if s < 60 { " · ${s}s" } else if s < 3600 { " · ${s / 60}m" } else { " · ${s / 3600}h ${s / 60 % 60}m" }
+    a.banner(.Line { tint: .Yellow }, "◐ ${a.place()} · reconnecting$time · keys are off")
+    a.timers.set(.Away, now() + 1_000_000_000 - (if wall > a.away.since { (wall - a.away.since) % 1_000_000_000 } else { 0 }))
+}
+
+/// Says so when something was typed that hc never answered. Nobody can tell whether it arrived, so jane never sends
+/// it again: that could run something twice.
+priv fn App.tell_unsure(mut a: App) {
+    if !a.pulse.take_unsure() || !a.away.remote { return }
+    a.card(Card { title: "reconnected to ${a.place()}", body: "what you typed last may not have arrived", dot: .Yellow, seconds: UNSURE_SECONDS, first: true })
+}
+
+/// What stands in the middle when there is no screen to keep.
+fn App.no_line(a: App) -> Vec<str> {
+    let lines: Vec<str> = []
+    if a.online { lines.push("${a.place()}: loading the layout.") } else if a.away.paused { lines.push("${a.place()}: disconnected.") } else { lines.push("${a.place()}: ${if a.has_layout() { "reconnecting" } else { "connecting" }}.") }
+    if a.away.why != "" { lines.push(a.away.why.clone()) }
+    if a.away.paused { lines.push("press r to try again") }
+    lines
+}
+
+// ---- Calls to hc about the line itself ----
+
+/// Asks hc for anything, to hear whether the line works.
+fn App.probe(mut a: App, woke: bool, at: u64) {
+    a.pulse.probing = true
+    a.pulse.probed = at
+    a.pulse.woke = woke
+    a.ask("server.status", "{}", .Probe)
+}
+
+/// Ends the far side of an earlier line. The kernels at both ends can still deliver what that line took in, seconds
+/// after a new one works, and a late key would then land among new ones. The id may be in use again, so only a
+/// process that looks right is ended.
+fn App.end_bridge(mut a: App, pid: i32) {
+    let script = r#"case "$(ps -o args= -p "$1")" in *"herdr-core connect"|*"hc connect") kill "$1" ;; esac"#
+    a.ask("machine.exec", "{\"argv\":[\"sh\",\"-c\",${quote(script)},\"sh\",\"$pid\"]}", .Quiet)
+}

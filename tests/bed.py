@@ -1,5 +1,5 @@
 """A test bed: an hc core of its own, and jane on it in a terminal of its own."""
-import base64, json, os, re, socket, subprocess
+import base64, json, os, re, socket, struct, subprocess
 from hc import Client
 from screen import Screen
 
@@ -8,6 +8,15 @@ CORE = HERE + "/tools/core.sh"
 PREFIX = "\x02"
 # What the emulated terminal can do, whatever terminal or runner the tests themselves run in.
 TERMINAL = ("TERM=xterm-256color", "COLORTERM=truecolor")
+SSH = """#!/bin/sh
+echo $$ >> "$HOME/dials"
+PATH=${PATH#*/near:}
+n=$(wc -l < "$HOME/dials" | tr -d " ")
+asks=0
+while [ "$1" != -- ]; do [ "$1" != BatchMode=no ] || asks=1; shift; done
+BEFORE
+eval "exec $3"
+"""
 
 
 class Failed(Exception):
@@ -72,22 +81,30 @@ class Bed:
         with open(self.root + "/config/jane/config.toml", "w") as f:
             f.write(text)
 
+    def call(self, method, **params):
+        """Asks the test core something as another program would."""
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(10)
+            s.connect(self.socket)
+            hello = {"jsonrpc": "2.0", "id": 0, "method": "hello", "params": {"generation": 1, "framed": True}}
+            s.sendall(json.dumps(hello).encode() + b"\n")
+            f = s.makefile("rb")
+            f.readline()
+            body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+            s.sendall(struct.pack("<IBI", 0, 0, len(body)) + body)
+            head = f.read(9)
+            answer = json.loads(f.read(struct.unpack("<IBI", head)[2]))
+        if "error" in answer:
+            raise Failed(f"{method}: {answer['error']}")
+        return answer["result"]
+
+    def doc(self):
+        """The layout as it is stored, and its version."""
+        got = self.call("doc.get", name="herdr-app")
+        return got["value"], got["version"]
+
     def terminals(self):
         return json.loads(self.hc("ls"))["terminals"]
-
-    def call(self, method, **params):
-        """Asks the core directly, as jane does."""
-        with socket.socket(socket.AF_UNIX) as s:
-            s.settimeout(5)
-            s.connect(self.socket)
-            hello = {"jsonrpc": "2.0", "id": 0, "method": "hello", "params": {"generation": 1}}
-            with s.makefile("rw") as f:
-                f.write(json.dumps(hello) + "\n" + json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n")
-                f.flush()
-                while True:
-                    answer = json.loads(f.readline())
-                    if answer.get("id") == 1:
-                        return answer["result"]
 
     def start(self, cols=120, rows=34, args=(), home=None, env=()):
         """Starts jane, with `env` as `NAME=value`. The one before, if any, is closed."""
@@ -101,6 +118,31 @@ class Bed:
         """One more jane on the same core, beside `app`. The caller closes it."""
         jane = os.environ.get("JANE", HERE + "/jane")
         return Screen([CORE, "run", self.root, "env", *TERMINAL, jane, "--socket", self.socket], cols, rows)
+
+    def remote(self, before="", session="", args=(), env=(), **size):
+        """Starts jane with `--remote box`, and a stand-in for ssh that runs the command here. It notes the process id
+        of each dial in `dials` and then runs `before`, a piece of shell. There `$n` is 1 for the first dial, and
+        `$asks` is 1 when ssh may ask in the terminal. Programs in `near` are found only on this side."""
+        self.leave()
+        os.makedirs(self.root + "/bin", exist_ok=True)
+        if not os.path.exists(self.root + "/bin/herdr-core"):
+            os.symlink(os.environ["HC_BIN"], self.root + "/bin/herdr-core")
+        with open(self.root + "/bin/ssh", "w") as f:
+            f.write(SSH.replace("BEFORE", before))
+        os.chmod(self.root + "/bin/ssh", 0o755)
+        jane = os.environ.get("JANE", HERE + "/jane")
+        where = ["--remote", "box", *(["--session", session] if session else [])]
+        path = f"PATH={self.root}/near:{self.root}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        self.app = Screen([CORE, "run", self.root, "env", *TERMINAL, path, *env, jane, *where, *args], **{"cols": 120, "rows": 34, **size})
+        return self.app
+
+    def dials(self):
+        """The process ids of the dials so far."""
+        try:
+            with open(self.root + "/dials") as f:
+                return [int(x) for x in f.read().split()]
+        except FileNotFoundError:
+            return []
 
     def ready(self, **size):
         """Starts jane and waits for a shell with the prompt `ready> `."""

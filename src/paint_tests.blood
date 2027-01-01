@@ -1,0 +1,52 @@
+namespace jane
+
+test "a first paint ends at its mark, wherever the stream is cut" {
+    let all = b"\x18\x1b[H\x1b[2Jline\x1b[?900x\x1b[?9001l"
+    for cut in 1..all.len() {
+        let p = Paint {}
+        p.feed(all[0..cut])
+        assert !p.whole
+        p.feed(all[cut..all.len()])
+        assert p.whole
+    }
+    let slow = Paint {}
+    for i in 0..all.len() - 1 { slow.feed(all[i..i + 1]) }
+    assert !slow.whole
+    slow.feed(b"h")
+    assert slow.whole
+}
+
+priv fn printed(from: u64, to: u64) -> Vt needs { Gh, Hooks } {
+    let v = Vt.open(12, 4)
+    for i in from..to { v.feed(std.bytes.of_str("line $i\r\n")) }
+    v
+}
+
+test "a new screen shows the rows of the old one" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let old = printed(0, 60)
+        assert old.lines(0, 2).len() == 2 && old.lines(1, 2)[0] == "line 1"
+        assert old.lines(58, 61).len() == 2
+        old.scroll(-9)
+        let top = old.lines(old.bar().offset, old.bar().offset + 1)[0].clone()
+
+        // Ten more lines came, and the oldest are gone.
+        let more = printed(20, 70)
+        more.scroll_as(old)
+        assert more.lines(more.bar().offset, more.bar().offset + 1)[0] == top
+        more.free()
+
+        let other = printed(500, 560)
+        other.scroll_as(old)
+        assert other.bar().most() - other.bar().offset == 9
+        other.free()
+
+        // At the end it stays at the end.
+        old.to_bottom()
+        let end = printed(0, 70)
+        end.scroll_as(old)
+        assert !end.scrolled_back()
+        end.free()
+        old.free()
+    }
+}

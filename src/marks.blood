@@ -56,12 +56,12 @@ fn Vt.inside(v: Vt, p: Point) -> Point needs { Gh } {
 enum Coat { Solid, Over, Line }
 
 @derive(Copy)
-struct Paint { from: Point, to: Point, style: terminal.Style, coat: Coat }
+struct Stroke { from: Point, to: Point, style: terminal.Style, coat: Coat }
 
 priv const ATTR_SHIFT: u64 = 32
 
 /// Puts the marks on the row `y`, which the lanes hold. Later ones lie over earlier ones.
-fn Lanes.paint(mut l: Lanes, marks: [Paint], y: u64) {
+fn Lanes.paint(mut l: Lanes, marks: [Stroke], y: u64) {
     let n = l.a.len()
     for m in marks {
         if n == 0 || y < m.from.y || y > m.to.y { continue }

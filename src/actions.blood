@@ -79,10 +79,10 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
             let list = a.agent_order()
             if n < list.len() { a.show_pane(a.model.agents[list[n]].pane.clone()) }
         }
-        .ResizeLeft => a.push_seam(false, false)
-        .ResizeDown => a.push_seam(true, true)
-        .ResizeUp => a.push_seam(true, false)
-        .ResizeRight => a.push_seam(false, true)
+        .ResizeLeft => a.push_seam(.Left)
+        .ResizeDown => a.push_seam(.Down)
+        .ResizeUp => a.push_seam(.Up)
+        .ResizeRight => a.push_seam(.Right)
         .NavUp => a.step_nav(-1)
         .NavDown => a.step_nav(1)
         .Machines | .ReloadConfig | .NewWorktree | .OpenWorktree | .RemoveWorktree => a.fail_with("jane cannot do this yet")

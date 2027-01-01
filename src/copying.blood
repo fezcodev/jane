@@ -54,8 +54,6 @@ fn App.unpick(mut a: App) needs { Gh } {
     a.panes[i].vt.unpin()
     a.loosen(i)
     a.soak(i)
-    // Its history came meanwhile, and waited for this.
-    if a.panes[i].loaded { a.take_load(i) }
 }
 
 /// A selection belongs to what has the focus.
@@ -73,23 +71,23 @@ fn App.chosen_cells(a: App, i: u64) -> Option<(Point, Point)> needs { Gh } {
 }
 
 /// What lies over the text of a terminal: matches of the search, the selection, the cursor of copy mode, and a link.
-fn App.marks_on(a: App, i: u64) -> Vec<Paint> needs { Gh } {
-    let out: Vec<Paint> = []
+fn App.marks_on(a: App, i: u64) -> Vec<Stroke> needs { Gh } {
+    let out: Vec<Stroke> = []
     let look = a.config.theme
     if a.picked.address == a.panes[i].address {
         let v = a.panes[i].vt
         if a.found.query != "" {
             let top = v.bar().offset
             for m in v.find_near(a.found.query, top, top + v.rows.to_u64()) {
-                out.push(Paint { from: Point { x: m.x, y: m.y }, to: Point { x: m.to_x, y: m.to_y }, style: terminal.style_fg_bg(look.text, look.surface1), coat: .Over })
+                out.push(Stroke { from: Point { x: m.x, y: m.y }, to: Point { x: m.to_x, y: m.to_y }, style: terminal.style_fg_bg(look.text, look.surface1), coat: .Over })
             }
         }
-        if a.chosen_cells(i) is .Some(c) { out.push(Paint { from: c.0, to: c.1, style: a.selected_style(), coat: .Solid }) }
+        if a.chosen_cells(i) is .Some(c) { out.push(Stroke { from: c.0, to: c.1, style: a.selected_style(), coat: .Solid }) }
         let strong = look.badge(look.accent)
-        if a.found.at is .Some(_) { out.push(Paint { from: v.pinned(PIN_HIT), to: v.pinned(PIN_HIT_END), style: strong, coat: .Over }) }
-        if a.picked.copying { out.push(Paint { from: v.pinned(PIN_HEAD), to: v.pinned(PIN_HEAD), style: strong, coat: .Over }) }
+        if a.found.at is .Some(_) { out.push(Stroke { from: v.pinned(PIN_HIT), to: v.pinned(PIN_HIT_END), style: strong, coat: .Over }) }
+        if a.picked.copying { out.push(Stroke { from: v.pinned(PIN_HEAD), to: v.pinned(PIN_HEAD), style: strong, coat: .Over }) }
     }
-    if a.hovered(i) is .Some(w) { out.push(Paint { from: w.from, to: w.to, style: terminal.style_full(terminal.Color.Default, terminal.Color.Default, terminal.ATTR_UNDERLINE), coat: .Line }) }
+    if a.hovered(i) is .Some(w) { out.push(Stroke { from: w.from, to: w.to, style: terminal.style_full(terminal.Color.Default, terminal.Color.Default, terminal.ATTR_UNDERLINE), coat: .Line }) }
     out
 }
 

@@ -6,31 +6,31 @@ priv const RESIZE_STEP: f64 = 0.05
 
 /// The border of a pane on one side: the line, and which of its kids comes before it. Without one in the line that is
 /// nearest it is that of the next one out.
-fn Node.divider(n: Node, pane: str, column: bool, after: bool) -> Option<(str, u64)> {
+fn Node.divider(n: Node, pane: str, side: Side) -> Option<(str, u64)> {
     let .Some(at) = n.kids.find_index({ k => k.holds(pane) }) else { return .None }
-    let inner = n.kids[at].divider(pane, column, after)
-    if inner is .Some(_) || n.shape != (if column { Shape.Column } else { Shape.Row }) { return inner }
-    if after { return if n.kids[at + 1..n.kids.len()].any({ k => !k.hidden }) { .Some((n.id.clone(), at)) } else { .None } }
+    let inner = n.kids[at].divider(pane, side)
+    if inner is .Some(_) || n.shape != (if side is .Up | .Down { Shape.Column } else { Shape.Row }) { return inner }
+    if side is .Down | .Right { return if n.kids[at + 1..n.kids.len()].any({ k => !k.hidden }) { .Some((n.id.clone(), at)) } else { .None } }
     for i in 0..at { if !n.kids[at - 1 - i].hidden { return .Some((n.id.clone(), at - 1 - i)) } }
     .None
 }
 
-priv fn App.divider(a: App, column: bool, after: bool) -> Option<(str, u64)> {
+priv fn App.divider(a: App, side: Side) -> Option<(str, u64)> {
     let pane = a.pane()
     let root = a.doc.spaces[a.space_at].tabs[a.tab_at].root
-    let near = root.divider(pane, column, after)
-    if near is .Some(_) { near } else { root.divider(pane, column, !after) }
+    let near = root.divider(pane, side)
+    if near is .Some(_) { near } else { root.divider(pane, match side { .Left => .Right, .Right => .Left, .Up => .Down, .Down => .Up }) }
 }
 
 /// A key moves the border of the focused pane on the side that it names, or else the one on the other side.
-fn App.push_seam(mut a: App, column: bool, after: bool) needs { Gh } {
+fn App.push_seam(mut a: App, side: Side) needs { Gh } {
     if a.space == "" || a.tiles.zoomed { return }
-    let .Some(d) = a.divider(column, after) else { return }
+    let .Some(d) = a.divider(side) else { return }
     let .Some(i) = a.tiles.seams.find_index({ s => s.node == d.0 && s.index == d.1 }) else { return }
     let s = a.tiles.seams[i]
     let step = (if s.column { s.area.h } else { s.area.w }).to_f64() * RESIZE_STEP
     let first = s.len.to_f64() * s.first / (s.first + s.second)
-    let e = a.weighed(d.0, d.1, if after { first + step } else { first - step }, s.len, s.first + s.second)
+    let e = a.weighed(d.0, d.1, if side is .Down | .Right { first + step } else { first - step }, s.len, s.first + s.second)
     if e is .Some(x) { a.edit(x.clone()) }
 }
 

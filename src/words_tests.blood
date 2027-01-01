@@ -62,9 +62,9 @@ test "marks lie over the text, and never on half a character" {
         let solid = terminal.style_fg_bg(terminal.ansi(0), terminal.ansi(7))
         let line = terminal.style_full(terminal.Color.Default, terminal.Color.Default, terminal.ATTR_UNDERLINE)
         let marks = [
-            Paint { from: Point { x: 1, y: 0 }, to: Point { x: 2, y: 0 }, style: solid, coat: .Solid }
-            Paint { from: Point { x: 4, y: 0 }, to: Point { x: 1, y: 1 }, style: terminal.style_fg_bg(terminal.ansi(1), terminal.ansi(2)), coat: .Over }
-            Paint { from: Point { x: 0, y: 1 }, to: Point { x: 0, y: 1 }, style: line, coat: .Line }
+            Stroke { from: Point { x: 1, y: 0 }, to: Point { x: 2, y: 0 }, style: solid, coat: .Solid }
+            Stroke { from: Point { x: 4, y: 0 }, to: Point { x: 1, y: 1 }, style: terminal.style_fg_bg(terminal.ansi(1), terminal.ansi(2)), coat: .Over }
+            Stroke { from: Point { x: 0, y: 1 }, to: Point { x: 0, y: 1 }, style: line, coat: .Line }
         ]
         let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, 10, 4), mut lanes, marks, 0)
         assert terminal.cell_style(g, 0, 0).bg == terminal.Color.Default

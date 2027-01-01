@@ -29,11 +29,21 @@ fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Cl
         let waker = wake.waker()
         let one = fork { work(todo, done, waker) }
         let two = fork { work(todo, done, waker) }
-        why = live(mut a, mut w, mut h, wake, todo, done)
-        a.end_popup()
-        let _ = w.send(mut a.out)
-        // The host gets its screen back before a slow job can hold things up.
-        code = h.close()
+        a.start_status()
+        a.play(.Write { step: 0 })
+        loop {
+            why = live(mut a, mut w, mut h, wake, todo, done)
+            if w.wants_terminal { hush(mut h) } else {
+                a.end_popup()
+                w.send(mut a.out)
+            }
+            // The host gets its screen back before a slow job can hold things up.
+            code = h.close()
+            if a.quit || why != "" || !w.wants_terminal { break }
+            why = w.ask(mut a, wake)
+            if why != "" && !a.has_layout() { break }
+            h = terminal.Host.open_options(terminal.HostOptions { mouse: a.config.ui.mouse_capture })
+        }
         todo.close()
         one.join_ok()
         two.join_ok()
@@ -48,22 +58,37 @@ fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Cl
     code.to_u8()
 }
 
+/// Waits for what the host still answers to earlier questions, or ssh would take it for a password.
+priv fn hush(mut h: terminal.Host) needs { std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    if !h.write("\x1b[5n") { return }
+    let until = now() + 1_000_000_000
+    let some: [u8; 4096] = [0; 4096]
+    let heard = std.bytes.Bytes.new()
+    while now() < until {
+        let n = h.read(until, mut some)
+        if n < 0 { return }
+        heard.push_bytes(some[0..n.to_u64()])
+        if std.bytes.rfind(heard.view_of(), "\x1b[0n") is .Some(_) { return }
+    }
+}
+
 /// Returns why it had to end, or nothing.
 priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeChannel, todo: std.sync.Channel<Job>, done: std.sync.Channel<Done>) -> str needs { Gh, Hooks, std.sys.Env, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
     let ws = h.size()
     let u = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, ws.ws_col, ws.ws_row)
     a.resized(ws.ws_col, ws.ws_row, ws.ws_xpixel.to_u32(), ws.ws_ypixel.to_u32())
     a.timers.set(.Tick, now() + TICK_NS)
-    a.start_status()
-    a.play(.Write { step: 0 })
     let keys: [u8; 65536] = [0; 65536]
     let shown = Shown {}
     let sink = Sink.new()
     a.host_out.push_str("\x1b[?$MODE_MARGINS$$p")
     defer sink.finish(mut h)
-    while !a.quit {
+    a.dirty = true
+    while !a.quit && !w.wants_terminal {
         a.sync()
+        a.take_screens()
         if a.stale { a.relayout() }
+        if a.is_away() { a.look_away(std.sys.Clock.wall().ns.to_u64()) }
         a.freshen()
         let held = a.held_until()
         let what = a.to_draw(held > 0)
@@ -79,16 +104,16 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         }
         if !sink.push(mut h) { break }
         for j in std.mem.take(mut a.jobs.todo) { let _ = todo.send(j.clone()) }
-        let ok = w.send(mut a.out)
+        w.send(mut a.out)
+        w.watch(mut a)
         // Wait for the host, hc, a job, or the next thing that is due.
         let until = a.timers.next(now() + LONG_TICK_NS)
         if held > 0 { until = std.num.min<u64>(until, held) }
         if !sink.is_empty() { until = std.num.min<u64>(until, sink.again(now())) } else if what != Draw.Nothing { until = std.num.min<u64>(until, due) }
-        if a.out.len() > 0 { until = std.num.min<u64>(until, now() + 300_000) }
         // A lone Escape byte becomes a key once nothing follows it for 25 ms.
         until = u.wait_deadline(until)
         let t = now()
-        let ready: i32 = if ok { wake.wait_host(mut h, w.raw(), if until > t { (until - t).to_i64() } else { 0 }) } else { 0 }
+        let ready = wake.wait_host(mut h, w.raw(), if until > t { (until - t).to_i64() } else { 0 })
         if ready < 0 { break }
         if (ready & terminal.WAIT_RESIZE) != 0 {
             let s = h.size()
@@ -96,12 +121,8 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
             a.resized(s.ws_col, s.ws_row, s.ws_xpixel.to_u32(), s.ws_ypixel.to_u32())
         }
         if ((ready & terminal.WAIT_INPUT) != 0 || u.wait_deadline(0) != 0) && !hear(mut a, mut h, mut u, mut keys, (ready & terminal.WAIT_INPUT) != 0) { break }
-        let heard = if !ok { Heard.Gone } else if (ready & terminal.WAIT_EXTRA) != 0 { w.read(mut a) } else { Heard.Fine }
-        match heard {
-            .Fine => ()
-            .Gone => w.broke(mut a)
-            .Refused { why } => return why
-        }
+        if (ready & terminal.WAIT_EXTRA) != 0 { w.read(mut a) }
+        w.watch(mut a)
         loop {
             let got = done.try_recv()
             if move got is .Ok(d) { a.finished(move d) } else { break }

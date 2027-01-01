@@ -56,7 +56,7 @@ fn style_bits(s: CellStyle) -> u16 {
 }
 
 /// Draws the visible rows into `r` of the grid, from row `skip` on, with `marks` over them.
-fn Vt.draw(mut v: Vt, mut g: terminal.Grid, r: ui.tokens.Area, mut l: Lanes, marks: [Paint], skip: u16) -> VtCursor needs { Gh } {
+fn Vt.draw(mut v: Vt, mut g: terminal.Grid, r: ui.tokens.Area, mut l: Lanes, marks: [Stroke], skip: u16) -> VtCursor needs { Gh } {
     v.look()
     let _ = Gh.state_u64(v.state, STATE_ROWS, mut v.rows_it)
     for _i in 0..skip { let _ = Gh.rows_next(v.rows_it) }

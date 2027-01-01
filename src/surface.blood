@@ -6,7 +6,7 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) needs { Gh } {
     let look = a.config.theme
     a.cursor = HostCursor {}
     a.wet = false
-    if a.tiles.tiles.len() == 0 {
+    if a.away.paused || a.tiles.tiles.len() == 0 {
         a.paint_splash(a.regions.surface, a.why_empty()).draw(mut g)
         return
     }
@@ -23,7 +23,7 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) needs { Gh } {
 
 /// Whether new text in a terminal changes nothing but its pane or the popup. What lies over them must be drawn
 /// again after them: messages and the popup are, and everything else needs its line here.
-fn App.only_text(a: App) -> bool { a.mode == Mode.Terminal && a.error == "" && a.online && a.overlays.len() == 0 }
+fn App.only_text(a: App) -> bool { a.mode == Mode.Terminal && a.error == "" && a.overlays.len() == 0 && !a.keeps_screen() && !a.away.paused }
 
 /// Draws the terminals with new text over the last frame, and nothing else. One that is in the middle of a
 /// synchronized update waits for its end.
@@ -70,17 +70,16 @@ fn App.draw_content(mut a: App, mut g: terminal.Grid, mut l: Lanes, x: Tile, i: 
     let bar = a.panes[i].vt.bar()
     if x.gutter { draw_scrollbar(mut g, look, Box4 { x: x.content.right(), y: x.content.y, w: 1, h: x.content.h }, bar, here) }
     if a.picked.copying && a.picked.address == x.term { return }
-    if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() {
+    if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() && !a.drops(i) {
         a.cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }
     }
 }
 
 /// What to say in the place of the panes.
 priv fn App.why_empty(a: App) -> Vec<str> {
-    if !a.online { return ["no connection to hc; trying again"] }
     let slot = a.machines.list[0].slot
-    if slot.trouble != "" { return ["cannot read the layout", slot.trouble.clone()] }
-    if !slot.ready { return ["loading the layout"] }
+    if a.online && slot.trouble != "" { return ["cannot read the layout", slot.trouble.clone()] }
+    if !a.online || !slot.ready || a.away.paused { return a.no_line() }
     ["${a.config.keys.prefix.label()} ${a.config.keys_of(.NewSpace)}  new workspace"]
 }
 

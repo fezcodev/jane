@@ -11,7 +11,8 @@ fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs 
     a.pictures.tabs.draw(mut g)
     a.pictures.header.draw(mut g)
     a.draw_panes(mut g, mut l)
-    if a.has_popup() { a.draw_popup(mut g, mut l) }
+    if a.has_popup() && !a.away.paused { a.draw_popup(mut g, mut l) }
+    a.fade(mut g)
     a.draw_bar(mut g)
     a.draw_messages(mut g)
     a.pictures.switcher.draw(mut g)
@@ -22,7 +23,7 @@ fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs 
 
 /// Where the line with the mode and its keys is, or an error: over the tabs when they are at the bottom.
 fn App.bar_area(a: App) -> Box4 {
-    if a.mode == Mode.Terminal && a.error == "" && a.online { return Box4 {} }
+    if a.mode == Mode.Terminal && a.error == "" { return Box4 {} }
     if a.regions.tabs.h > 0 && a.config.chrome.tabs_below { return a.regions.tabs }
     let s = a.regions.surface
     if s.h == 0 { Box4 {} } else { Box4 { y: s.bottom() - 1, h: 1, ..s } }
@@ -35,7 +36,7 @@ fn App.draw_bar(mut a: App, mut g: terminal.Grid) {
     let bar = a.bar_area()
     if bar.h == 0 { return }
     let look = a.config.theme
-    let error = if a.online { a.error.clone() } else { "the connection to hc is gone; trying again" }
+    let error = a.error.clone()
     fill(mut g, bar, look.panel_bg)
     if error == "" && a.mode == Mode.Copy && a.found.typing {
         a.draw_search(mut g, bar)

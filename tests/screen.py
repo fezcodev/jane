@@ -88,16 +88,25 @@ class Screen:
             if left <= 0 or self.ended:
                 return until is None and not self.ended
             if select.select([self.fd], [], [], min(left, 0.05))[0]:
-                try:
-                    data = os.read(self.fd, 1 << 16)
-                except BlockingIOError:
-                    continue
-                except OSError:
-                    data = b""
-                if data:
-                    self.feed(data)
-                else:
-                    self.ended = True
+                self.take()
+
+    def take(self):
+        """Reads the output that is there."""
+        try:
+            data = os.read(self.fd, 1 << 16)
+        except BlockingIOError:
+            return
+        except OSError:
+            data = b""
+        if data:
+            self.feed(data)
+        else:
+            self.ended = True
+
+    def step(self, seconds=0.5):
+        """Reads the next frame, if one comes in time: all that the program writes in one go."""
+        before = self.bytes
+        self.pump(seconds, lambda: self.bytes > before and self.raw.rfind(b"\x1b[?2026h") <= self.raw.rfind(b"\x1b[?2026l"))
 
     def send(self, data):
         data = data.encode() if isinstance(data, str) else data
@@ -105,8 +114,9 @@ class Screen:
             try:
                 data = data[os.write(self.fd, data):]
             except BlockingIOError:
-                if select.select([self.fd], [self.fd], [], 0.02)[0]:
-                    self.pump(0.001)
+                # macOS takes 1 kB at a time, so a long text goes on as soon as there is room.
+                if select.select([self.fd], [self.fd], [], 0.05)[0]:
+                    self.take()
             except OSError:
                 self.ended = True
 
