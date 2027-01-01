@@ -57,7 +57,7 @@ class Screen:
                 os._exit(127)
         self.winsize()
         os.set_blocking(self.fd, False)
-        self.started = time.monotonic()
+        self.started = time.perf_counter()
         os.write(go, b"x")
         os.close(go)
         os.close(ready)

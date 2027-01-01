@@ -1,0 +1,76 @@
+"""The programs inside the terminals of a bench.
+
+actor.py echo MARK          answers every key with the next glyph of a long row, so that each answer is known by its glyph
+actor.py full LINES MARK    fills its scrollback, and again at every Enter
+actor.py agent MARK         draws like a busy coding agent: a spinner, a title that turns and text that streams
+"""
+import os, sys, termios, time, tty
+
+# One cell wide, and in no text that a program around the terminal would draw itself.
+GLYPHS, GLYPH_COUNT = 0x1401, 350
+MARKS = GLYPHS + GLYPH_COUNT
+# Stands beside the word "landmark", 1,000 lines above the end of what `full` prints.
+FOUND = 239
+WORDS = "the quick reading of a long file shows that each part was written for a reason and then changed again".split()
+
+
+def glyph(n):
+    return chr(GLYPHS + n % GLYPH_COUNT)
+
+
+def mark(n):
+    return chr(MARKS + n)
+
+
+def write(text):
+    data = text.encode()
+    while data:
+        data = data[os.write(1, data):]
+
+
+def lines(start, count):
+    out = []
+    for n in range(start, start + count):
+        words = " ".join(WORDS[(n * 7 + k * 3) % len(WORDS)] for k in range(6 + n % 9))
+        out.append(f"\x1b[3{n % 7 + 1}m{n:7}\x1b[0m {words} \x1b[2m{n * 7919 % 100003}\x1b[0m\r\n")
+    return out
+
+
+def echo(own):
+    write("\x1b[2J\x1b[H" + mark(own) + "\r\n")
+    n = 0
+    while data := os.read(0, 64):
+        for _ in data:
+            write(("\r\x1b[K" if n % 60 == 0 else "") + glyph(n))
+            n += 1
+
+
+def full(count, own):
+    n = 0
+    while True:
+        for at in range(0, count, 500):
+            write("".join(lines(n + at, min(500, count - at))))
+            if at == count - 1500:
+                write("here is the landmark " + mark(FOUND) + "\r\n")
+        n += count
+        write(mark(own))
+        while b"\r" not in os.read(0, 64):
+            pass
+        write("\r\n")
+
+
+def agent(own):
+    n = own * 1000
+    write("\x1b]7501;state=working:app=pi\x1b\\" + mark(own) + "\r\n\n\n\n")
+    while True:
+        spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[n % 10]
+        foot = f"\x1b[36m{spin}\x1b[0m thinking, {n} tokens\x1b[K\r\n\x1b[2m~/work (main)   {n % 100}% of the context\x1b[0m\x1b[K"
+        text = "".join(f"{x[:-2]}\x1b[K\r\n" for x in lines(n, 2)) if n % 3 == 0 else ""
+        write(f"\x1b]0;{spin} agent {own}\x1b\\\x1b[?2026h\x1b[1A\r{text}{foot}\x1b[?2026l")
+        n += 1
+        time.sleep(0.08)
+
+
+if __name__ == "__main__":
+    tty.setraw(0, termios.TCSANOW)
+    {"echo": echo, "full": full, "agent": agent}[sys.argv[1]](*map(int, sys.argv[2:]))

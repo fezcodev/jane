@@ -53,6 +53,9 @@ jobs:
         run: ./dev e2e
       - name: Random keys, clicks and sizes
         run: ./dev fuzz 30
+      # Its numbers mean nothing on a shared machine. This only shows that it runs.
+      - name: A short bench
+        run: ./dev bench --runs 1 --only keys,idle,history
       - name: Use of freed memory
         if: runner.os == 'Linux'
         run: ./dev asan 30

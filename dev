@@ -11,7 +11,7 @@ usage() {
 ./dev e2e [-j N] [NAME]   the program in a terminal, each test on an hc core of its own
 ./dev fuzz SECONDS [SEED] random keys, clicks and window sizes
 ./dev asan SECONDS         the unit tests and random actions again, with every use of freed memory caught (Linux)
-./dev bench [PROGRAM..]   how fast it is (Linux)
+./dev bench [PROGRAM..]   how fast it is, in turns with other programs
 ./dev picture             draws the pictures of the readme again
 ./dev all                 what the checks on GitHub do
 ./dev try                 opens jane on a throwaway core, which ends when you leave

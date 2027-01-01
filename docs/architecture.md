@@ -21,7 +21,7 @@ What keeps it fast, and should stay that way:
 - **Programs that change much at once are not shown halfway** (synchronized updates), for at most one second.
 - Scrollback that nobody looks at is packed a little at a time, on the tick.
 
-`./dev bench` measures this.
+`./dev bench` measures this, for jane alone or in turns with other programs on the same core. `tests/actor.py` holds the programs that run in the panes meanwhile, `tests/meter.py` reads CPU, wakeups and memory on Linux and macOS.
 
 ## State
 
