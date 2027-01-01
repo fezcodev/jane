@@ -97,7 +97,7 @@ fn App.paste(mut a: App, text: [u8]) needs { Gh, std.sys.Random } {
 
 fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
     match a.config.step(p) {
-        .None => ()
+        .None => return
         .Leave => { a.mode = .Terminal }
         .Open => {
             a.mode = .Terminal
