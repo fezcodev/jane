@@ -27,7 +27,7 @@ fn App.look_at_status(mut a: App) needs { std.sys.Clock } {
             .Clock { format } => {
                 if at >= a.status.due[i] {
                     let stamp = std.sys.Clock.wall()
-                    let wall = stamp.ns.to_i64()
+                    let wall = stamp.ns
                     let offset = std.sys.Clock.zone_offset(stamp) catch { std.sys.IoError { .. } => 0 }
                     a.say_status(i, Moment.of(wall / 1_000_000_000, offset).say(format) ?? "")
                     let every: i64 = if has_seconds(format) { 1_000_000_000 } else { 60_000_000_000 }
@@ -43,7 +43,7 @@ fn App.look_at_status(mut a: App) needs { std.sys.Clock } {
                         a.status.busy[i] = true
                         a.ask("machine.exec", "{\"argv\":[\"/bin/sh\",\"-lc\",${quote(line)}],\"timeout\":$limit$place}", .Status { entry: i, line })
                     }
-                    a.status.due[i] = at + every * 1_000_000_000
+                    a.status.due[i] = at + if a.online { every * 1_000_000_000 } else { TICK_NS }
                 }
             }
             _ => continue
@@ -61,7 +61,7 @@ fn App.got_status(mut a: App, i: u64, line: str, why: str, r: std.json.Value) {
     let ok = why == "" && r.get_view("code") is .Some(c) && c.as_u64() == .Some(0) && !flag_of(r, "timed_out")
     let text = ""
     if ok {
-        let raw = std.enc.base64_decode(text_of(r, "stdout"), .Standard) catch { _ => [] }
+        let raw = std.enc.base64_decode_vec(std.bytes.of_str(text_of(r, "stdout")), .Standard) catch { std.Malformed { .. } => [] }
         for l in std.text.from_utf8_lossy(raw).lines() {
             let c = clean(l, 200)
             if c != "" { text = c }

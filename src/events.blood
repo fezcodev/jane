@@ -16,7 +16,7 @@ fn App.snapshot(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
         if before.get_cloned(term.0) is .Some(was) { a.agent_changed(term.0, if term.1 > was.1 { .Working } else { was.0 }) }
     }
     a.news_next()
-    a.slot.stale = true
+    for m in mut a.machines.list { m.slot.stale = true }
     a.laid_out()
 }
 
@@ -41,11 +41,7 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
     let address = text_of(v, "terminal")
     let data = if v.get_view("data") is .Some(d) { d.to_owned() } else { std.json.Value.Null }
     if kind == "doc" {
-        if text_of(data, "name") == "herdr-app" && !(v.get_view("machine") is .Some(m) && !m.is_null()) {
-            let version = num_of(data, "version")
-            a.slot.known = std.num.max<u64>(a.slot.known, version)
-            if version != a.slot.version { a.slot.stale = true }
-        }
+        if text_of(data, "name") == LAYOUT { a.layout_moved(text_of(v, "machine"), num_of(data, "version")) }
         return
     }
     if address == "" { return }
@@ -53,9 +49,11 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
     if kind == "created" || kind == "restarted" {
         if at is .Some(i) { let _ = a.terms.try_remove(i) }
         a.terms.push(Term.read(data))
+        a.killing.retain { k => k != address }
         if kind == "restarted" && a.pane_at(address) is .Some(p) && a.panes[p].link == Link.Ended { a.panes[p].link = .Idle }
         a.stale = true
     } else if kind == "removed" {
+        a.killing.retain { k => k != address }
         if at is .Some(i) { let _ = a.terms.try_remove(i) }
     } else if at is .Some(i) {
         let mood = a.terms[i].mood()

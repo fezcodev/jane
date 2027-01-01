@@ -63,9 +63,8 @@ priv fn App.paint_some_tabs(mut a: App, mut p: Picture, room: Box4, tabs: Vec<Ta
         x = area.right() + 1
         if area.w < widths[j] { break }
     }
-    let look_cut = { at: u16 -> terminal.Color => a.tab_ground(tabs, widths, first, strip, at) }
-    if first > 0 { let _ = p.write(strip.x, strip.y, 1, "…", terminal.style_fg_bg(look.overlay0, look_cut(strip.x))) }
-    if strip.w > 0 && (last + 1 < tabs.len() || x > strip.right() + 1) { let _ = p.write(strip.right() - 1, strip.y, 1, "…", terminal.style_fg_bg(look.overlay0, look_cut(strip.right() - 1))) }
+    if first > 0 { let _ = p.write(strip.x, strip.y, 1, "…", terminal.style_fg_bg(look.overlay0, a.tab_ground(tabs, widths, first, strip, strip.x))) }
+    if strip.w > 0 && (last + 1 < tabs.len() || x > strip.right() + 1) { let _ = p.write(strip.right() - 1, strip.y, 1, "…", terminal.style_fg_bg(look.overlay0, a.tab_ground(tabs, widths, first, strip, strip.right() - 1))) }
     if !mouse { return }
     let (left, right) = (Box4 { w: TAB_BUTTON, ..room }, Box4 { x: less(room.right(), TAB_BUTTON + NEW_TAB), w: TAB_BUTTON, ..room })
     let _ = p.write(left.x, left.y, TAB_BUTTON, " < ", terminal.style_fg_bg(if first > 0 { look.overlay1 } else { look.overlay0 }, look.surface0))
@@ -114,7 +113,7 @@ fn last_start(widths: Vec<u16>, room: u16) -> u64 {
 /// The first tab with which the one at `at` is as near to the middle as it gets.
 fn middle_start(widths: Vec<u16>, at: u64, room: u16) -> u64 {
     if at >= widths.len() { return 0 }
-    let (best, least) = (at, 0xFFFF_FFFF)
+    let (best, least): (u64, u64) = (at, 0xFFFF_FFFF)
     let (before, first): (u64, u64) = (0, at)
     let wide = room.to_u64()
     while before < wide {

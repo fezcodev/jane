@@ -94,18 +94,6 @@ fn App.paste(mut a: App, text: [u8]) needs { Gh, std.sys.Random } {
     a.input(address, bytes)
 }
 
-fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
-    a.dirty = true
-    let n = a.slot.doc.spaces.len()
-    let at = a.slot.doc.space_index(a.nav) ?? 0
-    if n > 0 && (p.code == terminal.KEY_DOWN || p.code == 'j') { a.nav = a.slot.doc.spaces[(at + 1) % n].id.clone(); return }
-    if n > 0 && (p.code == terminal.KEY_UP || p.code == 'k') { a.nav = a.slot.doc.spaces[(at + n - 1) % n].id.clone(); return }
-    if p.code == terminal.KEY_TAB { a.step_pane(if (p.mods & 1) != 0 { -1 } else { 1 }); return }
-    a.mode = .Terminal
-    if p.code == terminal.KEY_ENTER && n > 0 { a.show_space(a.nav.clone()); return }
-    if p.code != terminal.KEY_ESCAPE && !a.config.is_prefix(p) { a.run(a.config.act(p, true)) }
-}
-
 fn App.resize_key(mut a: App, p: Press) needs { Gh } {
     a.dirty = true
     if p.code == 'l' || p.code == terminal.KEY_RIGHT { a.push_seam(false, 2) }
@@ -125,10 +113,9 @@ fn App.push_seam(mut a: App, column: bool, by: i64) needs { Gh } {
     for want in [far, near] {
         for i in 0..a.tiles.seams.len() {
             let s = a.tiles.seams[i]
-            let line = if column { s.hit.y + 1 } else { s.hit.x + 1 }
-            let touches = if column { overlap(s.hit.x, s.hit.w, r.x, r.w) > 0 } else { overlap(s.hit.y, s.hit.h, r.y, r.h) > 0 }
-            if s.column == column && line == want && touches {
-                let first = line.to_i64() - s.start.to_i64() + by
+            let touches = if column { overlap(s.area.x, s.area.w, r.x, r.w) > 0 } else { overlap(s.area.y, s.area.h, r.y, r.h) > 0 }
+            if s.column == column && s.pos == want && touches {
+                let first = s.pos.to_i64() - s.start.to_i64() + by
                 a.set_seam(s.node.clone(), s.index, first, s.len, s.first + s.second)
                 return
             }

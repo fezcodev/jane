@@ -41,8 +41,9 @@ fn Term.tag(t: Term, name: str) -> str {
 fn Term.labels(mut t: Term, v: std.json.Value) {
     t.tags.clear()
     if v is .Object { keys, .. } { for i in 0..keys.len() { t.tags.push((keys[i].clone(), text_of(v, keys[i]))) } }
-    t.space = text_of(v, "herdr.space")
-    t.tab = text_of(v, "herdr.tab")
+    let machine = machine_of(t.address)
+    t.space = qualified(machine, text_of(v, "herdr.space"))
+    t.tab = qualified(machine, text_of(v, "herdr.tab"))
     t.place = text_of(v, "where")
     let seen = text_of(v, "herdr.seen")
     t.seen = if seen == "" { 0 } else { (seen.trim().parse_u64() ?? 0) + 1 }

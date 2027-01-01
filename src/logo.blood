@@ -48,7 +48,7 @@ priv fn App.letters(a: App, mut p: Picture, x: u16, y: u16, w: u16) -> Box4 {
     for i in 0..WORDMARK.len() {
         if i.to_u16() >= w { break }
         let style = match a.logo.play.letter(i) { 0 => continue, 1 => faint(look.accent), 3 => bold(look.text), _ => bold(look.accent) }
-        let _ = p.write(x + i.to_u16(), y, 1, WORDMARK[i..i + 1], style)
+        let _ = p.write(x + i.to_u16(), y, 1, WORDMARK[i..i + 1].clone(), style)
     }
     Box4 { x, y, w: std.num.min<u16>(WORDMARK.len().to_u16(), w), h: 1 }
 }

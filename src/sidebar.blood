@@ -189,7 +189,7 @@ priv fn App.paint_foot(a: App, mut p: Picture, area: Box4) {
     let quiet = ink(look.overlay0)
     let y = area.bottom() - 1
     let many = a.many_machines()
-    let label = if many { " new · ${a.machine_label(a.target_machine())}" } else { " new" }
+    let label = if many { " new · ${a.machine_name(a.target_machine())}" } else { " new" }
     let _ = p.write(area.x, y, area.w, label, quiet)
     p.handle(Box4 { x: area.x, y, w: std.num.min<u16>(if many { width_of(label) } else { 5 }, area.w), h: 1 }, .NewSpace)
     let wide: u16 = if a.side.attention { 8 } else { 6 }
@@ -354,7 +354,7 @@ priv fn App.rail_machines(mut a: App, mut p: Picture, body: Box4) {
     for _r in rows { sizes.push(Extent {}) }
     let start = a.side.spaces.start
     if a.side.reveal {
-        let at = match a.pointed() {
+        let at: Option<u64> = match a.pointed() {
             .Some(.Host { name }) => rows.find_index { r => r.1 == 0 && a.model.machines[r.0].name == name }
             .Some(.Space { id }) => rows.find_index { r => r.1 > 0 && a.model.spaces[r.0].id == id }
             .None => .None
@@ -409,7 +409,7 @@ priv fn App.rail_agents(a: App, mut p: Picture, body: Box4) {
         if here { p.stand(row, look.active_row_bg) }
         if r.stale { p.fade(.Some(look.overlay0)) }
         if many {
-            let label = a.machine_label(r.machine)
+            let label = a.machine_name(r.machine)
             let first = if label == "" { "?" } else { label[0..std.text.decode_char(label, 0).len].clone() }
             let _ = p.write(row.x, row.y, row.w, "$first${a.glyph(r.mood)}", ink(r.mood.color(look)))
         } else {

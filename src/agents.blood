@@ -12,7 +12,7 @@ fn App.folder_name(a: App, path: str) -> str {
 }
 
 fn App.space_name(a: App, i: u64) -> str {
-    let s = a.slot.doc.spaces[i]
+    let s = a.doc.spaces[i]
     if s.name != "" { return s.name.clone() }
     for t in s.tabs {
         let terms = terms_in(t.root)
@@ -22,7 +22,7 @@ fn App.space_name(a: App, i: u64) -> str {
 }
 
 fn App.tab_name(a: App, i: u64, j: u64) -> str {
-    let name = a.slot.doc.spaces[i].tabs[j].name
+    let name = a.doc.spaces[i].tabs[j].name
     if name != "" { name.clone() } else { "${j + 1}" }
 }
 
@@ -31,10 +31,10 @@ struct Agent { term: str, pane: str, mood: Mood, name: str, space: str, tab: str
 /// Every pane with a terminal, in the order of the sidebar.
 fn App.everything(a: App) -> Vec<Agent> {
     let out: Vec<Agent> = []
-    for i in 0..a.slot.doc.spaces.len() {
-        for j in 0..a.slot.doc.spaces[i].tabs.len() {
+    for i in 0..a.doc.spaces.len() {
+        for j in 0..a.doc.spaces[i].tabs.len() {
             let panes: Vec<(str, str)> = []
-            a.slot.doc.spaces[i].tabs[j].root.panes(mut panes)
+            a.doc.spaces[i].tabs[j].root.panes(mut panes)
             for p in panes {
                 let .Some(k) = a.term_at(p.1) else { continue }
                 let t = a.terms[k]
@@ -49,15 +49,15 @@ fn App.everything(a: App) -> Vec<Agent> {
 fn App.agents(a: App) -> Vec<Agent> {
     let out: Vec<Agent> = []
     let focused = a.pane()
-    for i in 0..a.slot.doc.spaces.len() {
-        for j in 0..a.slot.doc.spaces[i].tabs.len() {
+    for i in 0..a.doc.spaces.len() {
+        for j in 0..a.doc.spaces[i].tabs.len() {
             let panes: Vec<(str, str)> = []
-            a.slot.doc.spaces[i].tabs[j].root.panes(mut panes)
+            a.doc.spaces[i].tabs[j].root.panes(mut panes)
             for p in panes {
                 let .Some(k) = a.term_at(p.1) else { continue }
                 let t = a.terms[k]
                 if !t.has_status { continue }
-                let lone = a.slot.doc.spaces[i].tabs.len() == 1 && a.slot.doc.spaces[i].tabs[j].name == ""
+                let lone = a.doc.spaces[i].tabs.len() == 1 && a.doc.spaces[i].tabs[j].name == ""
                 out.push(Agent {
                     term: p.1.clone(), pane: p.0.clone(), mood: t.mood(), name: t.agent(), space: a.space_name(i)
                     tab: if lone { "" } else { a.tab_name(i, j) }, since: t.status_ms, focused: p.0 == focused
@@ -71,7 +71,7 @@ fn App.agents(a: App) -> Vec<Agent> {
 
 fn App.space_mood(a: App, i: u64) -> Mood {
     let best = Mood.None
-    for t in a.slot.doc.spaces[i].tabs {
+    for t in a.doc.spaces[i].tabs {
         for term in terms_in(t.root) {
             if a.term_at(term) is .Some(k) {
                 let m = a.terms[k].mood()

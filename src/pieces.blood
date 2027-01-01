@@ -134,7 +134,7 @@ priv fn App.agent_says(a: App, r: AgentRow, t: Token) -> str {
     match t {
         .Icon => "●"
         .State => r.mood.word()
-        .Machine => { if a.many_machines() { a.machine_label(r.machine) } else { "" } }
+        .Machine => { if a.many_machines() { a.machine_name(r.machine) } else { "" } }
         .Workspace => r.workspace.clone()
         .Tab => r.tab.clone()
         .Pane => r.title.clone()

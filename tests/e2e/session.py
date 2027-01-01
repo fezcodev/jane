@@ -23,6 +23,7 @@ def test_the_core_goes_away_and_comes_back(t):
 
 
 def test_an_agent_shows_its_state(t):
+    t.config('[ui.sidebar.agents]\nrows = [["state_icon", "workspace", "state_text"]]\n')
     t.ready()
     t.act("c")
     t.see(r"^.{27,40} 2 ")
@@ -73,4 +74,4 @@ def test_a_home_behind_a_link_is_still_home(t):
     t.start(home=t.root + "/link")
     t.see(r"[$#%]$", 15)
     t.send("cd -P " + t.root + "/link\r")
-    t.see(r"^ . ~$")
+    t.see(r"^ . ~ +│")

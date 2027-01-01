@@ -71,4 +71,5 @@ fn Metrics.grab(m: Metrics, track: Box4, y: u16) -> Option<u16> {
     if y >= top && y < top + len { .Some(y - top) } else { .None }
 }
 
-fn Metrics.step(m: Metrics, up: bool) -> u64 { if up { if m.start > 0 { m.start - 1 } else { 0 } } else { std.num.min<u64>(m.start + 1, m.most) } }
+/// The start `by` rows further up or down from `at`, which can be newer than the last frame.
+fn Metrics.step(m: Metrics, at: u64, up: bool, by: u64) -> u64 { if up { if at > by { at - by } else { 0 } } else { std.num.min<u64>(at + by, m.most) } }

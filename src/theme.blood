@@ -7,7 +7,9 @@ struct Theme {
     panel_bg: terminal.Color
     sidebar_bg: terminal.Color
     active_row_bg: terminal.Color
+    selection_bg: terminal.Color
     surface0: terminal.Color
+    surface1: terminal.Color
     surface_dim: terminal.Color
     overlay0: terminal.Color
     overlay1: terminal.Color
@@ -25,7 +27,7 @@ struct Theme {
 fn Theme.terminal() -> Theme {
     let none = terminal.Color.Default
     Theme {
-        accent: terminal.ansi(4), panel_bg: none, sidebar_bg: none, active_row_bg: terminal.ansi(8), surface0: none, surface_dim: terminal.ansi(0)
+        accent: terminal.ansi(4), panel_bg: none, sidebar_bg: none, active_row_bg: terminal.ansi(8), selection_bg: none, surface0: none, surface1: terminal.ansi(8), surface_dim: terminal.ansi(0)
         overlay0: terminal.ansi(7), overlay1: terminal.ansi(15), text: none, subtext0: terminal.ansi(7), mauve: terminal.ansi(5)
         green: terminal.ansi(2), yellow: terminal.ansi(3), red: terminal.ansi(9), blue: terminal.ansi(4), teal: terminal.ansi(6)
     }
@@ -46,6 +48,8 @@ fn Theme.set(mut t: Theme, name: str, color: terminal.Color) -> bool {
         "panel_bg" => { t.panel_bg = color }
         "sidebar_bg" => { t.sidebar_bg = color }
         "active_row_bg" => { t.active_row_bg = color }
+        "selection_bg" => { t.selection_bg = color }
+        "surface1" => { t.surface1 = color }
         "surface0" => { t.surface0 = color }
         "surface_dim" => { t.surface_dim = color }
         "overlay0" => { t.overlay0 = color }
@@ -85,5 +89,8 @@ fn read_color(text: str) -> Option<terminal.Color> {
     .Some(terminal.rgb(digits[0] * 16 + digits[1], digits[2] * 16 + digits[3], digits[4] * 16 + digits[5]))
 }
 
-/// Dark text on a colored ground, for what must stand out.
-fn Theme.badge(t: Theme, bg: terminal.Color) -> terminal.Style { terminal.style_full(t.surface_dim, bg, terminal.ATTR_BOLD) }
+/// The color for text on a colored ground.
+fn Theme.contrast(t: Theme) -> terminal.Color { if t.panel_bg == terminal.Color.Default { t.surface_dim } else { t.panel_bg } }
+
+/// Text on a colored ground, for what must stand out.
+fn Theme.badge(t: Theme, bg: terminal.Color) -> terminal.Style { terminal.style_full(t.contrast(), bg, terminal.ATTR_BOLD) }

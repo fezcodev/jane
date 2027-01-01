@@ -26,13 +26,10 @@ struct SideState {
     tabs_most: u64 = 0
     reveal_tab: bool = true
 
-    /// A machine without a workspace that was clicked on, until another workspace is shown than `chosen_at`.
-    chosen: Option<str> = .None
-    chosen_at: str = ""
     /// The machine whose state the mouse is on.
     hover: str = ""
-    /// The workspace shown last on each machine.
-    last: Map<str, str> = Map.new()
+    /// When its edge was clicked last. A second click soon after takes back the width of the config.
+    edge_ns: u64 = 0
     /// Where a workspace can be dropped, and the line under the list.
     slots: Vec<Slot4> = []
     foot: u16 = 0
@@ -46,10 +43,6 @@ struct Listing { start: u64 = 0, body: Box4 = Box4 {}, bar: Box4 = Box4 {}, m: M
 
 /// A place between two rows: what is dropped there goes before this workspace, or to the end.
 struct Slot4 { before: str, y: u16 }
-
-/// What the keys point at in navigate mode.
-@derive(Eq)
-enum Nav { Space { id: str }, Host { name: str } }
 
 fn App.collapsed(a: App) -> bool { a.side.collapsed ?? a.config.chrome.start_collapsed }
 
@@ -67,20 +60,11 @@ fn App.save_side(mut _a: App) {}
 /// Whether the switcher of the narrow layout fills the screen.
 fn App.switching(a: App) -> bool { a.regions.narrow && a.mode == Mode.Navigate && !a.covered() }
 
-/// What navigate mode points at, while it is on.
-fn App.pointed(a: App) -> Option<Nav> { if a.mode == Mode.Navigate { a.nav.clone() } else { .None } }
+/// Whether new work goes to another machine than the one on the screen: one without workspaces that was clicked on.
+fn App.has_chosen(a: App) -> bool { a.target_machine() != a.active_machine() }
 
-/// The machine of the workspace that is shown.
-fn App.active_machine(a: App) -> str { if a.model.spaces.find_index({ s => s.id == a.space }) is .Some(i) { a.model.spaces[i].machine.clone() } else { "" } }
-
-/// Whether a machine without workspaces is the chosen one.
-fn App.has_chosen(a: App) -> bool {
-    let .Some(name) = a.side.chosen else { return false }
-    a.side.chosen_at == a.space && a.active_machine() != name && a.model.machines.any({ m => m.name == name && m.status == MachineStatus.Online })
-}
-
-/// Where a new workspace goes.
-fn App.target_machine(a: App) -> str { if a.has_chosen() { a.side.chosen ?? "" } else { a.active_machine() } }
+/// Whether the mouse does anything around the panes.
+fn App.takes_mouse(_a: App) -> bool { true }
 
 /// Folds a group of worktrees, or shows all of it.
 fn App.fold(mut a: App, group: str) {
@@ -98,4 +82,4 @@ fn App.fold_machine(mut a: App, name: str) {
 fn App.menu_rows(_a: App) -> Vec<(str, Act)> { [("keybinds", .Help), ("detach", .Detach)] }
 
 /// Opens that menu.
-fn App.open_menu(mut a: App) { a.run(.Help) }
+fn App.open_menu(mut a: App) needs { Gh, std.sys.Random } { a.run(.Help) }

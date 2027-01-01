@@ -7,10 +7,10 @@ priv fn tab_of(id: str, kids: Vec<Node>) -> Tab { Tab { id: id.clone(), root: No
 priv fn agent(address: str, status: str, since: u64) -> Term { Term { address: address.clone(), state: "live", has_status: true, status: status.clone(), app: "claude-code", status_ms: since, cwd: "/w/$address" } }
 
 /// Two workspaces: `alpha` with two tabs and three agents, and one without a name or an agent.
-priv fn sample() -> App needs { Gh, std.sys.Fs } {
+priv fn model_sample() -> App needs { Gh, std.sys.Fs } {
     let a = App.new(Config.standard(), "/me")
-    a.slot.doc.spaces.push(Space { id: "s1", name: "alpha", tabs: [tab_of("t1", [block("p1", "a"), block("p2", "b")]), tab_of("t2", [block("p3", "c")])] })
-    a.slot.doc.spaces.push(Space { id: "s2", tabs: [tab_of("t3", [block("p4", "d")])] })
+    a.doc.spaces.push(Space { id: "s1", name: "alpha", tabs: [tab_of("t1", [block("p1", "a"), block("p2", "b")]), tab_of("t2", [block("p3", "c")])] })
+    a.doc.spaces.push(Space { id: "s2", tabs: [tab_of("t3", [block("p4", "d")])] })
     a.terms.push(agent("a", "working", 10))
     a.terms.push(agent("b", "blocked", 5))
     a.terms.push(agent("c", "working", 20))
@@ -26,7 +26,7 @@ priv fn named(a: App) -> str {
 
 test "rows follow the layout, and the list can put the most urgent first" {
     provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
-        let a = sample()
+        let a = model_sample()
         a.remodel()
         assert a.model.spaces.len() == 2
         assert a.model.spaces[0].name == "alpha" && a.model.spaces[0].custom && a.model.spaces[0].mood == Mood.Blocked
@@ -42,7 +42,7 @@ test "rows follow the layout, and the list can put the most urgent first" {
 
 test "children hang under the pane that they came from" {
     provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
-        let a = sample()
+        let a = model_sample()
         a.core = "host"
         a.terms.push(Term { parent: "host/a", name: "second", created_ms: 2, ..agent("k2", "working", 0) })
         a.terms.push(Term { parent: "a", template: "review", created_ms: 1, ..agent("k1", "error", 0) })

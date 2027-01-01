@@ -112,16 +112,25 @@ fn App.rows_old(mut a: App) { a.model.old = true }
 fn App.git_of(a: App, i: u64) -> Git { Git { branch: a.branch(i) } }
 
 /// The machines to show, the one that hc runs on first.
-fn App.machine_rows(a: App) -> Vec<MachineRow> { [MachineRow { label: "Local", status: if a.online { .Online } else if a.slot.ready { .Reconnecting } else { .Connecting } }] }
+fn App.machine_rows(a: App) -> Vec<MachineRow> {
+    let out: Vec<MachineRow> = []
+    for m in a.machines.list {
+        if a.hides(m.name) { continue }
+        let status: MachineStatus = if m.name == "" { if a.online { .Online } else if m.slot.ready { .Reconnecting } else { .Connecting } }
+            else if m.is_up() { .Online } else if m.state == "connecting" { .Connecting } else if m.state == "unreachable" { .Reconnecting } else { .Attention }
+        out.push(MachineRow { name: m.name.clone(), label: machine_label(m.name), status, auth: m.state == "needs_login", why: m.why.clone(), target: m.target.clone(), via: m.via, version: m.version.clone() })
+    }
+    out
+}
 
 fn App.remodel(mut a: App) {
     a.model.old = false
     let m = Model { old: false, machines: a.machine_rows() }
     for i in 0..a.terms.len() { m.at.insert(a.terms[i].address.clone(), i) }
     let panes: Vec<(str, str)> = []
-    for i in 0..a.slot.doc.spaces.len() {
+    for i in 0..a.doc.spaces.len() {
         let g = a.git_of(i)
-        let machine = ""
+        let machine = a.doc.spaces[i].machine.clone()
         let group: u64 = 0
         if g.common != "" {
             let key = if machine == "" { g.common.clone() } else { "$machine:${g.common}" }
@@ -131,15 +140,15 @@ fn App.remodel(mut a: App) {
             }
         }
         let stale = m.machines.any({ x => x.name == machine && x.status != MachineStatus.Online && machine != "" })
-        let named = a.slot.doc.spaces[i].name != ""
+        let named = a.doc.spaces[i].name != ""
         let name = if !named && g.top != "" { a.folder_name(g.top) } else { a.space_name(i) }
-        let id = a.slot.doc.spaces[i].id.clone()
+        let id = a.doc.spaces[i].id.clone()
         let best = Mood.None
-        let tabs = a.slot.doc.spaces[i].tabs.len()
+        let tabs = a.doc.spaces[i].tabs.len()
         for j in 0..tabs {
             let before = panes.len()
-            a.slot.doc.spaces[i].tabs[j].root.panes(mut panes)
-            let lone = tabs == 1 && a.slot.doc.spaces[i].tabs[j].name == ""
+            a.doc.spaces[i].tabs[j].root.panes(mut panes)
+            let lone = tabs == 1 && a.doc.spaces[i].tabs[j].name == ""
             for p in before..panes.len() {
                 let .Some(k) = m.at.get_cloned(panes[p].1) else { continue }
                 let mood = a.terms[k].mood()
@@ -152,14 +161,14 @@ fn App.remodel(mut a: App) {
                 })
                 // What the agent says it does, or else the name of its pane.
                 let last = m.agents.len() - 1
-                m.agents[last].title = if a.terms[k].doing != "" { a.terms[k].doing.clone() } else if a.slot.doc.spaces[i].tabs[j].root.find(panes[p].0) is .Some(n) { n.title.clone() } else { "" }
+                m.agents[last].title = if a.terms[k].doing != "" { a.terms[k].doing.clone() } else if a.doc.spaces[i].tabs[j].root.find(panes[p].0) is .Some(n) { n.title.clone() } else { "" }
             }
         }
         m.spaces.push(SpaceRow { id, machine, name, custom: named, mood: best, branch: g.branch.clone(), ahead: g.ahead, behind: g.behind, group, linked: g.linked, stale })
     }
     a.add_kids(mut m, panes)
     a.model = move m
-    a.model.space_lines = a.list_spaces()
+    a.model.space_lines = a.list_spaces(false)
     a.model.agent_lines = a.list_agents()
 }
 
@@ -168,9 +177,10 @@ fn App.remodel(mut a: App) {
 priv struct Group { main: bool = false, linked: bool = false, done: bool = false, mood: Mood = .None }
 
 /// The lines of the workspaces. Worktrees gather under the workspace of their repository, where the first of them is.
-priv fn App.list_spaces(a: App) -> Vec<SpaceLine> {
+/// `flat` leaves out the lines of the machines and folds nothing.
+fn App.list_spaces(a: App, flat: bool) -> Vec<SpaceLine> {
     let out: Vec<SpaceLine> = []
-    let many = a.many_machines()
+    let many = !flat && a.many_machines()
     for h in 0..a.model.machines.len() {
         let name = a.model.machines[h].name.clone()
         if many {
@@ -196,7 +206,7 @@ priv fn App.list_spaces(a: App) -> Vec<SpaceLine> {
             if groups[g].done { continue }
             groups[g].done = true
             let key = a.model.groups[g - 1].clone()
-            let folded = a.side.folded.contains(key)
+            let folded = !flat && a.side.folded.contains(key)
             let leads = true
             for k in i..a.model.spaces.len() {
                 let s = a.model.spaces[k]
@@ -249,9 +259,9 @@ priv fn App.list_agents(a: App) -> Vec<AgentLine> {
 /// The tabs of the shown workspace.
 fn App.tab_rows(a: App) -> Vec<TabRow> {
     let out: Vec<TabRow> = []
-    if a.space == "" || a.space_at >= a.slot.doc.spaces.len() { return out }
-    for j in 0..a.slot.doc.spaces[a.space_at].tabs.len() {
-        let t = a.slot.doc.spaces[a.space_at].tabs[j]
+    if a.space == "" || a.space_at >= a.doc.spaces.len() { return out }
+    for j in 0..a.doc.spaces[a.space_at].tabs.len() {
+        let t = a.doc.spaces[a.space_at].tabs[j]
         out.push(TabRow { id: t.id.clone(), label: clean_line(a.tab_name(a.space_at, j)), custom: t.name != "", zoomed: a.zoomed.len() > 0 && a.zoomed.contains(a.focus.get_cloned(t.id) ?? "") })
     }
     out
@@ -260,7 +270,7 @@ fn App.tab_rows(a: App) -> Vec<TabRow> {
 /// Whether the sidebar has a row for each machine: there is another one, or hc is away.
 fn App.many_machines(a: App) -> bool { !a.online || a.model.machines.any({ m => m.name != "" }) }
 
-fn App.machine_label(a: App, name: str) -> str { if a.model.machines.find_index({ m => m.name == name }) is .Some(i) { a.model.machines[i].label.clone() } else { name.clone() } }
+fn App.machine_name(a: App, name: str) -> str { if a.model.machines.find_index({ m => m.name == name }) is .Some(i) { a.model.machines[i].label.clone() } else { name.clone() } }
 
 /// How urgent an agent is, with its children.
 fn AgentRow.rank(x: AgentRow) -> u64 { std.num.max<u64>(x.mood.rank(), x.kids.rank()) }

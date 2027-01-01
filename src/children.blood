@@ -73,7 +73,7 @@ priv fn App.walk(a: App, mut out: Vec<KidRow>, below: Map<str, Vec<u64>>, root: 
 fn App.helpers_of(a: App, roots: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     if !a.terms.any({ t => t.is_helper() }) { return out }
-    let panes = a.slot.doc.panes()
+    let panes = a.doc.panes()
     let queue = roots.clone()
     let next: u64 = 0
     while next < queue.len() {
@@ -97,13 +97,12 @@ fn App.copy_id(mut a: App, address: str) {
 fn App.close_agent(mut a: App, pane: str, child: str) needs { Gh, std.sys.Random } {
     if child != "" {
         let .Some(i) = a.term_at(child) else { return }
-        if !a.terms[i].is_live() || a.slot.doc.pane_of(child) != "" { return }
+        if !a.terms[i].is_live() || a.doc.pane_of(child) != "" { return }
         for x in a.helpers_of([child.clone()]) { a.kill(x) }
         a.kill(child)
         return
     }
-    let .Some(at) = a.slot.doc.place(pane) else { return }
-    if a.slot.doc.spaces[at.0].tabs[at.1].root.find(pane) is .Some(n) { a.close(.ClosePane { pane: pane.clone() }, if n.term == "" { [] } else { [n.term.clone()] }) }
+    a.close(.ClosePane { pane: pane.clone() })
 }
 
 /// Looks into a terminal without a pane.

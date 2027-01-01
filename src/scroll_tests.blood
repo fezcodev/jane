@@ -33,5 +33,5 @@ test "the thumb follows the list, and the list the thumb" {
     assert m.start_at(track, 19, .None) == 30 && m.start_at(track, 10, .None) == 0
     assert m.grab(track, 11) == .Some(1) && m.grab(track, 14) is .None
     assert m.start_at(track, 14, .Some(1)) == 13
-    assert m.step(true) == 0 && m.step(false) == 1
+    assert m.step(0, true, 1) == 0 && m.step(0, false, 1) == 1
 }

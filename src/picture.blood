@@ -97,7 +97,7 @@ fn App.freshen(mut a: App) {
     let now = Seen { space: a.space.clone(), tab: a.tab(), pane: a.pane(), nav: a.pointed(), zoomed: a.zoomed.len(), covered: a.covered() }
     // A folded group still shows its member that is on the screen.
     if a.model.old || (now.space != a.pictures.seen.space && a.side.folded.len() > 0) { a.remodel() } else if !a.pictures.old && now == a.pictures.seen { return }
-    if now.space != a.pictures.seen.space || now.nav != a.pictures.seen.nav { a.side.reveal = true }
+    if now.space != a.pictures.seen.space { a.side.reveal = true }
     if now.space != a.pictures.seen.space || now.tab != a.pictures.seen.tab { a.side.reveal_tab = true }
     a.pictures.seen = move now
     a.pictures.old = false

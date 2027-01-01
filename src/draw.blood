@@ -7,41 +7,72 @@ struct HostCursor { x: u16 = 0, y: u16 = 0, shown: bool = false, shape: terminal
 fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs { Gh } {
     terminal.clear(mut g)
     terminal.hide_cursor(mut g)
-    a.hits.clear()
-    if a.regions.sidebar.w > 0 { if a.collapsed() { a.draw_compact(mut g) } else { a.draw_sidebar(mut g) } }
-    if a.regions.tabs.h > 0 { a.draw_tabs(mut g) }
+    a.pictures.sidebar.draw(mut g)
+    a.pictures.tabs.draw(mut g)
+    a.pictures.header.draw(mut g)
     let cursor = a.draw_panes(mut g, mut l)
     a.draw_bar(mut g)
     a.draw_messages(mut g)
+    a.pictures.switcher.draw(mut g)
     a.tell_title()
-    if a.covered() { a.draw_overlays(mut g, mut l) } else { cursor }
+    if a.covered() { a.draw_overlays(mut g, mut l) } else if a.switching() { HostCursor {} } else { cursor }
 }
 
-fn App.draw_bar(mut a: App, mut g: terminal.Grid) {
+/// Where the line with the mode and its keys is, or an error: over the tabs when they are at the bottom.
+fn App.bar_area(a: App) -> Box4 {
+    if a.mode == Mode.Terminal && a.error == "" && a.online { return Box4 {} }
+    if a.regions.tabs.h > 0 && a.config.chrome.tabs_below { return a.regions.tabs }
+    let s = a.regions.surface
+    if s.h == 0 { Box4 {} } else { Box4 { y: s.bottom() - 1, h: 1, ..s } }
+}
+
+@derive(Copy, Eq)
+priv enum Tone { Plain, Key, Badge }
+
+fn App.draw_bar(a: App, mut g: terminal.Grid) {
+    let bar = a.bar_area()
+    if bar.h == 0 { return }
     let look = a.config.theme
     let error = if a.online { a.error.clone() } else { "the connection to hc is gone; trying again" }
-    if a.mode == Mode.Terminal && error == "" { return }
-    let s = a.regions.surface
-    if s.h == 0 { return }
-    let bar = Box4 { x: s.x, y: s.bottom() - 1, w: s.w, h: 1 }
-    fill(mut g, bar, terminal.Color.Default)
-    if error != "" {
-        let x = put(mut g, bar.x, bar.y, bar.w, " ERROR ", look.badge(look.accent))
-        let _ = put(mut g, x + 1, bar.y, less(bar.right(), x + 1), error, ink(look.overlay0))
-        return
-    }
-    let parts: Vec<(str, str)> = match a.mode {
-        .Terminal => []
-        .Prefix => [("", " PREFIX "), ("esc", "cancel"), (a.config.prefix.label(), "send prefix"), (a.config.keys_of(.Navigate), "workspace nav"), (a.config.keys_of(.Help), "keybinds")]
-        .Navigate => [("", " NAVIGATE "), ("esc", "back"), ("↑/↓", "workspace"), ("enter", "go"), ("tab", "pane"), (a.config.keys_of(.Help), "keybinds")]
-        .Resize => [("", " RESIZE "), ("h/l", "width"), ("j/k", "height"), ("esc", "done")]
-        .Copy => [("", " COPY "), ("h/j/k/l 0 $ g G ^u ^d", "move"), ("v/space", if a.picked.active { "selecting" } else { "select" }), ("y/enter", "copy"), ("q", "exit")]
-    }
+    fill(mut g, bar, look.panel_bg)
     let x = bar.x
+    let parts: Vec<(str, Tone)> = if error != "" { [(" ERROR ", .Badge), (" $error", .Plain)] } else { a.hints() }
     for p in parts {
-        if p.0 == "" { x = put(mut g, x, bar.y, less(bar.right(), x), p.1, look.badge(if a.mode == Mode.Resize { look.mauve } else { look.accent })) + 1 } else {
-            x = put(mut g, x, bar.y, less(bar.right(), x), p.0, bold(look.accent)) + 1
-            x = put(mut g, x, bar.y, less(bar.right(), x), p.1, ink(look.overlay0)) + 2
+        let style = match p.1 {
+            .Plain => terminal.style_fg_bg(look.overlay0, look.panel_bg)
+            .Key => on(bold(look.accent), look.panel_bg)
+            .Badge => look.badge(if a.mode == Mode.Resize { look.mauve } else { look.accent })
         }
+        x = put(mut g, x, bar.y, less(bar.right(), x), p.0, style)
     }
+}
+
+/// What the keys do in this mode.
+priv fn App.hints(a: App) -> Vec<(str, Tone)> {
+    let help = [(a.config.keys_of(.Help), Tone.Key), (" keybinds", Tone.Plain)]
+    let out: Vec<(str, Tone)> = match a.mode {
+        .Terminal => []
+        .Prefix => [
+            (" PREFIX ", .Badge), (" ", .Plain), ("esc", .Key), (" cancel  ", .Plain), (a.config.prefix.label(), .Key), (" send prefix  ", .Plain)
+            (a.config.keys_of(.Navigate), .Key), (" workspace nav  ", .Plain)
+        ]
+        .Navigate => [(" NAVIGATE ", .Badge), (" esc back  ", .Plain), ("↑/↓", .Key)]
+        .Resize => [(" RESIZE ", .Badge), ("  ", .Plain), ("h/l", .Key), (" width  ", .Plain), ("j/k", .Key), (" height  ", .Plain), ("esc", .Key), (" done", .Plain)]
+        .Copy => [
+            (" COPY ", .Badge), (" ", .Plain), ("h/j/k/l 0 $$ g G ^u ^d", .Key), (" move  ", .Plain), ("v/space", .Key), (if a.picked.active { " selecting  " } else { " select  " }, .Plain)
+            ("y/enter", .Key), (" copy  ", .Plain), ("q", .Key), (" exit", .Plain)
+        ]
+    }
+    if a.mode == Mode.Navigate {
+        out.push((if a.walks_machines() { " move  " } else { " workspace  " }, .Plain))
+        let hint = a.nav_hint()
+        if hint.0 != "" {
+            out.push((hint.0.clone(), .Key))
+            out.push((" ${hint.1}  ", .Plain))
+        }
+        out.push(("tab", .Key))
+        out.push((" pane  ", .Plain))
+    }
+    if a.mode is .Prefix | .Navigate { for h in help { out.push(h.clone()) } }
+    out
 }
