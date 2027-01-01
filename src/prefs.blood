@@ -1,0 +1,66 @@
+/// What jane remembers over a restart without being asked: how the sidebar was left, and what was on the screen.
+/// Both are files of their own for each session and each machine, and win over the config.
+namespace jane
+
+/// What the user changed by mouse or key. What is `.None` comes from the config.
+@derive(std.Json, std.Eq)
+struct Prefs {
+    sidebar_width: Option<u16> = .None
+    /// How much of the sidebar's height the workspaces get.
+    sidebar_section_split: Option<f64> = .None
+    sidebar_collapsed: Option<bool> = .None
+    /// `spaces` or `priority`.
+    agent_panel_sort: Option<str> = .None
+    collapsed_groups: Vec<str> = []
+    /// Machines that the sidebar leaves out. `null` is the one where hc is.
+    hidden_machines: Vec<Option<str>> = []
+}
+
+/// What was on the screen. `tabs` has the tab of each workspace, `focus` the pane of each tab.
+@derive(std.Json, std.Eq)
+struct View {
+    space: Option<str> = .None
+    tabs: Map<str, str> = Map.new()
+    focus: Map<str, str> = Map.new()
+    /// The tabs that show one pane only.
+    zoomed: Vec<str> = []
+}
+
+/// Takes up what was left. A file that is not there or makes no sense is as good as none.
+fn App.remembered(mut a: App) needs { std.sys.Fs } {
+    a.prefs = kept<Prefs>(a.files.prefs) ?? Prefs {}
+    let p = a.prefs.clone()
+    a.side.collapsed = p.sidebar_collapsed
+    a.side.width = p.sidebar_width ?? 0
+    a.side.split = p.sidebar_section_split ?? 0.5
+    a.side.sort = match p.agent_panel_sort ?? "" { "priority" => .Some(.Priority), "spaces" => .Some(.Spaces), _ => .None }
+    a.side.folded = p.collapsed_groups.clone()
+    a.left = kept<View>(a.files.view)
+}
+
+/// Goes back to what was on the screen, once the layout is there.
+fn App.go_back(mut a: App) {
+    let .Some(v) = std.mem.take(mut a.left) else { return }
+    a.space = v.space ?? ""
+    a.zoomed = v.zoomed.clone()
+    a.tabs = v.tabs.clone()
+    a.focus = v.focus.clone()
+}
+
+priv fn kept<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } {
+    let text = read_small(path) catch { std.sys.IoError { .. } => return .None }
+    let out = std.json.decode_bytes<T>(text.view_of()) catch { std.json.Bad { .. } => return .None }
+    .Some(move out)
+}
+
+/// Keeps `App.prefs`, once the loop gets to it.
+fn App.save_prefs(mut a: App) { a.chore(.Prefs) }
+
+/// Keeps what is on the screen, when jane ends.
+fn App.save_view(a: App) needs { std.sys.Fs, std.os.Libc } {
+    if a.files.view == "" || a.space == "" { return }
+    let zoomed: Vec<str> = []
+    for tab in a.zoomed { if !a.zoomed_for.any({ z => z.0 == tab }) { zoomed.push(tab.clone()) } }
+    let v = View { space: .Some(a.space.clone()), tabs: a.tabs.clone(), focus: a.focus.clone(), zoomed }
+    let _ = write_whole(a.files.view, std.json.encode(v), false)
+}

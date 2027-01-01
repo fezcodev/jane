@@ -136,15 +136,17 @@ test "a mark at the start of the file does no harm" {
 
 test "a reload keeps a section that is wrong, and a prefix that works" {
     let old = config_of("[theme]\nname = \"nord\"\n[ui]\nsidebar_width = 30\n[terminal]\ndefault_shell = \"zsh\"\n[keys]\nprefix = \"ctrl+a\"")
-    let (next, whole) = old.read_over(std.bytes.of_str("[theme]\nname = \"dracula\"\n[ui]\nsidebar_width = 22\nconfirm_close = 1\n[terminal]\ndefault_shell = \"fish\""), true)
-    assert !whole && next.problems.len() == 1
+    let next = old.again(std.bytes.of_str("[theme]\nname = \"dracula\"\n[ui]\nsidebar_width = 22\nconfirm_close = 1\n[terminal]\ndefault_shell = \"fish\"")) ?? Config.standard()
+    assert next.problems.len() == 1 && next.problems[0].ends_with("; [ui] stays as it was")
     assert next.themes.name == "dracula" && next.chrome.sidebar_width == 30 && next.terminal.default_shell == "fish"
     // A section that is gone has its defaults again.
     assert next.is_prefix(press('b', terminal.MOD_CTRL))
-    let (same, _) = old.read_over(std.bytes.of_str("[theme"), true)
-    assert same.theme == old.theme && same.problems.len() == 1
-    let (kept, _) = old.read_over(std.bytes.of_str("[keys]\nprefix = \"ctrl+nope\"\nnew_tab = \"prefix+y\""), true)
+    let kept = old.again(std.bytes.of_str("[keys]\nprefix = \"ctrl+nope\"\nnew_tab = \"prefix+y\"")) ?? Config.standard()
     assert kept.is_prefix(press('a', terminal.MOD_CTRL)) && kept.act(press('y', 0), true) == Act.None
+    // Programs know already whether they may show images.
+    let images = old.again(std.bytes.of_str("[terminal]\nkitty_graphics = false")) ?? Config.standard()
+    assert images.images && images.problems.len() == 1
+    assert old.again(std.bytes.of_str("[theme")) is .None && old.problems.len() == 1 && old.problems[0].ends_with("jane keeps its settings")
 }
 
 test "a character that needs shift on another keyboard is still that character" {

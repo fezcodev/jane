@@ -121,6 +121,9 @@ fn ThemeChoice.shown(t: ThemeChoice, light: bool) -> str {
     if light { if t.light_name == "" { bright } else { t.light_name.clone() } } else { if t.dark_name == "" { dark } else { t.dark_name.clone() } }
 }
 
+/// Takes another theme for the terminal as it is now. The colors of the config stay.
+fn ThemeChoice.pick(mut t: ThemeChoice, name: str, light: bool) { if !t.auto_switch { t.name = name.clone() } else if light { t.light_name = name.clone() } else { t.dark_name = name.clone() } }
+
 /// The colors in a dark or a light terminal. `accent` is the old setting in `[ui]`.
 fn ThemeChoice.theme(t: ThemeChoice, accent: str, light: bool) -> Theme {
     let fallback = if t.auto_switch && light { LIGHT_THEME } else { DARK_THEME }

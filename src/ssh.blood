@@ -28,7 +28,8 @@ fn remote_name(target: str, session: str) -> str {
     if session == "" || session == "default" { host } else { "$host-${file_name(session, "default")}" }
 }
 
-priv fn file_name(raw: str, fallback: str) -> str {
+/// A name as part of a file name.
+fn file_name(raw: str, fallback: str) -> str {
     let out = ""
     let dots = true
     for c in raw.chars() {

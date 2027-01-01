@@ -13,6 +13,7 @@ KEYS += ["/a\r", "?漢\x7f1\r", "n", "N", "/", "/a", "\t", "\x04", "\x04", "sbid
 KEYS += [PREFIX + "[", PREFIX + "[?e\r", "V", "W", "B", "{", "}", "^", "printf '\\033]8;;https://a.dev/\\007%2000s\\033]8;;\\007'\r"]
 COMMANDS = "".join(f'[[keys.command]]\nkey = "prefix+{k}"\ntype = "{kind}"\ncommand = "{line}"\n' for k, kind, line in (("y", "popup", "ls; cat"), ("u", "pane", "read x"), ("i", "shell", "exit 3")))
 EDITOR = ["EDITOR=head -3"]
+CONFIGS = ['[theme]\nname = "nord"\n', '[theme]\nname = "terminal"\nauto_switch = true\n', '[keys]\nprefix = 1\n[ui]\nsidebar_width = 40\n', "[keys", ""]
 SIZES = [(1, 1), (2, 2), (10, 3), (27, 20), (30, 8), (65, 5), (80, 24), (100, 30), (200, 60)]
 
 
@@ -57,6 +58,10 @@ def main():
             elif r < .95:
                 what = (rng.choice([0, 0, 0, 1, 2, 4, 32, 32, 35, 51, 64, 65, 66]), rng.randrange(app.cols + 5), rng.randrange(app.rows + 3), rng.random() < .4)
                 app.mouse(*what)
+            elif r < .96:
+                # It counts from the next reload on, or the next start.
+                what = rng.choice(CONFIGS)
+                t.config(what and what + COMMANDS)
             else:
                 what = rng.choice(SIZES)
                 app.resize(*what)

@@ -57,7 +57,7 @@ The layout is shared with every other program on that `hc`. Closing a pane ends 
 
 ## Settings
 
-`~/.config/jane/config.toml`, with the names that Herdr uses. All of it is optional:
+`~/.config/jane/config.toml`, with the names that Herdr uses. `jane --default-config` prints every setting, and [docs/config.md](docs/config.md) is the guide. All of it is optional:
 
 ```toml
 [keys]

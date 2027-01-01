@@ -55,7 +55,14 @@ fn App.sidebar_width(a: App) -> u16 {
 }
 
 /// Keeps `App.side` over a restart. Called after each change of what is above its first empty line.
-fn App.save_side(mut _a: App) {}
+fn App.save_side(mut a: App) {
+    a.prefs.sidebar_collapsed = a.side.collapsed
+    a.prefs.sidebar_width = if a.side.width > 0 { .Some(a.side.width) } else { .None }
+    a.prefs.sidebar_section_split = .Some(a.side.split)
+    a.prefs.agent_panel_sort = if a.side.sort is .Some(s) { .Some(if s == Sort.Priority { "priority" } else { "spaces" }) } else { .None }
+    a.prefs.collapsed_groups = a.side.folded.clone()
+    a.save_prefs()
+}
 
 /// Whether the switcher of the narrow layout fills the screen.
 fn App.switching(a: App) -> bool { a.regions.narrow && a.mode == Mode.Navigate && !a.covered() }

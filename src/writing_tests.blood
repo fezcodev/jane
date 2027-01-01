@@ -1,0 +1,167 @@
+namespace jane
+
+const WRITTEN: str = r##"onboarding = false
+
+[keys]
+prefix = "ctrl+b"
+previous_tab = "alt+["   # tabs
+next_tab = "alt+]"
+
+[ui.sound]
+enabled = true
+
+[ui.toast]
+enabled = true
+
+[ui]
+prompt_new_workspace_name = true
+
+[theme]
+# name = "rose-pine"
+name = "tokyo-night"
+# name = "vesper"
+
+[terminal]
+new_cwd = "follow"
+"##
+
+const TWO_MODES: str = r##"[theme]
+name = "terminal"
+auto_switch = true # follow the terminal
+dark_name = "terminal" # night
+light_name = "kanagawa-lotus" # day
+
+[theme.custom]
+accent = "#c4a7e7"
+mauve = "#ebbcba"
+
+# blends the lines into my background
+[theme.custom.light]
+surface_dim = "#e4d794"
+
+[theme.custom.dark]
+surface_dim = "#231733"
+"##
+
+/// The text after a change, which must be a config without problems.
+priv fn fine(r: Result<str, str>) -> str {
+    let .Ok(text) = r else { return "failed" }
+    let c = Config.read(std.bytes.of_str(text))
+    if c.problems.len() == 0 { text.clone() } else { c.problems[0].clone() }
+}
+
+test "another theme keeps the rest of the file" {
+    let first = fine(with_theme(WRITTEN, "vesper", false))
+    assert first == WRITTEN.replace("name = \"tokyo-night\"\n", "name = \"vesper\"\nauto_switch = false\n")
+    assert fine(with_theme(first, "nord", false)) == first.replace("name = \"vesper\"\nauto", "name = \"nord\"\nauto")
+}
+
+test "with auto_switch, another theme is only for the mode that shows" {
+    let before = Config.read(std.bytes.of_str(TWO_MODES))
+    for m in [(false, "dark_name = \"terminal\"", "terminal", terminal.rgb(0x23, 0x17, 0x33)), (true, "light_name = \"kanagawa-lotus\"", "kanagawa-lotus", terminal.rgb(0xe4, 0xd7, 0x94))] {
+        let (light, line, own, dim) = m
+        let tried = fine(with_theme(TWO_MODES, "dracula", light))
+        assert tried == TWO_MODES.replace(line, "${if light { "light_name" } else { "dark_name" }} = \"dracula\"")
+        let after = Config.read(std.bytes.of_str(tried))
+        let shows = after.themes.theme("cyan", light)
+        assert shows.surface_dim == dim && shows.text == (Theme.named("dracula") ?? before.theme).text
+        assert after.themes.theme("cyan", !light) == before.themes.theme("cyan", !light)
+        assert fine(with_theme(tried, own, light)) == TWO_MODES
+    }
+    // The other mode takes its theme from `name`, which stays.
+    let text = "[theme]\nname = \"gruvbox\"\nauto_switch = true\n"
+    let dark = fine(with_theme(text, "nord", false))
+    assert dark == "${text}dark_name = \"nord\"\n"
+    assert Config.read(std.bytes.of_str(dark)).themes.shown(true) == "gruvbox-light"
+}
+
+test "a setting goes where it belongs" {
+    assert fine(with_setting(WRITTEN, "ui", "confirm_close", "false")) == WRITTEN.replace("workspace_name = true\n", "workspace_name = true\nconfirm_close = false\n")
+    assert fine(with_setting(WRITTEN, "ui.sound", "enabled", "false")) == WRITTEN.replace("[ui.sound]\nenabled = true", "[ui.sound]\nenabled = false")
+    assert fine(with_setting(WRITTEN, "ui.toast", "delivery", "\"system\"")) == WRITTEN.replace("[ui.toast]\nenabled = true", "[ui.toast]\ndelivery = \"system\"")
+    assert fine(with_theme("", "dracula", false)) == "[theme]\nname = \"dracula\"\nauto_switch = false\n"
+    assert fine(with_setting("# mine\n", "ui.toast", "delivery", "\"herdr\"")).starts_with("# mine\n")
+    assert fine(with_setting("[ui]\nsidebar_width = 30\n", "ui.sound", "enabled", "true")) == "[ui]\nsidebar_width = 30\n\n[ui.sound]\nenabled = true\n"
+    assert fine(with_setting("ui.sound.enabled = true\n", "ui.sound", "enabled", "false")) == "ui.sound.enabled = false\n"
+    let inline = Config.read(std.bytes.of_str(fine(with_setting("ui = { sidebar_width = 30 }\n", "ui", "confirm_close", "false"))))
+    assert inline.chrome.sidebar_width == 30 && !inline.ui.confirm_close
+}
+
+test "a file that makes no sense is not written" {
+    assert with_setting("[ui\n", "ui", "confirm_close", "true") is .Err(_)
+    assert with_setting("ui = 3\n", "ui.sound", "enabled", "true") is .Err(_)
+    assert with_theme("[theme\n", "nord", false) is .Err(_)
+    assert without_keys("[keys\n") is .Err(_)
+}
+
+test "without its keys the rest of the file stays" {
+    assert without_keys("[ui]\nsidebar_width = 30\n") is .Ok(.None)
+    let dotted = "onboarding = false\nkeys.help = \"prefix+h\"\nkeys.indexed.tabs = \"alt\"\n[ui]\nsidebar_width = 20\n"
+    if without_keys(dotted) is .Ok(.Some(text)) { assert text == "onboarding = false\n[ui]\nsidebar_width = 20\n" } else { assert false }
+    let whole = "onboarding = false\n\n# ui first\n[ui]\nsidebar_width = 30\n\n[keys]\nprefix = \"ctrl+a\"\n\n[keys.indexed]\ntabs = \"ctrl\"\n\n[[keys.command]]\ncommand = \"ls\"\nkey = \"prefix+alt+l\"\n\n[theme]\nname = \"nord\" # mine\n"
+    if without_keys(whole) is .Ok(.Some(text)) { assert text == "onboarding = false\n\n# ui first\n[ui]\nsidebar_width = 30\n\n[theme]\nname = \"nord\" # mine\n" } else { assert false }
+}
+
+test "the default config says what jane does without one" {
+    let written = Config.read(std.bytes.of_str(DEFAULT_CONFIG))
+    assert written.problems.len() == 0
+    // The same with every setting turned on. Examples stand in tables that are commented out.
+    let (text, example) = ("", false)
+    for line in DEFAULT_CONFIG.split("\n") {
+        let bare = if line.starts_with("# ") { line[2..line.len()].clone() } else { line.clone() }
+        if bare.starts_with("[") { example = line.starts_with("# ") && !(bare is "[ui.toast]" | "[ui.toast.herdr]" | "[ui.toast.clipboard]") }
+        let at = bare.find(" = ") ?? 0
+        let setting = at > 0 && toml.is_valid_bare_key(bare[0..at])
+        if !example && (setting || bare.starts_with("[")) { text.push("$bare\n") }
+    }
+    let (c, d) = (Config.read(std.bytes.of_str(text)), Config.standard())
+    assert std.text.join(c.problems, " | ") == ""
+    assert c.theme == d.theme && c.images == d.images && c.chrome.sidebar_width == d.chrome.sidebar_width && c.toasts.delivery == d.toasts.delivery && c.sounds.enabled == d.sounds.enabled
+    let (x, y) = (c.chrome.clone(), d.chrome.clone())
+    assert x.borders == y.borders && x.narrow == y.narrow && x.sort == y.sort && x.symbols == y.symbols && x.gaps == y.gaps && x.scrollbars == y.scrollbars && x.bar.len() == y.bar.len() && x.space_rows.len() == y.space_rows.len() && x.agent_rows.len() == y.agent_rows.len()
+    assert c.ui.accent == d.ui.accent && c.worktrees.directory == d.worktrees.directory && c.advanced.scrollback_limit_bytes == d.advanced.scrollback_limit_bytes
+    for k in all_known() { assert text.contains("\n${k.name} = ") && c.keys_of(k.act) == d.keys_of(k.act) }
+}
+
+test "files are named after the session or the machine" {
+    assert session_of("/run/user/1/herdr-core/work.sock") == "work" && session_of("default.sock") == "default" && session_of("x") == "x"
+    assert file_name("work", "default") == "work" && file_name("a/b c", "default") == "a_b_c" && file_name("..", "default") == "default" && file_name("", "default") == "default"
+    assert folder_of("/a/b.toml") == "/a" && folder_of("/b.toml") == "/" && folder_of("b.toml") == "."
+}
+
+test "preferences are read as they were written" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.sys.Fs.resolve("/tmp")?
+        let file = "$dir/jane-prefs-test-${now()}/preferences/a.json"
+        defer { let _ = try std.sys.Fs.remove_tree(folder_of(folder_of(file))) }
+        assert kept<Prefs>(file) is .None
+        let p = Prefs { sidebar_width: .Some(31), sidebar_section_split: .Some(0.25), sidebar_collapsed: .Some(true), agent_panel_sort: .Some("priority"), collapsed_groups: ["/repo/.git"], hidden_machines: [.None, .Some("box")] }
+        assert write_whole(file, std.json.encode(p), false) == ""
+        assert kept<Prefs>(file) == .Some(p)
+        assert std.sys.Fs.read_text(file)?.contains("\"hidden_machines\":[null,\"box\"]")
+        assert write_whole(file, "{\"sidebar_width\": 20, \"old\": []}", true) == "" && (kept<Prefs>(file) ?? Prefs {}).sidebar_width == .Some(20)
+        assert write_whole(file, "not json", false) == "" && kept<Prefs>(file) is .None
+    }
+}
+
+test "what is saved counts at once, and a theme that was only tried goes back when it cannot be saved" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host, std.os.Libc } {
+        let dir = "${std.sys.Fs.resolve("/tmp")?}/jane-save-test-${now()}"
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let a = App.new(Config.standard(), "/")
+        a.files.config = "$dir/deep/config.toml"
+        a.chore(.PickTheme { name: "nord" })
+        a.chore(.Set { section: "ui", key: "confirm_close", value: "false" })
+        a.do_chores()
+        assert std.sys.Fs.read_text(a.files.config)? == "[theme]\nname = \"nord\"\nauto_switch = false\n\n[ui]\nconfirm_close = false\n"
+        assert a.config.themes.name == "nord" && !a.config.ui.confirm_close && a.error == ""
+        let nord = a.config.theme
+        a.config.theme = Theme.terminal()
+        std.sys.Fs.write(a.files.config, std.bytes.of_str("[theme\n"))?
+        a.chore(.PickTheme { name: "dracula" })
+        a.do_chores()
+        assert a.config.theme == nord && a.error.starts_with("cannot save the theme: line 1 of the config: ")
+        assert std.sys.Fs.read_text(a.files.config)? == "[theme\n"
+        a.free()
+    }
+}

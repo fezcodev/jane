@@ -52,6 +52,7 @@ fn App.fix_view(mut a: App) {
         a.space_at = 0
         return
     }
+    a.go_back()
     if a.doc.space_index(a.space) is .Some(i) { a.space_at = i } else {
         a.space_at = std.num.min<u64>(a.space_at, n - 1)
         a.space = a.doc.spaces[a.space_at].id.clone()
