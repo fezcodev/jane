@@ -1,0 +1,118 @@
+/// Images as Ghostty reads them from programs: the formats, the limits, and what is broken on purpose.
+namespace jane
+
+/// A terminal with an image in it. PNGs work from the first one on.
+priv fn with_image(keys: str, data: str) -> Vt needs { Gh, Hooks } {
+    decode_pngs()
+    let v = Vt.open(20, 5)
+    v.resize(20, 5, 10, 20)
+    v.feed(std.bytes.of_str("\u{1b}_G$keys;$data\u{1b}\\"))
+    v.ready()
+    let _ = Gh.state_update(v.state, v.term)
+    v
+}
+
+test "every kind of PNG becomes the same pixels" {
+    let all: [(str, str, str); 8] = [
+        ("rgba", "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAC09K7GAAAAL0lEQVR4nEXHMRHAMAwEMP1dJsMxnASfuRRHkHSMNsVnl57SSp+Va4Jwwqzcl+AH08QHUY0Ntq8AAAAASUVORK5CYII=", "00c8005a0ac832ff14c864ff1ec8965a01aa00ff0baa32ff15aa645a1faa96ff028c00ff0c8c325a168c64ff208c96ff"),
+        ("rgb", "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAGklEQVR4nGNkOMHAxWAEQSyMjxgYGaAIhQMAUnwDUmBOpW8AAAAASUVORK5CYII=", "00c800ff0ac832ff14c864ff1ec896ff01aa00ff0baa32ff15aa64ff1faa96ff028c00ff0c8c32ff168c64ff208c96ff"),
+        ("gray", "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAAAAACRn/EaAAAAF0lEQVR4nGMs5eTkYHn/4zsny/vvnD8AJsIGZxkPVW8AAAAASUVORK5CYII=", "757575ff7e7e7eff878787ff8f8f8fff646464ff6d6d6dff757575ff7e7e7eff535353ff5b5b5bff646464ff6d6d6dff"),
+        ("gray with alpha", "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAQAAAAe/WZNAAAAJElEQVR4nGMsjeJcysnAEc2Y8p+TgSOacynLe4bv0ZxLfzAAAGKSCFTst7rlAAAAAElFTkSuQmCC", "7575755a7e7e7eff878787ff8f8f8f5a646464ff6d6d6dff7575755a7e7e7eff535353ff5b5b5b5a646464ff6d6d6dff"),
+        ("palette", "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADBAMAAABG2rP1AAAAGFBMVEUZyH0KyDIAyAAaqn0LqjIBqgAWjGQCjADOeXs5AAAAEUlEQVR4nGNQZGAxFmJR4AcAAssAnmoUwZQAAAAASUVORK5CYII=", "00c800ff0ac832ff19c87dff19c87dff01aa00ff0baa32ff1aaa7dff1aaa7dff028c00ff0baa32ff168c64ff1aaa7dff"),
+        ("one bit", "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADAQAAAACcj5NrAAAADklEQVR4nGMIYGJg+gAAApIBRcVigwwAAAAASUVORK5CYII=", "000000ffffffffff000000ffffffffff000000ffffffffff000000ffffffffff000000ffffffffff000000ff000000ff"),
+        ("sixteen bits", "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADEAYAAADkZHKFAAAATklEQVR4nB3MsQ2AMAxE0YPmJKAklMAMGYc646TOEEySrcI31ZPtL0vulh8vmD28Y8ETG3tNfgmGV4wgYeFwYWPW7PoHG2YOB8aHGyP4AFB+Fu3IusaFAAAAAElFTkSuQmCC", "00c8005a0ac832ff14c864ff1ec8965a01aa00ff0baa32ff15aa645a1faa96ff028c00ff0c8c325a168c64ff208c96ff"),
+        ("interlaced", "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAYAAAHD855QAAAAPklEQVR4nA3GsQGAQAgEwdVQDX1DtQbKIf5yiCmCSujqdKKBxjl7ijXQFX+2Nt2dzhHmb6RYCu1lGjX9qdQHHJsVnUvX8a0AAAAASUVORK5CYII=", "00c8005a0ac832ff14c864ff1ec8965a01aa00ff0baa32ff15aa645a1faa96ff028c00ff0c8c325a168c64ff208c96ff")
+    ]
+    provide { std.Unsafe, Gh, Hooks, Mem } {
+        for x in all {
+            let v = with_image("a=T,f=100,i=3", x.1)
+            assert v.take_replies().into_str_lossy() == "\u{1b}_Gi=3;OK\u{1b}\\"
+            let p = v.pixels(3) ?? Pixels { w: 0, h: 0, alpha: false, data: [] }
+            assert p.w == 4 && p.h == 3 && p.alpha
+            assert std.text.to_hex(p.data) == x.2
+            v.free()
+        }
+    }
+}
+
+test "broken and huge PNGs are refused" {
+    provide { std.Unsafe, Gh, Hooks, Mem } {
+        for data in ["iVBORw0KGgoAAAANSUhEUgAAAAQAAAADEAYAAADkZHKFAAAATklEQVR4nB3MsQ2AMAxE0YPmJKAklMAM", "iVBORw0KGgoAAAANSUhEUgAAJxAAACcQCAYAAAC6TmInAAAAEUlEQVR4nGNgGAWjYBQMdwAAA+gAAbOm00YAAAAASUVORK5CYII=", "AAAA", ""] {
+            let v = with_image("a=T,f=100,i=3", data)
+            assert v.shots().len() == 0
+            assert v.pixels(3) is .None
+            v.free()
+        }
+    }
+}
+
+test "gray images and RGB arrive, and say what they are" {
+    provide { std.Unsafe, Gh, Hooks, Mem } {
+        let v = with_image("a=T,f=24,i=3,s=2,v=1", "/wAAAP8A")
+        let p = v.pixels(3) ?? Pixels { w: 0, h: 0, alpha: true, data: [] }
+        assert p.w == 2 && p.h == 1 && !p.alpha
+        assert std.text.to_hex(p.data) == "ff000000ff00"
+        let s = v.shots()[0]
+        assert s.image == 3 && s.col == 0 && s.row == 0 && s.cols == 1 && s.rows == 1 && s.w == 2 && s.h == 1 && s.sw == 2
+        assert v.image_generation(3) == s.generation
+        assert v.image_generation(4) == 0
+        v.feed(b"\x1b_Ga=d,d=I,i=3\x1b\\")
+        assert v.image_generation(3) == 0
+        assert v.pixels(3) is .None
+        v.free()
+    }
+}
+
+/// A valid stream that made an older Ghostty read past its buffer.
+const STREAM: str = "eAH6PwpGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGQ2A0BEZDYDQERkNgNARGwWgIjIbAaAgANqJDAAC4wQsu"
+
+test "a stream and sizes that broke older Ghosttys do no harm" {
+    provide { std.Unsafe, Gh, Hooks, Mem } {
+        let v = with_image("a=T,i=7,f=32,o=z,s=256,v=65", STREAM)
+        assert v.take_replies().into_str_lossy() == "\u{1b}_Gi=7;OK\u{1b}\\"
+        assert v.shots().len() == 1
+        v.free()
+        for size in ["h=2147483647", "r=4294967295", "c=1,r=4294967295", "c=4294967295", "Y=4294967295", "X=4294967295", "x=4294967295,y=4294967295,w=4294967295", "c=4294967295,r=4294967295,z=-2147483648", "h=4294967295,w=1,c=4294967295"] {
+            let v = with_image("a=T,f=24,i=3,s=2,v=1,$size", "/wAAAP8A")
+            for s in v.shots() { for p in cut(s, Box4 { x: 3, y: 2, w: 20, h: 5 }, [], 10, 20) { assert p.x >= 3 && p.y >= 2 && p.x < 23 && p.y < 7 && p.sx + p.sw <= 2 && p.sy + p.sh <= 1 } }
+            v.free()
+        }
+    }
+}
+
+test "hundreds of accents on each letter do no harm" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = Vt.open(80, 24)
+        let line = ""
+        for _i in 0..78 {
+            line.push("e")
+            for _j in 0..300 { line.push("\u{301}") }
+        }
+        line.push("\r\n")
+        for _i in 0..50 { v.feed(std.bytes.of_str(line)) }
+        let g = terminal.new_grid(80, 24)
+        let lanes = Lanes {}
+        let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, 80, 24), mut lanes, terminal.default_style(), 0)
+        assert terminal.cell_width(g, 0, 0) == 1
+        v.resize(40, 10, 10, 20)
+        let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, 40, 10), mut lanes, terminal.default_style(), 0)
+        while v.compress() {}
+        v.feed(b"\x1b[3J")
+        v.free()
+    }
+}
+
+test "a screen keeps its newest 64 MB of images" {
+    provide { std.Unsafe, Gh, Hooks, Mem } {
+        let v = Vt.open(20, 5)
+        v.resize(20, 5, 10, 20)
+        let black: Vec<u8> = []
+        let _ = std.compress.deflate.deflate_zlib_level_into(Vec.zeroed_u8(15_000_000), 1, mut black)
+        let data = std.enc.base64_str(black, std.enc.Base64.Standard)
+        // A full reset must not bring back another limit.
+        v.feed(b"\x1bc")
+        for i in 1..7 { v.feed(std.bytes.of_str("\u{1b}[H\u{1b}_Ga=T,f=24,o=z,i=$i,s=2500,v=2000,c=1,r=1,q=2;$data\u{1b}\\")) }
+        for i in 1..7u32 { assert (v.image_generation(i) != 0) == (i > 2) }
+        v.free()
+    }
+}

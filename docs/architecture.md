@@ -58,7 +58,7 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 
 ## Ghostty
 
-`ghostty.blood` declares the C functions of `libghostty-vt`. `vt.blood` wraps a terminal, `keys.blood` the encoders for keys and the mouse. Nothing else calls C.
+`ghostty.blood` declares the C functions of `libghostty-vt`. `vt.blood` and `vt_images.blood` wrap a terminal, `keys.blood` the encoders for keys and the mouse, and `png.blood` is the decoder that Ghostty calls for PNGs. Nothing else calls C.
 
 - A `Vt` can be moved but not copied, so each has one owner, and `free` empties it. An empty one does nothing.
 - C calls back into jane for answers and for the bell (`jane_on_reply`, `jane_on_bell`). They only store; the loop picks it up.
@@ -73,6 +73,27 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 - `sounds.blood`: computes the sounds. A shell plays them, and shows notifications, in the background, so that not even the job threads wait.
 - Of several janes on one machine and core only the one with a lock plays sounds and asks the system (`Wire.speaks`). It lets go when its connection breaks or it ends.
 
+## Images
+
+Programs send images with the kitty graphics protocol to their own terminal in jane. After each frame Ghostty says which images are on the screen of each shown pane and where, and `images.blood` brings the host in line with that.
+
+- **The pixels go once.** jane knows what the host has by the number of an image and its generation, and keeps it while its tab is hidden. Programs such as pi send the same image again when they draw anew: then a hash finds that the host has those pixels already.
+- **In slices.** A screenshot is 7 MB of pixels. It goes between the frames, in slices that the host takes in about 4 ms, so no key waits for it. The protocol allows no other image command before the last slice. A frame that needs one sends the rest first.
+- **Compressed where that is safe.** Ghostty before 1.4.0 crashes on some valid compressed images, so only hosts that were tried get them (`inflates`). A sample decides for each image: photos hardly shrink.
+- **Images lie above text**, so whatever is drawn over a pane cuts them: `App.cover` takes the cells. An image then shows as several pieces, each a placement of its own. A piece that stays as it is costs nothing, and one that moves keeps its number.
+- **Limits.** A terminal keeps its newest 64 MB for each screen, which Ghostty looks after. jane leaves at most 256 MB on the host, as hosts drop images by themselves from 320 MB on. What was not seen for the longest time goes first, and is sent again when it shows up.
+- **The host does not scroll while it shows images**, since they would not move with the text. A new size makes some hosts move them, so then all are placed again.
+- Ghostty 1.1 withstands what made older versions crash or hang: some compressed streams, sizes of billions of cells, and hundreds of accents on a letter. `vt_images_tests.blood` keeps those samples.
+- **The view of all terminals shows no images.** It shows a corner of each terminal at its true size, so it would mostly cut them, and it would send the images of every hidden terminal to the host, which has room for those of four.
+
+## Pasting an image
+
+`clipboard.blood` asks `wl-paste`, `xclip` or `osascript`, as jobs, and hands the file to `upload.blood`.
+
+- First comes a quick look at whether there is an image. Programs use `ctrl+v` too, so what is typed into that terminal waits for this look, for one second at most. Otherwise `ctrl+v` and then `j` would arrive the other way round.
+- Reading and sending can take long, and nothing waits for them. Images take turns, so their paths arrive in the order of the keys.
+- A key that is held down goes to the program without a look.
+
 ## Windows over the screen
 
 `overlays.blood` keeps a stack. The top one gets all keys and clicks, and escape takes it away.
@@ -80,8 +101,8 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 ## Tests
 
 - **Unit** (`./dev unit`): beside the code, in `*_tests.blood`.
-- **End to end** (`./dev e2e`): `tests/screen.py` is a terminal around the real program, `tests/bed.py` adds an `hc` core that belongs to the test alone. Each file in `tests/e2e/` is found by itself.
-- **Random actions** (`./dev fuzz`): keys, clicks, pastes and sizes down to one cell, and lines that stall and break. It prints its seed.
+- **End to end** (`./dev e2e`): `tests/screen.py` is a terminal around the real program, `tests/bed.py` adds an `hc` core that belongs to the test alone, and `tests/pictures.py` reads the pixels that the terminal shows. Each file in `tests/e2e/` is found by itself.
+- **Random actions** (`./dev fuzz`): keys, clicks, pastes, images and sizes down to one cell, and lines that stall and break. It prints its seed.
 - **Freed memory** (`./dev asan`): the unit tests and the random actions with Clang's address sanitizer, which also watches the calls to C.
 
 ## Moving to a newer Blood

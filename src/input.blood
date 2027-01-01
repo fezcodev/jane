@@ -49,7 +49,7 @@ fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
                 return
             }
             let act = a.config.act(p, false)
-            if act != Act.None { a.run(act) } else { a.forward(p) }
+            if act == Act.PasteImage { a.paste_key(p) } else if act != Act.None { a.run(act) } else { a.forward(p) }
         }
         .Prefix => {
             a.mode = .Terminal
@@ -91,7 +91,9 @@ fn App.paste(mut a: App, text: [u8]) needs { Gh, std.sys.Random } {
         return
     }
     if a.mode != Mode.Terminal && a.mode != Mode.Prefix { return }
-    a.paste_into(a.focused(), text)
+    let address = a.focused()
+    // Terminals paste nothing when the clipboard holds an image.
+    if text.len() == 0 && a.pane_at(address) is .Some(i) && a.panes[i].vt.is_open() { a.paste_image(a.panes[i].vt.paste(text)) } else { a.paste_into(address, text) }
 }
 
 /// Pastes text into a terminal as its program wants it.

@@ -8,7 +8,7 @@ const FRAME_NS: u64 = 8_000_000
 priv struct Shown { rev: u64 = 0, at: u64 = 0, shape: terminal.CursorShape = .Default, lanes: Lanes = Lanes {} }
 
 /// Runs until the user leaves. Returns the exit code.
-fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
+fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, Mem, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
     let h = terminal.Host.open_options(terminal.HostOptions {})
     if !h.is_tty() {
         let _ = h.close()
@@ -62,11 +62,13 @@ priv fn hush(mut h: terminal.Host) needs { std.os.Libc, std.os.ExitCleanup, term
 }
 
 /// Returns why it had to end, or nothing.
-priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeChannel, todo: std.sync.Channel<Job>, done: std.sync.Channel<Done>) -> str needs { Gh, Hooks, std.sys.Env, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeChannel, todo: std.sync.Channel<Job>, done: std.sync.Channel<Done>) -> str needs { Gh, Hooks, Mem, std.sys.Env, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
     let ws = h.size()
     let u = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, ws.ws_col, ws.ws_row)
     a.resized(ws.ws_col, ws.ws_row, ws.ws_xpixel.to_u32(), ws.ws_ypixel.to_u32())
     a.timers.set(.Tick, now() + TICK_NS)
+    // tmux and screen would take the question for a title.
+    if u.caps.mux is .None && !u.caps.in_screen { let _ = h.write(std.bytes.of_str(IMAGES_QUESTION)) }
     let keys: [u8; 65536] = [0; 65536]
     let shown = Shown {}
     a.dirty = true
@@ -78,6 +80,14 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         let held = a.held_until()
         if a.dirty && held == 0 && now() >= shown.at + FRAME_NS && !show(mut a, mut h, mut u, mut shown) { break }
         if !a.dirty || held > 0 { a.pay() }
+        if a.images.busy() {
+            let slice = a.images.next_slice()
+            let from = now()
+            if !h.write(slice) { break }
+            a.images.took(now() - from)
+            // A whole image can be placed.
+            if !a.images.busy() { a.dirty = true }
+        }
         if a.host_out.len() > 0 {
             let _ = h.write(a.host_out)
             a.host_out.clear()
@@ -88,11 +98,13 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         // Wait for the host, hc, a job, or the next thing that is due.
         let until = a.timers.next(now() + TICK_NS)
         if a.dirty { until = std.num.min<u64>(until, if held > 0 { held } else { shown.at + FRAME_NS }) }
+        if a.images.busy() { until = 0 }
         // A lone Escape byte becomes a key once nothing follows it for 25 ms.
         until = u.wait_deadline(until)
         let t = now()
         let ready = wake.wait_host(mut h, w.raw(), if until > t { (until - t).to_i64() } else { 0 })
         if ready < 0 { break }
+        if (ready & terminal.WAIT_RESUMED) != 0 { a.host_out.push_bytes(a.images.clear()) }
         if (ready & terminal.WAIT_RESIZE) != 0 {
             let s = h.size()
             u.fit(s.ws_col, s.ws_row)
@@ -107,11 +119,12 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         }
         for what in a.timers.take(now()) { a.due(mut w, what) }
     }
+    let _ = h.write(a.images.clear())
     ""
 }
 
 /// Draws a frame. False when the host is gone.
-priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Shown) -> bool needs { Gh, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Shown) -> bool needs { Gh, Mem, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
     a.dirty = false
     s.rev += 1
     let c = a.draw(mut u.grid, mut s.lanes)
@@ -122,10 +135,26 @@ priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Sh
             let _ = h.set_cursor_shape(c.shape)
         }
     }
+    let images = a.place_images()
+    u.enc.hard_scroll = !a.images.on_screen()
     let n = u.present(s.rev)
-    if !h.show(mut u, n) { return false }
+    if !show_with(mut h, mut u, n, images) { return false }
     s.at = now()
     true
+}
+
+/// Shows a frame and its images at the same moment: the commands go inside the frame's synchronized update.
+priv fn show_with(mut h: terminal.Host, mut u: terminal.Screen, n: u64, images: [u8]) -> bool needs { std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    if images.len() == 0 { return h.show(mut u, n) }
+    let end = b"\x1b[?2026l"
+    let inside = n >= end.len() && u.out.view_range(n - end.len(), n) == end
+    if inside { u.out.truncate(n - end.len()) }
+    u.out.push_bytes(images)
+    if inside { u.out.push_bytes(end) }
+    let all = u.out.len()
+    if !h.show(mut u, all) { return false }
+    // A palette that the host just told makes the frame anew, without the images.
+    u.out.len() == all || h.write(images)
 }
 
 /// Takes what the host sent: keys, the mouse, pasted text, its colors. False when the host is gone.
@@ -146,6 +175,25 @@ priv fn hear(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut keys:
         if ev is terminal.Event.Paste { span } {
             let text = u.rx.view_span(span).to_vec()
             a.paste(text)
-        } else { a.host_event(ev) }
+        } else if ev is terminal.Event.Unknown { span } {
+            if a.images.answered(u.rx.view_span(span)) { a.dirty = true }
+        } else {
+            if ev is terminal.Event.TermVersion { .. } { a.images.packs = inflates(named(u.rx.view_of())) }
+            a.host_event(ev)
+        }
     }
+}
+
+/// The last name that a terminal gave itself in `bytes`, with its version.
+fn named(bytes: [u8]) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < bytes.len() {
+        let from = std.bytes.find(bytes, at, bytes.len(), b"\x1bP>|")
+        if from >= bytes.len() { break }
+        let end = std.bytes.find_byte(bytes, from + 4, bytes.len(), 27)
+        out = std.text.from_utf8_lossy(bytes[from + 4..end])
+        at = end
+    }
+    out
 }

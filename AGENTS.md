@@ -42,8 +42,9 @@ One file for each part, all in the namespace `jane`. Put something new into a fi
 
 ## Rules that hold everywhere
 
-- All calls to C are in `ghostty.blood` and the two files that wrap it, `vt.blood` and `keys.blood`. Each handle has one owner. Say in a comment when C keeps a pointer after the call. Blood cannot check what C does, so each new call needs a test there, and `./dev asan 30` finds memory that is used after it was freed.
+- All calls to C are in `ghostty.blood` and the files that wrap it: `vt.blood`, `vt_images.blood`, `png.blood` and `keys.blood`. Each handle has one owner. Say in a comment when C keeps a pointer after the call. Blood cannot check what C does, so each new call needs a test there, and `./dev asan 30` finds memory that is used after it was freed.
 - Drawing (`draw.blood` and every `draw_...`) asks hc for nothing and waits for nothing.
 - Nothing that can take long happens in the main loop: no program, no file of unknown size, no network.
+- What is drawn over a pane says so with `App.cover`, or images show through it.
 - Set `dirty` only when the screen changes, and `stale` only when the layout does.
 - A feature comes with a test in `tests/e2e/` (a file of its own) or a unit test beside it, and its keys go into `tests/fuzz.py`.

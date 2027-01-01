@@ -43,6 +43,7 @@ fn all_known() -> Vec<Known> {
         known("rename_pane", .RenamePane, "prefix+shift+p", p, "name the pane")
         known("zoom", .Zoom, "prefix+z", p, "zoom")
         known("copy_mode", .CopyMode, "prefix+[", p, "copy mode")
+        known("remote_image_paste", .PasteImage, "ctrl+v", p, "paste an image from the clipboard")
         known("resize_mode", .ResizeMode, "prefix+r", p, "resize")
         known("focus_pane_left", .FocusLeft, "prefix+h", p, "focus the pane to the left")
         known("focus_pane_down", .FocusDown, "prefix+j", p, "focus the pane below")

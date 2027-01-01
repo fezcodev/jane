@@ -59,7 +59,8 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `settings`, `machines`, `reload_config` | missing | |
 | `new_worktree`, `open_worktree`, `remove_worktree` | missing | |
 | `move_tab_previous`, `move_tab_next`, `switch_workspace`, `focus_agent` | missing | |
-| `edit_scrollback`, `clear_pane`, `resize_pane_*`, `remote_image_paste` | missing | |
+| `remote_image_paste` | done | `ctrl+v` in every pane: the image on the clipboard goes to the machine of the pane, and its path is pasted. Without an image the program gets the key. |
+| `edit_scrollback`, `clear_pane`, `resize_pane_*` | missing | |
 | `[keys.indexed]` (an older form) | missing | |
 | `[[keys.command]]` of type `shell`, `pane`, `popup` | missing | |
 | `[[keys.command]]` of type `plugin_action` | not planned | jane has no plugins. |
@@ -83,7 +84,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | Links: hover and click | missing | |
 | Popup terminals | missing | |
 | Toasts and banners | done | Cards for news, short notes, and lines at the top right for what lasts, such as a problem in the config. Errors show in the line at the bottom. |
-| Images in panes | missing | Programs hear that there are none. |
+| Images in panes | done | On host terminals with the kitty graphics protocol. A pane keeps its newest 64 MB for each screen. Windows, bars and marked text cut them. Not shown in the view of all terminals and in animations that run by themselves. |
 | No connection | done | The last screen stays, faded, until each pane has its new one. Keys are off meanwhile, and jane connects again by itself. |
 
 ## Windows
@@ -139,7 +140,8 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `ui.sidebar_width` | done | |
 | `ui.toast`, `ui.sound`, `ui.window_title` | done | |
 | The rest of `[ui]`, with the sidebar | missing | |
-| `[terminal]`: shell, folder of new terminals, images | missing | New terminals start in the folder of the focused one. |
+| `terminal.kitty_graphics` | done | |
+| The rest of `[terminal]`: shell, folder of new terminals | missing | New terminals start in the folder of the focused one. |
 | `worktrees.directory`, `advanced.scrollback_limit_bytes`, `[update]` | missing | The scrollback holds 10 MB for each pane. |
 | `experimental.allow_nested`, cursor settings for CJK input | missing | |
 | `experimental.switch_ascii_input_source_in_prefix` | missing | Possible through C on macOS; nobody has tried. |

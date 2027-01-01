@@ -32,14 +32,18 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor 
         }
         if !a.panes[i].vt.is_open() || x.content.w == 0 || x.content.h == 0 { continue }
         let c = a.panes[i].vt.draw(mut g, x.content.area(), mut l, look.badge(look.accent), 0)
+        a.note_images(i, x.content)
         if a.panes[i].link == Link.Ended {
+            a.cover(Box4 { x: x.content.x, y: x.content.bottom() - 1, w: x.content.w, h: 1 })
             let _ = put(mut g, x.content.x, x.content.bottom() - 1, x.content.w, "[${if a.panes[i].why == "" { "ended" } else { a.panes[i].why.clone() }}]", ink(look.red))
         }
         let bar = a.panes[i].vt.bar()
         if x.gutter { draw_scrollbar(mut g, look, Box4 { x: x.content.right(), y: x.content.y, w: 1, h: x.content.h }, bar, here) }
         if a.mode == Mode.Copy && a.picked.address == x.term {
             if a.picked.y >= bar.offset && a.picked.y < bar.offset + x.content.h.to_u64() {
-                recolor(mut g, x.content.x + a.picked.x, x.content.y + (a.picked.y - bar.offset).to_u16(), look.badge(look.accent))
+                let at = Box4 { x: x.content.x + a.picked.x, y: x.content.y + (a.picked.y - bar.offset).to_u16(), w: 1, h: 1 }
+                recolor(mut g, at.x, at.y, look.badge(look.accent))
+                a.cover(at)
             }
         } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() && !a.drops(i) {
             cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }

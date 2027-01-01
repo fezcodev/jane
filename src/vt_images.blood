@@ -1,0 +1,131 @@
+/// The images of a terminal: which are on its screen and where, and their pixels.
+namespace jane
+
+/// An image, or a part of one, on the screen of a terminal. Rows and columns count from the top left of the
+/// view, and the image may reach beyond it. Everything else is in pixels: of the screen, or for `sx`, `sy`, `sw`
+/// and `sh` of the image.
+@derive(Copy, Eq)
+struct Shot {
+    image: u32 = 0
+    generation: u64 = 0
+    z: i32 = 0
+    col: i32 = 0
+    row: i32 = 0
+    cols: u32 = 0
+    rows: u32 = 0
+    /// How far the image starts from the corner of its first cell.
+    left: u32 = 0
+    top: u32 = 0
+    w: u32 = 0
+    h: u32 = 0
+    sx: u32 = 0
+    sy: u32 = 0
+    sw: u32 = 0
+    sh: u32 = 0
+}
+
+/// Pixels of 3 bytes, or of 4 with alpha.
+struct Pixels { w: u32, h: u32, alpha: bool, data: Vec<u8> }
+
+/// Keeps no images. Programs that ask hear that they do not work here.
+fn Vt.refuse_images(v: Vt) needs { Gh } {
+    let none: u64 = 0
+    let _ = Gh.set_u64(v.term, SET_IMAGE_LIMIT, mut none)
+}
+
+/// The images on the screen as the last draw saw it, the lowest first.
+fn Vt.shots(v: Vt) -> Vec<Shot> needs { Gh } {
+    let out: Vec<Shot> = []
+    if v.state == 0 { return out }
+    let it = v.shown_it
+    if Gh.state_u64(v.state, STATE_IMAGES, mut it) != 0 { return out }
+    while Gh.shown_next(it) {
+        let s = Shot {}
+        let _ = Gh.shown_u32(it, SHOWN_IMAGE, mut s.image)
+        let _ = Gh.shown_u64(it, SHOWN_GENERATION, mut s.generation)
+        let _ = Gh.shown_i32(it, SHOWN_Z, mut s.z)
+        let _ = Gh.shown_i32(it, SHOWN_COL, mut s.col)
+        let _ = Gh.shown_i32(it, SHOWN_ROW, mut s.row)
+        let _ = Gh.shown_u32(it, SHOWN_COLS, mut s.cols)
+        let _ = Gh.shown_u32(it, SHOWN_ROWS, mut s.rows)
+        let _ = Gh.shown_u32(it, SHOWN_LEFT, mut s.left)
+        let _ = Gh.shown_u32(it, SHOWN_TOP, mut s.top)
+        let _ = Gh.shown_u32(it, SHOWN_WIDTH, mut s.w)
+        let _ = Gh.shown_u32(it, SHOWN_HEIGHT, mut s.h)
+        let _ = Gh.shown_u32(it, SHOWN_SOURCE_X, mut s.sx)
+        let _ = Gh.shown_u32(it, SHOWN_SOURCE_Y, mut s.sy)
+        let _ = Gh.shown_u32(it, SHOWN_SOURCE_WIDTH, mut s.sw)
+        let _ = Gh.shown_u32(it, SHOWN_SOURCE_HEIGHT, mut s.sh)
+        out.push(s)
+    }
+    out.sort_by { (x: Shot, y: Shot) -> Ordering => x.z.cmp(y.z) }
+    out
+}
+
+priv fn Vt.image(v: Vt, id: u32) -> u64 needs { Gh } {
+    let images: u64 = 0
+    if v.term == 0 || Gh.images(v.term, GET_IMAGES, mut images) != 0 || images == 0 { return 0 }
+    Gh.image(images, id)
+}
+
+/// The generation of an image, which changes with its pixels. 0 when the terminal does not have it any more.
+fn Vt.image_generation(v: Vt, id: u32) -> u64 needs { Gh } {
+    let image = v.image(id)
+    let out: u64 = 0
+    if image != 0 { let _ = Gh.image_u64(image, IMAGE_GENERATION, mut out) }
+    out
+}
+
+/// Changes with every image that comes or goes. 0 as long as no program sent one.
+fn Vt.images_generation(v: Vt) -> u64 needs { Gh } {
+    let images: u64 = 0
+    let out: u64 = 0
+    if v.term != 0 && Gh.images(v.term, GET_IMAGES, mut images) == 0 && images != 0 { let _ = Gh.images_u64(images, IMAGES_GENERATION, mut out) }
+    out
+}
+
+/// A copy of an image, for sending it. Gray ones become RGB, which every host terminal knows.
+fn Vt.pixels(v: Vt, id: u32) -> Option<Pixels> needs { Gh, Mem } {
+    let image = v.image(id)
+    if image == 0 { return .None }
+    let (w, h, format): (u32, u32, u32) = (0, 0, 0)
+    let held = Borrowed {}
+    let _ = Gh.image_u32(image, IMAGE_WIDTH, mut w)
+    let _ = Gh.image_u32(image, IMAGE_HEIGHT, mut h)
+    let _ = Gh.image_u32(image, IMAGE_FORMAT, mut format)
+    if Gh.image_pixels(image, IMAGE_PIXELS, mut held) != 0 || held.len == 0 { return .None }
+    let data: Vec<u8> = Vec.zeroed_u8(held.len)
+    let _ = Mem.copy_in(mut data, held.at, held.len)
+    match format {
+        0 => .Some(Pixels { w, h, alpha: false, data: move data })
+        1 => .Some(Pixels { w, h, alpha: true, data: move data })
+        3 => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(data.len() * 2)
+            for i in 0..data.len() / 2 { out.push_bytes([data[i * 2], data[i * 2], data[i * 2], data[i * 2 + 1]]) }
+            .Some(Pixels { w, h, alpha: true, data: move out })
+        }
+        4 => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(data.len() * 3)
+            for g in data { out.push_bytes([g, g, g]) }
+            .Some(Pixels { w, h, alpha: false, data: move out })
+        }
+        _ => .None
+    }
+}
+
+/// The cells that are marked in the rows from `skip` on, as (row, first column, last column).
+fn Vt.marked(v: Vt, skip: u16, rows: u16) -> Vec<(u16, u16, u16)> needs { Gh } {
+    let out: Vec<(u16, u16, u16)> = []
+    let any = GridSelection {}
+    if v.state == 0 || Gh.get_selection(v.term, GET_SELECTION, mut any) != 0 { return out }
+    let it = v.rows_it
+    let _ = Gh.state_u64(v.state, STATE_ROWS, mut it)
+    for _i in 0..skip { let _ = Gh.rows_next(it) }
+    let y: u16 = 0
+    while y < rows && Gh.rows_next(it) {
+        let chosen = RowSelection {}
+        if Gh.row_selection(it, ROW_SELECTION, mut chosen) == 0 { out.push((y, chosen.from, chosen.to)) }
+        y += 1
+    }
+    out
+}

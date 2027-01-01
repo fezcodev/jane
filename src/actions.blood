@@ -6,7 +6,7 @@ enum Act {
     None, Help, Wall, Detach, NewSpace, RenameSpace, CloseSpace, Navigate, Goto, PreviousSpace, NextSpace, PreviousAgent, NextAgent
     NewTab, RenameTab, PreviousTab, NextTab, CloseTab, TabNumber { n: u64 }
     SplitRight, SplitDown, ClosePane, RenamePane, Zoom, CopyMode, FocusLeft, FocusDown, FocusUp, FocusRight
-    SwapLeft, SwapDown, SwapUp, SwapRight, CycleNext, CyclePrevious, LastPane, ResizeMode, Sidebar, OpenCard
+    SwapLeft, SwapDown, SwapUp, SwapRight, CycleNext, CyclePrevious, LastPane, ResizeMode, Sidebar, OpenCard, PasteImage
 }
 
 fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
@@ -66,6 +66,7 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .LastPane => a.show_pane(a.last_pane.clone())
         .ResizeMode => { a.mode = .Resize }
         .OpenCard => a.open_card()
+        .PasteImage => a.paste_image([])
         .Sidebar => {
             a.collapsed = !a.collapsed
             a.stale = true

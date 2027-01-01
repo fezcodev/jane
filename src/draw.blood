@@ -8,12 +8,14 @@ fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs 
     terminal.clear(mut g)
     terminal.hide_cursor(mut g)
     a.hits.clear()
+    a.images.begin()
     if a.regions.sidebar.w > 0 { if a.collapsed { a.draw_compact(mut g) } else { a.draw_sidebar(mut g) } }
     if a.regions.tabs.h > 0 { a.draw_tabs(mut g) }
     let cursor = a.draw_panes(mut g, mut l)
     a.fade(mut g)
     a.draw_bar(mut g)
     a.draw_messages(mut g)
+    for area in a.messages.areas.clone() { a.cover(area) }
     a.tell_title()
     if a.covered() { a.draw_overlays(mut g, mut l) } else { cursor }
 }
@@ -26,6 +28,7 @@ fn App.draw_bar(mut a: App, mut g: terminal.Grid) {
     if s.h == 0 { return }
     let bar = Box4 { x: s.x, y: s.bottom() - 1, w: s.w, h: 1 }
     fill(mut g, bar, terminal.Color.Default)
+    a.cover(bar)
     if error != "" {
         let x = put(mut g, bar.x, bar.y, bar.w, " ERROR ", look.badge(look.accent))
         let _ = put(mut g, x + 1, bar.y, less(bar.right(), x + 1), error, ink(look.overlay0))

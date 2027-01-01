@@ -1,0 +1,15 @@
+namespace jane
+
+test "the best image on the clipboard is chosen, and checked by how it starts" {
+    assert best_kind("text/html\nimage/bmp\nimage/png\n") == "image/png"
+    assert best_kind("TARGETS\r\nimage/jpeg\r\n") == "image/jpeg"
+    assert best_kind("text/plain\nimage/svg+xml\n") == ""
+    assert best_kind("") == ""
+    assert extension(b"\x89PNG\r\n\x1a\nrest") == "png"
+    assert extension(b"\xff\xd8\xff\xe0") == "jpg"
+    assert extension(b"GIF89a..") == "gif"
+    assert extension(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "webp"
+    assert extension(b"BM") == ""
+    assert extension(b"text") == ""
+    assert extension(b"") == ""
+}

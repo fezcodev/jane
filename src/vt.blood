@@ -11,12 +11,15 @@ const MODE_SYNC: u16 = 2026
 const MODE_GRAPHEMES: u16 = 2027
 
 const SCROLLBACK_BYTES: u64 = 10_000_000
+/// Each screen of a terminal keeps its newest images up to here. An image above it is refused.
+const IMAGE_BYTES: u64 = 64_000_000
 
 struct Vt {
     term: u64 = 0
     priv state: u64 = 0
     priv rows_it: u64 = 0
     priv cells_it: u64 = 0
+    priv shown_it: u64 = 0
     priv effects: u64 = 0
     cols: u16 = 0
     rows: u16 = 0
@@ -36,8 +39,7 @@ fn Vt.open(cols: u16, rows: u16) -> Vt needs { Gh, Hooks } {
     v.effects = std.hot.box_new<Effects>(move Effects {})
     let limit = SCROLLBACK_BYTES
     let _ = Gh.set_u64(v.term, SET_SCROLLBACK_BYTES, mut limit)
-    // Programs that ask must not hear that images work, as nothing draws them yet.
-    let images: u64 = 0
+    let images = IMAGE_BYTES
     let _ = Gh.set_u64(v.term, SET_IMAGE_LIMIT, mut images)
     let _ = Gh.set_mode(v.term, SET_MODE_DEFAULT, ModeValue { mode: MODE_GRAPHEMES, on: true })
     let _ = Gh.set_raw(v.term, SET_USERDATA, v.effects)
@@ -52,15 +54,18 @@ fn Vt.ready(mut v: Vt) needs { Gh } {
         let _ = Gh.state_new(0, mut v.state)
         let _ = Gh.rows_new(0, mut v.rows_it)
         let _ = Gh.cells_new(0, mut v.cells_it)
+        let _ = Gh.shown_new(0, mut v.shown_it)
     }
 }
 
 /// Drops the render state: the next draw reads every row anew.
 fn Vt.forget(mut v: Vt) needs { Gh } {
     if v.state != 0 {
+        Gh.shown_free(v.shown_it)
         Gh.cells_free(v.cells_it)
         Gh.rows_free(v.rows_it)
         Gh.state_free(v.state)
+        v.shown_it = 0
         v.cells_it = 0
         v.rows_it = 0
         v.state = 0

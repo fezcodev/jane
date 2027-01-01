@@ -11,6 +11,8 @@ struct Config {
     toasts: Toasts = Toasts {}
     sounds: Sounds = Sounds {}
     window_title: WindowTitle
+    /// Panes show images, and programs that ask hear so.
+    images: bool = true
     /// What is wrong in the file, in the words that the user sees.
     problems: Vec<str> = []
 }
@@ -50,6 +52,7 @@ fn Config.read(text: [u8]) -> Config {
             "theme" => c.read_theme(e.value)
             "keys" => c.read_keys(e.value)
             "ui" => c.read_ui(e.value)
+            "terminal" => { if e.value.get_bool("kitty_graphics") is .Some(on) { c.images = on } }
             _ => c.problems.push("config: jane does not know [${e.key}]")
         }
     }

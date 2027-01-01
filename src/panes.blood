@@ -45,6 +45,12 @@ struct Pane {
 fn App.pane_at(a: App, address: str) -> Option<u64> { a.panes.find_index { p => p.address == address } }
 
 fn App.input(mut a: App, address: str, data: [u8]) {
+    if data.len() == 0 || a.clip.holds(address, data) { return }
+    a.reach(address, data)
+}
+
+/// The same without waiting behind an image that is pasted.
+fn App.reach(mut a: App, address: str, data: [u8]) {
     if data.len() == 0 { return }
     let .Some(i) = a.pane_at(address) else { return }
     if a.drops(i) { return }
@@ -156,6 +162,7 @@ fn App.attach(mut a: App, i: u64, again: bool) needs { Gh, Hooks } {
     a.next_serial += 1
     let (cols, rows, shown, address) = (std.num.max<u16>(a.panes[i].want_cols, 2), std.num.max<u16>(a.panes[i].want_rows, 1), a.panes[i].shown, a.panes[i].address.clone())
     let fresh = Vt.open(cols, rows)
+    if !a.config.images { fresh.refuse_images() }
     fresh.resize(cols, rows, a.cell_w, a.cell_h)
     if again {
         a.panes[i].partial = false
