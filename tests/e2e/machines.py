@@ -1,6 +1,6 @@
 """Workspaces on machines that hc links to, each a second core on this host."""
-import os
-from bed import same
+import os, signal, time
+from bed import Failed, same
 
 
 def shells(t, name):
@@ -91,6 +91,11 @@ def test_a_linked_machine_goes_away_and_comes_back(t):
     t.wait(4)
     t.see("far-work")
     t.see("I am box")
+    if "line to box" in t.app.text():
+        raise Failed("hc's note is in the last screen:\n" + t.app.text())
+    t.send("lost")
+    t.see("keys do not reach it")
+    t.wait(1)
     t.act("c")
     t.see("box is not connected")
     # Nothing else waits for it.
@@ -106,3 +111,56 @@ def test_a_linked_machine_goes_away_and_comes_back(t):
     t.wait(3)
     t.send("back\r")
     t.see("back\n.*back")
+
+
+def test_nothing_waits_for_a_machine_that_hangs(t):
+    t.link("box")
+    c, _ = far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    pid = c.call("server.status")["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        # A change there shows at once, and is written once the machine answers.
+        t.act("T")
+        t.send("\x15later\r")
+        t.see("later", 1)
+        t.act("c")
+        t.act("p")
+        t.act("w")
+        t.send("\x1b[A\r")
+        t.see(r"ready>$", 2)
+        for n in range(10):
+            began = time.monotonic()
+            t.send(f"echo h''i{n}\r")
+            t.see(f"^.*hi{n}", 1)
+            if time.monotonic() - began > 0.5:
+                raise Failed("typing waits")
+        t.act("c")
+        t.see(r"^.{27,40} 2 ", 3)
+    finally:
+        os.kill(pid, signal.SIGCONT)
+    t.until("the name there", lambda: c.layout()[0]["spaces"][0]["tabs"][0]["name"] == "later", 20)
+    t.until("the new tab there", lambda: len(c.layout()[0]["spaces"][0]["tabs"]) == 2, 20)
+
+
+def test_a_slow_machine(t):
+    t.link("box", slow=300)
+    c, _ = far_space(t)
+    t.ready()
+    t.see("far-work", 20)
+    t.click(*t.find("far-work"))
+    t.see("I am box", 10)
+    for key in "cvcv":
+        t.act(key)
+    t.act("T")
+    t.send("\x15named\r")
+    t.until("three tabs there", lambda: len(c.layout()[0]["spaces"][0]["tabs"]) == 3, 20)
+    t.until("five terminals there", lambda: len(shells(t, "box")) == 5, 20)
+    t.wait(4)
+    value, version = c.layout()
+    panes = str(value).count("'block'")
+    same((len(value["spaces"]), panes), (1, 5))
+    t.wait(3)
+    same(c.layout()[1], version)

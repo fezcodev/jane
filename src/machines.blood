@@ -306,6 +306,16 @@ fn App.layout_moved(mut a: App, machine: str, version: u64) {
 
 // ---- the list of machines ----
 
+/// A terminal there says that its line is gone, which the list tells only later.
+fn App.line_lost(mut a: App, name: str) {
+    a.machines.asked_ns = 0
+    let .Some(i) = a.machine_at(name) else { return }
+    if !a.machines.list[i].is_up() { return }
+    a.machines.list[i].state = "connecting"
+    a.machines.list[i].slot.lost()
+    a.dirty = true
+}
+
 fn App.ask_machines(mut a: App) {
     if a.machines.asked { return }
     a.machines.asked = true

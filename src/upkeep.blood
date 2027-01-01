@@ -27,6 +27,10 @@ fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
     }
     for p in 0..a.panes.len() {
         let address = a.panes[p].address.clone()
+        if a.panes[p].link == Link.Ended && address.contains("/") && now() >= a.panes[p].again_ns && a.is_up(machine_of(address)) && a.term_at(address) is .Some(i) && a.terms[i].is_live() {
+            a.panes[p].link = .Idle
+            a.stale = true
+        }
         let known = a.term_at(address)
         let gone = known is .None || (known is .Some(i) && a.terms[i].state == "finished")
         if gone && a.panes[p].link != Link.Attached && now() >= (a.checked.get_cloned(address) ?? 0) + CHECK_NS && a.is_current(a.home_of(a.doc.pane_of(address))) {
