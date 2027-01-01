@@ -16,6 +16,17 @@ def show(t, text, name="shown"):
     t.send(f"stty -echo; cat {path}; sleep 1000\r")
 
 
+def settle(t, test, seconds):
+    """Waits until `test()` holds. It looks only when nothing came since the last time, as reading all pixels is slow:
+    on macOS a large image comes in thousands of reads."""
+    heard = [-1]
+
+    def quiet():
+        before, heard[0] = heard[0], t.app.bytes
+        return before == t.app.bytes and test()
+    t.until("the pixels", quiet, seconds)
+
+
 def check(t, text, covered=(), seconds=8, pane=PANE, start="\x1b[H", scaled=False):
     """Waits until the host shows in the pane what `text` shows in a terminal of its own."""
     want = alone(start + text, pane[2], pane[3])
@@ -28,7 +39,7 @@ def check(t, text, covered=(), seconds=8, pane=PANE, start="\x1b[H", scaled=Fals
         why[0] = differs(part(host(t.app), *pane), want, covered, scaled)
         return not why[0]
     try:
-        t.until("the pixels", same_pixels, seconds)
+        settle(t, same_pixels, seconds)
     except Failed:
         raise Failed(f"{why[0]}\n{t.app.text()}") from None
 
@@ -113,7 +124,8 @@ def test_an_image_goes_to_the_host_once(t):
 
 
 def box(t):
-    """The cells of the box on the screen."""
+    """The cells of the box on the screen, once all of it is there."""
+    t.see("┘")
     x, y = t.find("┌")
     lines = t.app.lines()
     return x, y, lines[y].index("┐") + 1 - x, next(i for i, l in enumerate(lines) if "└" in l) + 1 - y
@@ -275,14 +287,11 @@ def test_what_pi_sends(t):
     for up in (0, 1, 2, 7, 13, 20):
         text += frame(up)
         show(t, text)
-        # Reading all pixels is slow, so first let them come.
-        t.wait(1)
         check(t, text, scaled=True)
         t.send("\x03")
         t.see("ready>")
     # Typing beside them sends no pixel again.
     show(t, frame(3))
-    t.wait(1)
     check(t, frame(3), scaled=True)
     t.app.raw = b""
     with open(f"{t.root}/again", "w") as f:
@@ -333,6 +342,6 @@ def test_random_commands_leave_the_same_pixels(t):
             why[0] = differs(part(host(t.app), *PANE), want)
             return not why[0]
         try:
-            t.until("the pixels", same_pixels, 5)
+            settle(t, same_pixels, 5)
         except Failed:
             raise Failed(f"step {step}, {more[:90]!r}: {why[0]}\n{t.app.text()}") from None
