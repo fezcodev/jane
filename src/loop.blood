@@ -129,7 +129,7 @@ priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Sh
 }
 
 /// Takes what the host sent: keys, the mouse, pasted text, its colors. False when the host is gone.
-priv fn hear(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut keys: [u8; 65536], readable: bool) -> bool needs { Gh, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+priv fn hear(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut keys: [u8; 65536], readable: bool) -> bool needs { Gh, Hooks, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
     let got: i64 = 0
     if readable {
         got = h.read(1, mut keys)
@@ -141,6 +141,8 @@ priv fn hear(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut keys:
     loop {
         let ev = u.read_event(keys[0..got.to_u64()])
         if ev is terminal.Event.None { return true }
+        // The event before may have moved the focus; this one belongs to the pane that has it now.
+        if a.stale { a.relayout() }
         if ev is terminal.Event.Paste { span } {
             let text = u.rx.view_span(span).to_vec()
             a.paste(text)
