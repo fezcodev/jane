@@ -11,10 +11,12 @@ fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs 
     if a.regions.sidebar.w > 0 { if a.collapsed() { a.draw_compact(mut g) } else { a.draw_sidebar(mut g) } }
     if a.regions.tabs.h > 0 { a.draw_tabs(mut g) }
     let cursor = a.draw_panes(mut g, mut l)
+    if a.has_popup() { cursor = a.draw_popup(mut g, mut l) }
     a.draw_bar(mut g)
     a.draw_messages(mut g)
     a.tell_title()
-    if a.covered() { a.draw_overlays(mut g, mut l) } else { cursor }
+    a.walled.clear()
+    if a.overlays.len() > 0 { a.draw_overlays(mut g, mut l) } else { cursor }
 }
 
 fn App.draw_bar(mut a: App, mut g: terminal.Grid) {

@@ -25,6 +25,8 @@ fn App.sync(mut a: App) {
 /// Brings the panes in line with a changed layout.
 fn App.laid_out(mut a: App) needs { Gh } {
     let wanted = a.slot.doc.panes()
+    let popup = a.popup.term.clone()
+    if popup != "" && !wanted.any({ w => w.1 == popup }) { wanted.push(("", popup)) }
     let i: u64 = 0
     while i < a.panes.len() {
         let address = a.panes[i].address.clone()
@@ -160,7 +162,14 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
         }
     }
     for x in a.tiles.tiles { if a.pane_at(x.term) is .Some(i) { a.panes[i].shown = true } }
-    let focused = if a.host_focused { a.focused() } else { "" }
+    let popup = a.popup_tile()
+    if popup is .Some(t) && a.pane_at(t.term) is .Some(i) {
+        a.panes[i].want_cols = t.content.w
+        a.panes[i].want_rows = t.content.h
+        a.panes[i].shown = true
+    }
+    let focused = if !a.host_focused { "" } else if a.has_popup() { a.popup.term.clone() } else { a.focused() }
+    a.popup.tile = popup
     for i in 0..a.panes.len() {
         let want = a.panes[i].want_cols.to_u64() * 65536 + a.panes[i].want_rows.to_u64()
         let (cols, rows) = (a.panes[i].want_cols, a.panes[i].want_rows)

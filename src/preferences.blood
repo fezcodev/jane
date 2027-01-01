@@ -1,0 +1,179 @@
+/// The settings window: theme, indicators, sound and notifications. What is chosen goes into the config file.
+namespace jane
+
+priv const SECTIONS: [str; 4] = ["theme", "indicators", "sound", "toasts"]
+priv const TOAST_WORDS: [str; 4] = ["off", "herdr", "terminal", "system"]
+
+struct Settings {
+    section: u64 = 0
+    at: u64 = 0
+    scroll: Scroll = Scroll {}
+    /// The colors before the first preview.
+    before: Theme
+    /// Why the last choice was not saved.
+    why: str = ""
+}
+
+/// What can be chosen in a section.
+priv fn choices(section: u64) -> Vec<str> {
+    match section {
+        0 => theme_names()
+        1 => ["color dots  ● ● ● ○ ·", "distinct symbols  × ◐ ✓ ○ ·"]
+        2 => ["on", "off"]
+        _ => ["off", "in jane", "by the terminal around jane", "by the system"]
+    }
+}
+
+/// Which choice counts now.
+priv fn App.current_choice(a: App, section: u64) -> u64 {
+    match section {
+        0 => theme_names().find_index({ n => n == a.theme_name() }) ?? 0
+        1 => if a.config.chrome.symbols { 1 } else { 0 }
+        2 => if a.config.sounds.enabled { 0 } else { 1 }
+        _ => match a.config.toasts.delivery { .Off => 0, .Herdr => 1, .Terminal => 2, .System => 3 }
+    }
+}
+
+fn App.open_settings(mut a: App) { a.open(.Settings { w: Settings { at: a.current_choice(0), before: a.config.theme } }) }
+
+/// The window closed: colors that were only tried go back.
+fn App.settings_left(mut a: App, w: Settings) {
+    a.config.theme = w.before
+    a.dirty = true
+}
+
+priv fn App.choose(mut a: App, mut w: Settings, at: u64) {
+    w.at = std.num.min<u64>(at, choices(w.section).len() - 1)
+    w.scroll.show(w.at)
+    w.why = ""
+    if w.section == 0 { a.config.theme = a.theme_preview(theme_names()[w.at]) }
+}
+
+priv fn App.show_section(mut a: App, mut w: Settings, n: u64) {
+    a.config.theme = w.before
+    w.section = n
+    w.at = a.current_choice(n)
+    w.scroll = Scroll {}
+    w.why = ""
+}
+
+/// Writes the choice to the config. It counts at once, also where that fails.
+priv fn App.apply_choice(mut a: App, mut w: Settings) {
+    w.why = match w.section {
+        0 => {
+            let name = theme_names()[w.at].clone()
+            w.before = a.theme_preview(name)
+            a.config.theme = w.before
+            a.save_theme(name)
+        }
+        1 => {
+            a.config.chrome.symbols = w.at == 1
+            a.save_setting("ui", "status_indicators", if w.at == 1 { "\"symbols\"" } else { "\"dots\"" })
+        }
+        2 => {
+            a.config.sounds.enabled = w.at == 0
+            a.save_setting("ui.sound", "enabled", if w.at == 0 { "true" } else { "false" })
+        }
+        _ => {
+            a.config.toasts.delivery = Delivery.read(TOAST_WORDS[w.at]) ?? .Off
+            a.save_setting("ui.toast", "delivery", "\"${TOAST_WORDS[w.at]}\"")
+        }
+    }
+}
+
+fn App.settings_key(mut a: App, move w: Settings, p: Press) {
+    let c = p.code
+    if c == terminal.KEY_ESCAPE || c == 'q' {
+        a.settings_left(w)
+        return
+    }
+    if c == terminal.KEY_ENTER || c == ' ' {
+        a.apply_choice(mut w)
+        // A theme is what one came for; the others may be several.
+        if w.section == 0 && w.why == "" { return }
+    }
+    else if p.is_bare() {
+        let back = c == terminal.KEY_LEFT || c == 'h' || (c == terminal.KEY_TAB && (p.mods & terminal.MOD_SHIFT) != 0)
+        if back { a.show_section(mut w, (w.section + 3) % 4) }
+        else if c == terminal.KEY_RIGHT || c == 'l' || c == terminal.KEY_TAB { a.show_section(mut w, (w.section + 1) % 4) }
+        else if c == terminal.KEY_UP || c == 'k' { a.choose(mut w, if w.at > 0 { w.at - 1 } else { 0 }) }
+        else if c == terminal.KEY_DOWN || c == 'j' { a.choose(mut w, w.at + 1) }
+        else if c == terminal.KEY_HOME { a.choose(mut w, 0) }
+        else if c == terminal.KEY_END { a.choose(mut w, 1000) }
+    }
+    a.keep(.Settings { w })
+}
+
+fn App.settings_mouse(mut a: App, move w: Settings, m: Poke) -> bool {
+    if !w.scroll.mouse(m, 3) && m.pressed() {
+        match m.on {
+            .Section { n } => a.show_section(mut w, n)
+            .Button { n } => {
+                a.choose(mut w, n)
+                if w.section != 0 { a.apply_choice(mut w) }
+            }
+            .Apply => {
+                a.apply_choice(mut w)
+                if w.section == 0 && w.why == "" { return true }
+            }
+            _ => ()
+        }
+    }
+    a.keep_quiet(.Settings { w })
+    false
+}
+
+fn App.draw_settings(mut a: App, mut g: terminal.Grid, mut w: Settings) -> HostCursor {
+    let look = a.config.theme
+    let bg = look.panel_bg
+    let inner = a.draw_panel(mut g, 76, 22, look.accent)
+    let roomy = inner.h >= 12
+    let y = inner.y
+    if roomy {
+        let _ = put(mut g, inner.x, y, inner.w, " settings", on(bold(look.text), bg))
+        y += 1
+    }
+    let x = inner.x
+    for n in 0..4u64 {
+        let label = " ${SECTIONS[n]} "
+        let tw = std.num.min<u16>(width_of(label), less(inner.right(), x))
+        if tw == 0 { break }
+        let _ = put(mut g, x, y, tw, label, if n == w.section { look.badge(look.accent) } else { on(ink(look.overlay1), bg) })
+        a.hit(Box4 { x, y, w: tw, h: 1 }, .Section { n })
+        x += tw + 1
+    }
+    y += 1
+    if roomy {
+        let _ = put(mut g, inner.x, y, inner.w, "─".repeat(inner.w.to_u64()), on(ink(look.overlay0), bg))
+        y += 2
+        let told: (str, str) = match w.section {
+            1 => ("agent status indicators", "choose color dots or distinct symbols for each state")
+            2 => ("sound alerts", "play sounds when agents change state in the background")
+            3 => ("notification popups", "choose where notifications about agents should appear")
+            _ => ("", "")
+        }
+        if told.0 != "" {
+            let _ = put(mut g, inner.x + 1, y, less(inner.w, 1), told.0, on(bold(look.text), bg))
+            let _ = put(mut g, inner.x + 1, y + 1, less(inner.w, 1), told.1, on(ink(look.overlay1), bg))
+            y += 3
+        }
+    }
+    let foot: u16 = if roomy { 3 } else if inner.h >= 5 { 1 } else { 0 }
+    let body = Box4 { y, h: less(inner.bottom(), y + foot), ..inner }
+    let (all, now_on) = (choices(w.section), a.current_choice(w.section))
+    w.scroll.fit(all.len(), body.h.to_u64())
+    if w.scroll.held is .None && w.scroll.track.h == 0 { w.scroll.show(w.at) }
+    let room = w.scroll.draw(mut g, body, look)
+    for i in 0..room.h {
+        let n = w.scroll.first + i.to_u64()
+        if n >= all.len() { break }
+        let row = Box4 { y: room.y + i, h: 1, ..room }
+        let style = if n == w.at { look.badge(look.accent) } else { on(ink(look.text), bg) }
+        fill(mut g, row, style.bg)
+        let _ = put(mut g, row.x, row.y, row.w, " ${if n == w.at { "▸" } else { " " }} ${all[n]}${if n == now_on { " ✓" } else { "" }}", style)
+        a.hit(row, .Button { n })
+    }
+    if foot == 3 { let _ = put(mut g, inner.x, inner.bottom() - 2, inner.w, if w.why != "" { " ${w.why}" } else { " ↑↓ select · ←→ section" }, on(ink(if w.why != "" { look.red } else { look.overlay1 }), bg)) }
+    if foot > 0 { a.draw_buttons(mut g, Box4 { y: inner.bottom() - 1, h: 1, ..inner }, [Button { label: " ↵ apply ", color: look.accent, does: .Apply }, Button { label: " esc close ", color: .Default, does: .Close }]) }
+    HostCursor {}
+}

@@ -20,6 +20,3 @@ fn App.sort(a: App) -> Sort { a.side.sort ?? a.config.chrome.sort }
 
 /// Keeps `App.side` over a restart. Called after each change of it.
 fn App.save_side(mut _a: App) {}
-
-/// The menu of jane itself.
-fn App.open_menu(mut a: App) { a.fail_with("jane has no menu yet") }

@@ -105,6 +105,3 @@ fn App.close_agent(mut a: App, pane: str, child: str) needs { Gh, std.sys.Random
     let .Some(at) = a.slot.doc.place(pane) else { return }
     if a.slot.doc.spaces[at.0].tabs[at.1].root.find(pane) is .Some(n) { a.close(.ClosePane { pane: pane.clone() }, if n.term == "" { [] } else { [n.term.clone()] }) }
 }
-
-/// Looks into a terminal without a pane.
-fn App.peek(mut a: App, address: str) { a.fail_with("$address has no pane, and jane cannot show it yet") }

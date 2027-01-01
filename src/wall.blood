@@ -1,65 +1,189 @@
-/// Every terminal at once, live.
+/// Every terminal at once, live: what runs, what waits and what is done, in one look. A click goes there.
+///
+/// The screens are the same that the panes have, so the wall costs only their drawing, and only of those in view.
 namespace jane
 
-fn App.wall_key(mut a: App, at: u64, p: Press) needs { Gh, std.sys.Random } {
-    let all = a.everything()
-    let n = all.len()
-    if n == 0 || p.code == 'q' || a.config.is_prefix(p) { return }
-    if p.code == terminal.KEY_ENTER {
-        if at < n { a.show_pane(all[at].pane) }
-        return
-    }
-    let step = a.wall_columns
-    let next = at
-    if p.code == terminal.KEY_RIGHT || p.code == 'l' || p.code == terminal.KEY_TAB { next = (at + 1) % n }
-    else if p.code == terminal.KEY_LEFT || p.code == 'h' { next = (at + n - 1) % n }
-    else if p.code == terminal.KEY_DOWN || p.code == 'j' { if at + step < n { next = at + step } }
-    else if p.code == terminal.KEY_UP || p.code == 'k' { if at >= step { next = at - step } }
-    a.open(.Wall { at: next })
-    if p.code == '?' { a.run(.Help) }
+/// The smallest tile in which something can be read.
+priv const TILE_W: u64 = 24
+priv const TILE_H: u64 = 6
+
+struct Wall { f: Finder, columns: u64 = 1 }
+
+/// The states that the line on top counts.
+priv const COUNTED: [Mood; 4] = [Mood.Blocked, Mood.Working, Mood.Done, Mood.Idle]
+
+fn App.open_wall(mut a: App) {
+    let f = Finder { picked: .Some(.Pane { id: a.pane() }), all: a.spots(), flat: true }
+    f.sift()
+    a.open(.Wall { w: Wall { f } })
 }
 
-/// Whether the wall is open, so that output of any terminal needs a new frame.
-fn App.walled(a: App) -> bool { a.overlays.any({ o => o is .Wall { .. } }) }
+fn Wall.paste(move w: Wall, text: str) -> Wall {
+    w.f.paste(text)
+    w
+}
 
-/// Every terminal at once, live, each as large as fits. The border says how its agent is doing.
-fn App.draw_wall(mut a: App, mut g: terminal.Grid, mut l: Lanes, at: u64) -> HostCursor needs { Gh } {
-    let look = a.config.theme
-    let s = a.regions.surface
-    let s2 = Box4 { x: s.x, y: a.regions.tabs.y, w: s.w, h: s.bottom() - a.regions.tabs.y }
-    fill(mut g, s2, terminal.Color.Default)
-    a.window = s2
-    let all = a.everything()
-    let n = all.len()
-    if n == 0 || s2.w < 8 || s2.h < 3 { return HostCursor {} }
-    // As many columns as rows, but none so small that nothing can be read.
-    let columns: u64 = 1
-    while columns * columns < n && s2.w.to_u64() / (columns + 1) >= 24 { columns += 1 }
-    a.wall_columns = columns
-    let fit = std.num.max<u64>(s2.h.to_u64() / 6, 1)
-    let lines = std.num.min<u64>((n + columns - 1) / columns, fit)
-    let first = if at / columns >= lines { (at / columns + 1 - lines) * columns } else { 0 }
-    let (w, h) = (s2.w.to_u64() / columns, s2.h.to_u64() / lines)
-    for i in first..n {
-        let (column, line) = ((i - first) % columns, (i - first) / columns)
-        if line >= lines { break }
-        let area = Box4 {
-            x: s2.x + (column * w).to_u16(), y: s2.y + (line * h).to_u16()
-            w: (if column + 1 == columns { s2.w.to_u64() - column * w } else { w }).to_u16()
-            h: (if line + 1 == lines { s2.h.to_u64() - line * h } else { h }).to_u16()
+/// Moves by tiles, and stays where there is none.
+priv fn Wall.go(mut w: Wall, by: i64) {
+    let to = w.f.at().to_i64() + by
+    if to >= 0 && to.to_u64() < w.f.shown.len() { w.f.go(to.to_u64()) }
+}
+
+fn App.wall_key(mut a: App, move w: Wall, p: Press) needs { Gh, std.sys.Random } {
+    let c = p.code
+    let (across, page) = (w.columns.to_i64(), (w.columns * w.f.scroll.page).to_i64())
+    if c == terminal.KEY_ESCAPE {
+        if !w.f.searching { return }
+        w.f.searching = false
+    }
+    else if c == terminal.KEY_ENTER { if a.go_to(w.f.spot()) { return } }
+    else if c == terminal.KEY_UP { w.go(-across) }
+    else if c == terminal.KEY_DOWN { w.go(across) }
+    else if c == terminal.KEY_PAGE_UP { w.f.step(-page) }
+    else if c == terminal.KEY_PAGE_DOWN { w.f.step(page) }
+    else if c == terminal.KEY_TAB {
+        let (n, at) = (std.num.max<u64>(w.f.shown.len(), 1), w.f.at())
+        w.f.go(if (p.mods & terminal.MOD_SHIFT) != 0 { (at + n - 1) % n } else { (at + 1) % n })
+    }
+    else if w.f.searching { w.f.type_key(p) }
+    else if a.config.is_prefix(p) { return }
+    else if p.is_bare() {
+        if c == terminal.KEY_LEFT || c == 'h' { w.go(-1) }
+        else if c == terminal.KEY_RIGHT || c == 'l' { w.go(1) }
+        else if c == 'k' { w.go(-across) }
+        else if c == 'j' { w.go(across) }
+        else if c == terminal.KEY_HOME { w.f.go(0) }
+        else if c == terminal.KEY_END || c == 'G' { w.f.go(w.f.shown.len()) }
+        else if c == 'q' { return }
+        else if c == '/' { w.f.seek() }
+        else if c == terminal.KEY_BACKSPACE { w.f.filter(.None) }
+        else if c == '?' {
+            a.keep(.Wall { w })
+            a.run(.Help)
+            return
         }
-        let m = all[i]
-        let color = if i == at { look.accent } else if m.mood.rank() > Mood.Idle.rank() { m.mood.color(look) } else { look.overlay0 }
-        let inner = frame(mut g, area, ink(color))
+        else if mood_key(c) is .Some(m) { w.f.filter(m) }
+    }
+    a.keep(.Wall { w })
+}
+
+fn App.wall_mouse(mut a: App, move w: Wall, m: Poke) -> bool needs { Gh, std.sys.Random } {
+    let changed = false
+    if w.f.scroll.mouse(m, 1) {
+        // The marked tile stays among those that show.
+        let (first, n) = (w.f.scroll.first * w.columns, w.f.scroll.page * w.columns)
+        let at = w.f.at()
+        if at < first { w.f.go(first + at % w.columns) } else if at >= first + n { w.f.go(first + n - w.columns + at % w.columns) }
+    }
+    else if m.on is .Search { if m.pressed() { w.f.seek() } }
+    else if m.on is .Button { n } {
+        if m.pressed() {
+            w.f.searching = false
+            w.f.filter(if w.f.mood == COUNTED[n] { .None } else { COUNTED[n] })
+        }
+    }
+    else if m.on is .Pane { .. } {
+        changed = !(w.f.picked is .Some(p) && p == m.on)
+        if changed && (m.kind == terminal.MOUSE_MOVE || m.pressed()) { w.f.picked = .Some(m.on.clone()) }
+        if m.pressed() && a.go_to(w.f.spot()) { return true }
+    }
+    a.keep_quiet(.Wall { w })
+    changed
+}
+
+/// Whether this terminal is on the wall now, so that its output needs a new frame.
+fn App.on_wall(a: App, term: str) -> bool { a.walled.len() > 0 && a.walled.contains(term) }
+
+/// The line on top: the search, how many are in each state, and the way out.
+priv fn App.draw_wall_head(mut a: App, mut g: terminal.Grid, row: Box4, f: Finder) -> HostCursor {
+    let look = a.config.theme
+    let cursor = HostCursor {}
+    let close = " esc close "
+    let room = row
+    if row.w > 40 {
+        let at = Box4 { x: row.right() - width_of(close), w: width_of(close), ..row }
+        let _ = put(mut g, at.x, at.y, at.w, close, look.badge(look.accent))
+        a.hit(at, .Close)
+        room.w -= at.w + 1
+    }
+    // From the right: a count for each state, which is also a filter.
+    for k in 0..COUNTED.len() {
+        let n = COUNTED.len() - 1 - k
+        let m = COUNTED[n]
+        let count: u64 = 0
+        for s in f.all { if s.depth == 1 && s.mood == m { count += 1 } }
+        if count == 0 && f.mood != m { continue }
+        let label = " ${m.icon()} $count ${m.word()} "
+        let w = width_of(label)
+        if room.w < w + 24 { continue }
+        let at = Box4 { x: room.right() - w, w, ..row }
+        let _ = put(mut g, at.x, at.y, w, label, if f.mood == m { look.badge(m.color(look)) } else { ink(m.color(look)) })
+        a.hit(at, .Button { n })
+        room.w -= w
+    }
+    let all = f.all.count({ s => s.depth == 1 })
+    let total = if f.shown.len() == all { "$all" } else { "${f.shown.len()} of $all" }
+    let x = put(mut g, room.x + 1, row.y, less(room.w, 1), "$total terminals  / ", bold(look.accent))
+    let rest = Box4 { x, w: less(room.right(), x + 1), ..row }
+    if f.searching { cursor = f.field.draw(mut g, rest, ink(look.text)) } else { let _ = put(mut g, rest.x, row.y, rest.w, if f.field.text == "" { "search" } else { f.field.text.clone() }, ink(look.overlay0)) }
+    a.hit(room, .Search)
+    cursor
+}
+
+fn App.draw_wall(mut a: App, mut g: terminal.Grid, mut l: Lanes, mut w: Wall) -> HostCursor needs { Gh } {
+    let look = a.config.theme
+    let screen = Box4 { x: a.regions.surface.x, y: a.regions.tabs.y, w: a.regions.surface.w, h: a.regions.surface.bottom() - a.regions.tabs.y }
+    a.window = screen
+    a.walled.clear()
+    fill(mut g, screen, terminal.Color.Default)
+    let f = std.mem.take(mut w.f)
+    f.all = a.spots()
+    f.sift()
+    let cursor = HostCursor {}
+    let s = screen
+    if screen.h >= 4 {
+        cursor = a.draw_wall_head(mut g, Box4 { h: 1, ..screen }, f)
+        s = Box4 { y: screen.y + 1, h: screen.h - 1, ..screen }
+    }
+    let n = f.shown.len()
+    if n == 0 && s.h > 0 { let _ = put(mut g, s.x + 1, s.y + s.h / 2, less(s.w, 1), "no terminal fits", ink(look.overlay0)) }
+    if n == 0 || s.w < 4 || s.h < 2 {
+        w.f = move f
+        return cursor
+    }
+    // As many columns as rows, but no tile too small to read.
+    let columns: u64 = 1
+    while columns * columns < n && s.w.to_u64() / (columns + 1) >= TILE_W { columns += 1 }
+    w.columns = columns
+    let rows = (n + columns - 1) / columns
+    let page = std.num.min<u64>(rows, std.num.max<u64>(s.h.to_u64() / TILE_H, 1))
+    let at = f.at()
+    f.scroll.fit(rows, page)
+    if f.scroll.held is .None { f.scroll.show(at / columns) }
+    if f.scroll.most > 0 { s = f.scroll.draw(mut g, s, look) }
+    let (tw, th) = (s.w.to_u64() / columns, s.h.to_u64() / page)
+    let first = f.scroll.first * columns
+    for i in first..std.num.min<u64>(n, first + page * columns) {
+        let (column, line) = ((i - first) % columns, (i - first) / columns)
+        let area = Box4 {
+            x: s.x + (column * tw).to_u16(), y: s.y + (line * th).to_u16()
+            w: (if column + 1 == columns { s.w.to_u64() - column * tw } else { tw }).to_u16()
+            h: (if line + 1 == page { s.h.to_u64() - line * th } else { th }).to_u16()
+        }
+        let m = f.all[f.shown[i]]
+        let inner = frame(mut g, area, ink(if i == at { look.accent } else if m.mood.rank() > Mood.Idle.rank() { m.mood.color(look) } else { look.overlay0 }))
         let x = put(mut g, area.x + 1, area.y, less(area.w, 2), " ${m.mood.icon()} ", ink(m.mood.color(look)))
-        let _ = put(mut g, x, area.y, less(area.right(), x + 1), if m.name == "" { "${m.space} / ${m.tab} " } else { "${m.space} / ${m.tab}  ${m.name} " }, if i == at { bold(look.accent) } else { ink(look.subtext0) })
-        a.hit(area, .Pane { id: m.pane.clone() })
-        if a.pane_at(m.term) is .Some(p) && a.panes[p].vt.is_open() && inner.h > 0 {
+        let title = if m.agent == "" { "${m.detail} " } else { "${m.detail}  ${m.agent} " }
+        let _ = put(mut g, x, area.y, less(area.right(), x + 1), title, if i == at { bold(look.accent) } else { ink(look.subtext0) })
+        a.hit(area, m.to.clone())
+        a.walled.push(m.term.clone())
+        if a.pane_at(m.term) is .Some(p) && a.panes[p].vt.is_open() && inner.h > 0 && inner.w > 0 {
             // The part with the cursor says the most.
             let c = a.panes[p].vt.cursor_now()
             let skip = if c.y >= inner.h { c.y + 1 - inner.h } else { 0 }
             let _ = a.panes[p].vt.draw(mut g, inner.area(), mut l, look.badge(look.accent), skip)
         }
     }
-    HostCursor {}
+    w.f = move f
+    cursor
 }

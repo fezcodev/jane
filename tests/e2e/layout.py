@@ -96,7 +96,8 @@ def test_workspaces(t):
     t.send("j\r")
     t.gone("FIRST")
     t.act("D")
-    t.see(r"close workspace second\?")
+    t.see(r"Close workspace\?")
+    t.see("second — 1 pane")
     t.send("\r")
     t.see("FIRST")
     t.gone("second")
@@ -109,53 +110,7 @@ def test_goto_finds_a_pane_by_its_title(t):
     t.see(r"^.{27,40} 2 ")
     t.act("g")
     t.see("my title")
-    t.send("title\r")
+    t.send("/title\r")
     t.see("sleep 30")
-    if "go to" in t.app.text():
+    if "Go to" in t.app.text():
         raise Failed("the window stays")
-
-
-def test_the_wall_shows_every_terminal(t):
-    t.ready()
-    t.send("echo FI''RST\r")
-    t.act("c")
-    t.see(r"^.{27,40} 2 ")
-    t.wait(0.5)
-    t.send("echo SEC''OND\r")
-    t.see("SECOND")
-    t.act("a")
-    t.see("FIRST")
-    t.see("SECOND")
-    t.send("k\x1b[D\r")
-    t.gone("SECOND")
-    t.see("FIRST")
-
-
-def test_help_opens_over_the_wall_and_gives_it_back(t):
-    t.ready()
-    t.act("a")
-    t.see(r"^.{26}┌ . ~ / 1")
-    t.send("?")
-    t.see("keybinds")
-    t.send("\x1b")
-    t.gone("keybinds")
-    t.see(r"^.{26}┌ . ~ / 1")
-    t.send("\x1b")
-    t.gone(r"^.{26}┌ . ~ / 1")
-
-
-def test_a_click_beside_a_window_closes_it_and_one_on_a_row_goes_there(t):
-    t.ready()
-    t.send("echo FI''RST\r")
-    t.act("c")
-    t.gone("FIRST")
-    t.act("g")
-    t.see("go to")
-    t.click(1, 30)
-    t.gone("go to")
-    t.act("g")
-    t.see("go to")
-    x, y = t.find("~ / 1")
-    t.click(x, y)
-    t.see("FIRST")
-    t.gone("go to")

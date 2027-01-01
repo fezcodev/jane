@@ -3,13 +3,14 @@ namespace jane
 
 enum Plan { Space { folder: str, kill: Vec<str> }, Tab, Split { target: str, column: bool } }
 
-struct Launch { space: str, tab: str, pane: str, plan: Plan }
+/// `name` is for the new space or tab, `argv` runs in place of a shell, and `zoom` gives the pane the whole tab.
+struct Launch { space: str, tab: str, pane: str, plan: Plan, name: str = "", argv: Vec<str> = [], env: Vec<(str, str)> = [], zoom: bool = false }
 
 fn App.launch(mut a: App, folder: str, move what: Launch) {
     let s = a.regions.surface
     let labels = "{\"herdr.space\":${quote(what.space)},\"herdr.tab\":${quote(what.tab)},\"herdr.seen\":\"0\"}"
     let cwd = if folder == "" { "" } else { ",\"cwd\":${quote(folder)}" }
-    let params = "{\"size\":{\"cols\":${std.num.max<u16>(s.w, 3) - 1},\"rows\":${std.num.max<u16>(s.h, 1)}},\"display\":${a.display()},\"labels\":$labels,\"keep\":true$cwd}"
+    let params = "{\"size\":{\"cols\":${std.num.max<u16>(s.w, 3) - 1},\"rows\":${std.num.max<u16>(s.h, 1)}},\"display\":${a.display()},\"labels\":$labels,\"keep\":${what.argv.len() == 0},\"argv\":${json_list(what.argv)},\"env\":${json_map(what.env)}$cwd}"
     a.ask("terminal.run", params, .Run { launch: move what })
 }
 
@@ -28,8 +29,10 @@ fn App.launched(mut a: App, l: Launch, r: std.json.Value) needs { Gh, std.sys.Ra
             a.edit(.Split { target: target.clone(), column, pane, term, wrap })
         }
     }
+    if l.name != "" { a.edit(if l.plan is .Tab { .RenameTab { tab: l.tab.clone(), name: l.name.clone() } } else { .RenameSpace { space: l.space.clone(), name: l.name.clone() } }) }
     a.mode = .Terminal
     a.show_pane(l.pane)
+    if l.zoom && !a.zoomed.contains(l.pane) { a.zoomed.push(l.pane.clone()) }
 }
 
 /// The folder a new terminal starts in: the one the focused program is in, then the space's.
@@ -39,21 +42,24 @@ fn App.new_folder(a: App) -> str {
     a.home.clone()
 }
 
-fn App.new_space(mut a: App, folder: str, move kill: Vec<str>) needs { std.sys.Random } {
-    let l = Launch { space: a.fresh("sp"), tab: a.fresh("tb"), pane: a.fresh("p"), plan: .Space { folder: folder.clone(), kill: move kill } }
+fn App.new_space(mut a: App, folder: str, move kill: Vec<str>, name: str) needs { std.sys.Random } {
+    let l = Launch { space: a.fresh("sp"), tab: a.fresh("tb"), pane: a.fresh("p"), plan: .Space { folder: folder.clone(), kill: move kill }, name: name.clone() }
     a.launch(folder, move l)
 }
 
-fn App.new_tab(mut a: App) needs { std.sys.Random } {
-    if a.space == "" { a.new_space(a.home.clone(), []); return }
-    let l = Launch { space: a.space.clone(), tab: a.fresh("tb"), pane: a.fresh("p"), plan: .Tab }
+fn App.new_tab(mut a: App, name: str) needs { std.sys.Random } {
+    if a.space == "" { a.new_space(a.home.clone(), [], ""); return }
+    let l = Launch { space: a.space.clone(), tab: a.fresh("tb"), pane: a.fresh("p"), plan: .Tab, name: name.clone() }
     a.launch(a.new_folder(), move l)
 }
 
-fn App.split(mut a: App, column: bool) needs { std.sys.Random } {
+fn App.split(mut a: App, column: bool) needs { std.sys.Random } { a.split_with(column, []) }
+
+/// The same with a program in place of a shell. Its pane fills the tab, and closes when the program ends.
+fn App.split_with(mut a: App, column: bool, argv: [str]) needs { std.sys.Random } {
     let target = a.pane()
-    if target == "" { a.new_space(a.home.clone(), []); return }
-    let l = Launch { space: a.space.clone(), tab: a.tab(), pane: a.fresh("p"), plan: .Split { target, column } }
+    if target == "" { a.new_space(a.home.clone(), [], ""); return }
+    let l = Launch { space: a.space.clone(), tab: a.tab(), pane: a.fresh("p"), plan: .Split { target, column }, argv: argv.to_vec(), env: if argv.len() > 0 { a.active_env() } else { [] }, zoom: argv.len() > 0 }
     a.launch(a.new_folder(), move l)
 }
 
@@ -64,7 +70,7 @@ fn App.close(mut a: App, move e: Edit, terms: Vec<str>) needs { Gh, std.sys.Rand
     let last = after.spaces.len() == 0
     a.edit(move e)
     for t in terms { a.kill(t) }
-    if last { a.new_space(a.home.clone(), []) }
+    if last { a.new_space(a.home.clone(), [], "") }
 }
 
 fn App.close_space(mut a: App, space: str) needs { Gh, std.sys.Random } {

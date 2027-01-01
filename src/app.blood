@@ -103,7 +103,17 @@ struct App {
     overlays: Vec<Overlay> = []
     /// Where the top one is.
     window: Box4 = Box4 { x: 0, y: 0, w: 0, h: 0 }
-    wall_columns: u64 = 1
+
+    // wall.blood
+    /// The terminals that the wall showed in the last frame.
+    walled: Vec<str> = []
+
+    // popup.blood
+    popup: Popup = Popup {}
+    /// The machine and the process that popups belong to, once the machine said its name.
+    popup_owner: str = ""
+    popups_swept: bool = false
+    editor: str = ""
 
     // draw.blood
     error: str = ""

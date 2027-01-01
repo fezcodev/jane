@@ -24,6 +24,8 @@ fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Cl
         let one = fork { work(todo, done, waker) }
         let two = fork { work(todo, done, waker) }
         why = live(mut a, mut w, mut h, wake, todo, done)
+        a.end_popup()
+        let _ = w.send(mut a.out)
         // The host gets its screen back before a slow job can hold things up.
         code = h.close()
         todo.close()

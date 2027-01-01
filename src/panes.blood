@@ -71,7 +71,7 @@ fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
         let fresh = a.panes[i].twice.heard(said, a.panes[i].load_serial != 0, now())
         a.pass_on(a.panes[i].address.clone(), fresh)
     }
-    if a.walled() { a.dirty = true }
+    if a.on_wall(a.panes[i].address) { a.dirty = true }
     if a.panes[i].shown {
         a.dirty = true
         if a.panes[i].vt.mode(MODE_SYNC) {
@@ -155,7 +155,8 @@ fn App.closed(mut a: App, i: u64, data: [u8]) needs { Gh, Hooks } {
         a.panes[i].why = reason.clone()
         if reason is "exited" | "killed" | "finished" {
             let term = a.panes[i].address.clone()
-            a.edit(.Gone { term })
+            a.term_gone(term, if v.get_view("exit_code") is .Some(x) { x.as_i64() } else { .None })
+            return
         }
     }
     a.stale = true

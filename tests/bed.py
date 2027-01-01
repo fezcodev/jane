@@ -62,11 +62,11 @@ class Bed:
                     if answer.get("id") == 1:
                         return answer["result"]
 
-    def start(self, cols=120, rows=34, args=(), home=None):
-        """Starts jane. The one before, if any, is closed."""
+    def start(self, cols=120, rows=34, args=(), home=None, env=()):
+        """Starts jane, with `env` as `NAME=value`. The one before, if any, is closed."""
         self.leave()
         jane = os.environ.get("JANE", HERE + "/jane")
-        self.app = Screen([CORE, "run", self.root, "env", f"HOME={home or self.root}", jane, "--socket", self.socket, *args], cols, rows)
+        self.app = Screen([CORE, "run", self.root, "env", f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args], cols, rows)
         return self.app
 
     def another(self, cols=120, rows=34):
@@ -94,8 +94,12 @@ class Bed:
         self.app.send(data)
 
     def act(self, key):
-        """The prefix, then a key."""
+        """The prefix, then a key. A new tab gets the name that jane suggests."""
         self.app.send(PREFIX + key)
+        if key == "c":
+            self.see("new tab")
+            self.send("\r")
+            self.gone("new tab")
 
     def wait(self, seconds):
         self.app.pump(seconds)

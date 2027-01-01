@@ -1,0 +1,46 @@
+namespace jane
+
+priv fn poke(kind: u8, x: u16, y: u16) -> Poke { Poke { kind, x, y, inside: true, on: .Nothing } }
+
+test "the thumb follows the list, and the list follows the thumb" {
+    let s = Scroll { track: Box4 { x: 9, y: 2, w: 1, h: 10 } }
+    s.fit(20, 10)
+    assert s.thumb() == (0u16, 5u16)
+    s.first = 10
+    assert s.thumb() == (5u16, 5u16)
+    assert s.mouse(poke(terminal.MOUSE_PRESS, 9, 2), 3)
+    assert s.first == 0
+    assert s.mouse(poke(terminal.MOUSE_DRAG, 40, 4), 3)
+    assert s.first == 4
+    assert s.mouse(poke(terminal.MOUSE_RELEASE, 40, 4), 3)
+    assert !s.mouse(poke(terminal.MOUSE_DRAG, 9, 11), 3)
+    assert s.mouse(poke(terminal.MOUSE_SCROLL_DOWN, 1, 1), 3)
+    assert s.first == 7
+    s.fit(5, 10)
+    assert s.first == 0 && s.thumb() == (0u16, 0u16)
+}
+
+test "a list of any size in a bar of any size stays in its bounds" (seed: u64, mut t: std.Tape) {
+    let s = Scroll {}
+    for _i in 0..40 {
+        s.fit(t.pick(300), t.pick(40))
+        s.track = if s.most == 0 { Box4 {} } else { Box4 { x: 3, y: 1, w: 1, h: t.pick(40).to_u16() } }
+        let kinds = [terminal.MOUSE_PRESS, terminal.MOUSE_DRAG, terminal.MOUSE_RELEASE, terminal.MOUSE_SCROLL_DOWN, terminal.MOUSE_SCROLL_UP]
+        let _ = s.mouse(poke(kinds[t.pick(5)], 3, t.pick(50).to_u16()), 3)
+        s.show(t.pick(s.most + s.page))
+        assert s.first <= s.most
+        let (top, len) = s.thumb()
+        assert top + len <= s.track.h
+    }
+    assert seed == seed
+}
+
+test "a window keeps to the screen" {
+    for cols in 0..40 {
+        for rows in 0..20 {
+            let b = popup(cols.to_u16(), rows.to_u16(), 30, 9)
+            assert b.right() <= cols.to_u16() && b.bottom() <= rows.to_u16()
+        }
+    }
+    assert popup(8, 3, 30, 9) == Box4 { x: 0, y: 0, w: 8, h: 3 }
+}

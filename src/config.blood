@@ -5,6 +5,8 @@ struct Config {
     theme: Theme
     prefix: Chord
     binds: Vec<Bind>
+    keys: Keymap = Keymap {}
+    ui: Ui = Ui {}
     /// Everything around the panes: `chrome.blood`.
     chrome: Chrome
     /// Notifications, sounds and the title of the window: `telling.blood` and `titles.blood`.
@@ -70,6 +72,7 @@ priv fn Config.read_theme(mut c: Config, v: toml.Value) {
 }
 
 priv fn Config.read_ui(mut c: Config, v: toml.Value) {
+    c.ui = Ui.read(v)
     c.read_chrome(v)
     c.read_telling(v)
 }
@@ -82,6 +85,7 @@ priv fn Config.read_keys(mut c: Config, v: toml.Value) {
     let wanted: Vec<(Bind, str)> = []
     c.binds.clear()
     for e in entries {
+        if e.key == "command" { continue }
         let keys: Vec<str> = []
         match e.value {
             .Str { v: one } => keys.push(one.clone())
@@ -100,6 +104,7 @@ priv fn Config.read_keys(mut c: Config, v: toml.Value) {
     }
     // Only now is the prefix known, wherever it stands in the file.
     for w in wanted { c.bind(w.0, w.1) }
+    if v.get("command") is .Some(list) { c.read_commands(list) }
     c.bind_rest(set)
 }
 

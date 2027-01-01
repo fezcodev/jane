@@ -23,7 +23,9 @@ fn App.host_event(mut a: App, ev: terminal.Event) needs { Gh, std.sys.Random } {
 
 fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
     if p.kind == terminal.KEY_RELEASE {
-        if a.mode == Mode.Terminal && !a.covered() && types_text(p.code) == false { a.forward(p) }
+        if types_text(p.code) { return }
+        if a.overlays.len() == 0 && a.popup_key(p) { return }
+        if a.mode == Mode.Terminal && !a.covered() { a.forward(p) }
         return
     }
     // Shift, ctrl and such on their own.
@@ -32,11 +34,11 @@ fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
         a.error = ""
         a.dirty = true
     }
-    if a.covered() {
+    if a.overlays.len() > 0 {
         a.overlay_key(p)
-        a.dirty = true
         return
     }
+    if a.popup_key(p) { return }
     match a.mode {
         .Terminal => {
             if a.config.is_prefix(p) {
@@ -59,8 +61,9 @@ fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
 }
 
 /// Sends a key to the program in the focused pane.
-fn App.forward(mut a: App, p: Press) needs { Gh } {
-    let address = a.focused()
+fn App.forward(mut a: App, p: Press) needs { Gh } { a.forward_to(a.focused(), p) }
+
+fn App.forward_to(mut a: App, address: str, p: Press) needs { Gh } {
     let .Some(i) = a.pane_at(address) else { return }
     if !a.panes[i].vt.is_open() { return }
     let bytes = a.keys.encode(a.panes[i].vt, p)
@@ -75,17 +78,13 @@ fn App.forward(mut a: App, p: Press) needs { Gh } {
     a.input(address, bytes)
 }
 
-fn App.paste(mut a: App, text: [u8]) needs { Gh, std.sys.Random } {
-    if a.covered() {
-        // Only a window with a field takes text.
-        if !a.has_field() { return }
-        let s = std.text.from_utf8_lossy(text)
-        for c in s.chars() { if types_text(scalar(c)) { a.overlay_key(Press { code: scalar(c), mods: 0, kind: terminal.KEY_PRESS, key: 0 }) } }
-        a.dirty = true
+fn App.paste(mut a: App, text: [u8]) needs { Gh } {
+    if a.overlays.len() > 0 {
+        a.overlay_paste(std.text.from_utf8_lossy(text))
         return
     }
     if a.mode != Mode.Terminal && a.mode != Mode.Prefix { return }
-    let address = a.focused()
+    let address = if a.has_popup() { a.popup.term.clone() } else { a.focused() }
     let .Some(i) = a.pane_at(address) else { return }
     if !a.panes[i].vt.is_open() { return }
     let bytes = a.panes[i].vt.paste(text)

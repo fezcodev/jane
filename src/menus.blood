@@ -1,0 +1,178 @@
+/// The menus: that of jane itself, and those that a right click opens on a workspace, a tab, a pane or an agent.
+namespace jane
+
+/// What an entry does. `At` first goes to the workspace, tab or pane with this id.
+enum Pick {
+    Run { act: Act }
+    At { id: str, act: Act }
+    RenameSpace { space: str }, CloseSpace { space: str }, Fold { group: str }
+    RenameTab { tab: str }, CloseTab { tab: str }
+    RenamePane { pane: str }, UnnamePane { pane: str }, SwapPane { pane: str }, ClosePane { pane: str }
+    /// Whether right clicks go to the program in this terminal.
+    RightClicks { term: str, pass: bool }
+    CopyId { term: str }, Peek { child: str }, CloseAgent { pane: str, child: str }
+}
+
+struct Entry { label: str, does: Pick }
+
+/// `x` and `y` are where it opens. `up` opens it above that row, with its right end at that column.
+struct Menu { items: Vec<Entry>, at: u64 = 0, x: u16, y: u16, up: bool = false, scroll: Scroll = Scroll {} }
+
+/// A terminal with this label and the value `program` gets right clicks itself. Herdr's app reads it too.
+const RIGHT_CLICK_LABEL: str = "herdr.right-click"
+
+/// What the menu of jane itself has. The narrow layout lists the same.
+fn App.menu_rows(_a: App) -> Vec<(str, Act)> { [("all terminals", .Wall), ("settings", .Settings), ("keybinds", .Help), ("detach", .Detach)] }
+
+/// Opens the menu of jane itself, above the word that was clicked on.
+fn App.open_menu(mut a: App) {
+    let items: Vec<Entry> = []
+    for r in a.menu_rows() { items.push(Entry { label: r.0.clone(), does: .Run { act: r.1 } }) }
+    let (x, y) = if a.hits.find_index({ h => h.click is .Menu }) is .Some(h) { (a.hits[h].area.right(), a.hits[h].area.y) } else { (a.regions.sidebar.right(), a.rows) }
+    a.open(.Menu { w: Menu { items, x, y, up: true } })
+}
+
+fn App.space_menu(a: App, space: str) -> Vec<Entry> {
+    let .Some(i) = a.model.spaces.find_index({ s => s.id == space }) else { return [] }
+    let s = a.model.spaces[i]
+    let many = a.group_of(space).len() > 1
+    let out = [Entry { label: "Rename", does: .RenameSpace { space: space.clone() } }, Entry { label: if many { "Close group" } else { "Close" }, does: .CloseSpace { space: space.clone() } }]
+    if many {
+        let group = a.model.groups[s.group - 1].clone()
+        out.push(Entry { label: if a.side.folded.contains(group) { "Expand" } else { "Collapse" }, does: .Fold { group } })
+    }
+    out
+}
+
+fn App.tab_menu(_a: App, tab: str) -> Vec<Entry> {
+    [Entry { label: "New tab", does: .At { id: tab.clone(), act: .NewTab } }, Entry { label: "Rename", does: .RenameTab { tab: tab.clone() } }, Entry { label: "Close", does: .CloseTab { tab: tab.clone() } }]
+}
+
+/// Whether the program in a terminal gets right clicks itself.
+fn App.passes_right(a: App, term: str) -> bool { a.term_at(term) is .Some(i) && a.terms[i].tag(RIGHT_CLICK_LABEL) == "program" }
+
+fn App.pane_menu(a: App, pane: str) -> Vec<Entry> {
+    let .Some(at) = a.slot.doc.place(pane) else { return [] }
+    let .Some(n) = a.slot.doc.spaces[at.0].tabs[at.1].root.find(pane) else { return [] }
+    let out = [Entry { label: "Rename pane", does: .RenamePane { pane: pane.clone() } }]
+    if n.title != "" { out.push(Entry { label: "Clear pane name", does: .UnnamePane { pane: pane.clone() } }) }
+    if pane != a.pane() { out.push(Entry { label: "Swap with focused pane", does: .SwapPane { pane: pane.clone() } }) }
+    out.push(Entry { label: "Split right", does: .At { id: pane.clone(), act: .SplitRight } })
+    out.push(Entry { label: "Split down", does: .At { id: pane.clone(), act: .SplitDown } })
+    out.push(Entry { label: "Zoom", does: .At { id: pane.clone(), act: .Zoom } })
+    if n.term != "" {
+        let passes = a.passes_right(n.term)
+        out.push(Entry { label: if passes { "Use jane's right-click menu" } else { "Send right-clicks to pane" }, does: .RightClicks { term: n.term.clone(), pass: !passes } })
+        out.push(Entry { label: "Copy terminal ID", does: .CopyId { term: n.term.clone() } })
+    }
+    out.push(Entry { label: "Close pane", does: .ClosePane { pane: pane.clone() } })
+    out
+}
+
+fn App.agent_menu(a: App, pane: str, child: str) -> Vec<Entry> {
+    let term = child.clone()
+    if child == "" && a.model.agents.find_index({ x => x.pane == pane }) is .Some(i) { term = a.model.agents[i].term.clone() }
+    if term == "" { return [] }
+    let out: Vec<Entry> = []
+    if child != "" { out.push(Entry { label: "Look into it", does: .Peek { child: child.clone() } }) }
+    out.push(Entry { label: "Copy terminal ID", does: .CopyId { term } })
+    out.push(Entry { label: "Close agent", does: .CloseAgent { pane: pane.clone(), child: child.clone() } })
+    out
+}
+
+/// Opens the menu of what lies there. False when it has none.
+fn App.right_click(mut a: App, what: Click, x: u16, y: u16) -> bool {
+    let items = match what {
+        .Space { id } => a.space_menu(id)
+        .Tab { id } => a.tab_menu(id)
+        .Pane { id } => a.pane_menu(id)
+        .Agent { pane, child } => a.agent_menu(pane, child)
+        _ => []
+    }
+    if items.len() == 0 { return false }
+    a.open(.Menu { w: Menu { items, x, y } })
+    true
+}
+
+priv fn App.picked_entry(mut a: App, p: Pick) needs { Gh, std.sys.Random } {
+    match p {
+        .Run { act } => a.run(act)
+        .At { id, act } => {
+            let .Some(at) = a.slot.doc.place(id) else { return }
+            if a.slot.doc.spaces[at.0].tabs[at.1].id == id { a.show_tab(id) } else { a.show_pane(id) }
+            a.run(act)
+        }
+        .RenameSpace { space } => a.ask_space_name(space)
+        .CloseSpace { space } => a.ask_close_space(space)
+        .Fold { group } => {
+            if a.side.folded.contains(group) { a.side.folded.retain { g => g != group } } else { a.side.folded.push(group.clone()) }
+            a.save_side()
+            a.rows_old()
+        }
+        .RenameTab { tab } => a.ask_tab_name(tab)
+        .CloseTab { tab } => a.ask_close_tab(tab)
+        .RenamePane { pane } => a.ask_pane_name(pane)
+        .UnnamePane { pane } => a.edit(.RenamePane { pane: pane.clone(), name: "" })
+        .SwapPane { pane } => {
+            let .Some(at) = a.slot.doc.place(pane) else { return }
+            let .Some(own) = a.slot.doc.place(a.pane()) else { return }
+            if at == own { a.edit(.Swap { tab: a.tab(), a: a.pane(), b: pane.clone() }) }
+        }
+        .ClosePane { pane } => a.ask_close_pane(pane)
+        .RightClicks { term, pass } => a.ask("terminal.label", "{\"terminal\":${quote(term)},\"labels\":{\"$RIGHT_CLICK_LABEL\":\"${if pass { "program" } else { "menu" }}\"}}", .Quiet)
+        .CopyId { term } => a.copy_id(term)
+        .Peek { child } => a.peek(child)
+        .CloseAgent { pane, child } => a.ask_close_agent(pane, child)
+    }
+}
+
+fn App.menu_key(mut a: App, move w: Menu, p: Press) needs { Gh, std.sys.Random } {
+    let last = w.items.len() - 1
+    if p.code == terminal.KEY_ESCAPE || p.code == 'q' { return }
+    if p.code == terminal.KEY_ENTER {
+        a.picked_entry(w.items[w.at].does)
+        return
+    }
+    if p.code == terminal.KEY_UP || p.code == 'k' { if w.at > 0 { w.at -= 1 } }
+    else if p.code == terminal.KEY_DOWN || p.code == 'j' { w.at = std.num.min<u64>(w.at + 1, last) }
+    else if p.code == terminal.KEY_HOME { w.at = 0 }
+    else if p.code == terminal.KEY_END { w.at = last }
+    w.scroll.show(w.at)
+    a.keep(.Menu { w })
+}
+
+fn App.menu_mouse(mut a: App, move w: Menu, m: Poke) -> bool needs { Gh, std.sys.Random } {
+    let changed = false
+    if !w.scroll.mouse(m, 1) && m.on is .Button { n } {
+        if m.pressed() {
+            a.picked_entry(w.items[n].does)
+            return true
+        }
+        changed = w.at != n
+        w.at = n
+    }
+    a.keep_quiet(.Menu { w })
+    changed
+}
+
+fn App.draw_menu(mut a: App, mut g: terminal.Grid, mut w: Menu) -> HostCursor {
+    let look = a.config.theme
+    let widest: u16 = 10
+    for x in w.items { widest = std.num.max<u16>(widest, width_of(x.label)) }
+    let (pw, ph) = (std.num.min<u16>(widest + 4, a.cols), std.num.min<u16>((w.items.len() + 2).to_u16(), a.rows))
+    let x = if w.up { less(w.x, pw) } else { w.x }
+    let y = if w.up { less(w.y, ph) } else { w.y }
+    let inner = a.draw_panel_at(mut g, Box4 { x: std.num.min<u16>(x, a.cols - pw), y: std.num.min<u16>(y, a.rows - ph), w: pw, h: ph }, look.accent)
+    w.scroll.fit(w.items.len(), inner.h.to_u64())
+    let room = w.scroll.draw(mut g, inner, look)
+    for i in 0..room.h {
+        let n = w.scroll.first + i.to_u64()
+        if n >= w.items.len() { break }
+        let row = Box4 { y: room.y + i, h: 1, ..room }
+        let style = if n == w.at { look.badge(look.accent) } else { on(ink(look.text), look.panel_bg) }
+        fill(mut g, row, style.bg)
+        let _ = put(mut g, row.x + 1, row.y, less(row.w, 1), w.items[n].label, style)
+        a.hit(row, .Button { n })
+    }
+    HostCursor {}
+}

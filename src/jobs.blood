@@ -5,7 +5,7 @@
 namespace jane
 
 /// What a program was run for, so that its answer finds its way.
-enum Errand { Branch { folder: str }, Forget }
+enum Errand { Branch { folder: str }, Forget, Host, Owner { popup: str } }
 
 struct Job { id: u64, cmd: std.sys.Command }
 
@@ -30,6 +30,8 @@ fn App.finished(mut a: App, move d: Done) {
     match what {
         .Branch { folder } => a.got_branch(folder, d)
         .Forget => ()
+        .Host => { if d.ok && d.out.trim() != "" { a.popup_owner = "${d.out.trim()}:${std.os.current_pid()}" } }
+        .Owner { popup } => { if !d.ok { a.kill(popup) } }
     }
 }
 

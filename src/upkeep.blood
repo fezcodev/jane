@@ -30,6 +30,10 @@ fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
             a.ask("terminal.get", "{\"terminal\":${quote(address)}}", .Check { address })
         }
     }
+    if !a.popups_swept && a.popup_owner != "" {
+        a.popups_swept = true
+        a.sweep_popups()
+    }
     a.tell_places()
     a.tell_seen()
     a.ask_branches()

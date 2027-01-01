@@ -1,0 +1,32 @@
+/// The commands that the config binds to keys.
+namespace jane
+
+struct Keymap { commands: Vec<UserCommand> = [] }
+
+@derive(Copy, Eq)
+enum CommandKind { Shell, Pane, Popup }
+
+@derive(Copy, Eq)
+enum PopupSize { Cells { n: u16 }, Percent { n: u16 } }
+
+/// A `[[keys.command]]` of the config. `Act.Command` has its place in the list.
+struct UserCommand { command: str, kind: CommandKind = .Shell, description: str = "", width: Option<PopupSize> = .None, height: Option<PopupSize> = .None }
+
+priv fn popup_size(v: toml.Value, key: str) -> Option<PopupSize> {
+    if v.get_int(key) is .Some(n) && n >= 0 && n <= 65535 { return .Some(.Cells { n: n.to_u16() }) }
+    if v.get_str(key) is .Some(text) && text.ends_with("%") {
+        let n = text[0..text.len() - 1].parse_u64() ?? 0
+        if n >= 1 && n <= 100 { return .Some(.Percent { n: n.to_u16() }) }
+    }
+    .None
+}
+
+fn Config.read_commands(mut c: Config, v: toml.Value) {
+    let .Array { items } = v else { c.problems.push("config: keys.command must be written as [[keys.command]]"); return }
+    for x in items {
+        let kind = match x.get_str("type") ?? "shell" { "shell" => CommandKind.Shell, "pane" => CommandKind.Pane, "popup" => CommandKind.Popup, _ => { c.problems.push("config: keys.command has an unknown type"); continue } }
+        let n = c.keys.commands.len()
+        for b in read_binds(.Command { n }, x.get_str("key") ?? "") ?? [] { c.binds.push(b) }
+        c.keys.commands.push(UserCommand { command: x.get_str("command") ?? "", kind, description: x.get_str("description") ?? "", width: popup_size(x, "width"), height: popup_size(x, "height") })
+    }
+}

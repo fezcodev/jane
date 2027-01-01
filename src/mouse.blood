@@ -10,7 +10,14 @@ enum Drag {
 }
 
 /// Something on the screen that a click does.
-enum Click { Tab { id: str }, Space { id: str }, Pane { id: str }, NewTab, NewSpace, Help, Sidebar, Close }
+@derive(Eq)
+enum Click {
+    Nothing, Tab { id: str }, Space { id: str }, Pane { id: str }, NewTab, NewSpace, Help, Sidebar, Close, Menu
+    /// An agent in a pane, or the one without a pane with the address `child`.
+    Agent { pane: str, child: str }
+    // Only in windows.
+    Search, Apply, Section { n: u64 }, Button { n: u64 }
+}
 
 struct Hit { area: Box4, click: Click }
 
@@ -18,7 +25,7 @@ fn App.hit(mut a: App, area: Box4, move click: Click) { a.hits.push(Hit { area, 
 
 fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {
     if a.covered() {
-        a.overlay_mouse(kind, x, y)
+        if a.overlays.len() > 0 { a.overlay_mouse(kind, button, x, y) } else { a.popup_mouse(kind, button, mods, x, y) }
         return
     }
     if kind == terminal.MOUSE_DRAG || kind == terminal.MOUSE_RELEASE {
@@ -27,11 +34,11 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
     }
     let tile = a.tiles.tiles.find_index { t => t.content.has(x, y) }
     if kind >= terminal.MOUSE_SCROLL_UP {
-        if tile is .Some(t) { a.wheel(t, kind, mods, x, y) }
+        if tile is .Some(t) { a.wheel(a.tiles.tiles[t].clone(), kind, mods, x, y) }
         return
     }
     if kind == terminal.MOUSE_MOVE {
-        if tile is .Some(t) { let _ = a.to_program(t, kind, button, mods, x, y) }
+        if tile is .Some(t) { let _ = a.to_program(a.tiles.tiles[t].clone(), kind, button, mods, x, y) }
         return
     }
     if kind != terminal.MOUSE_PRESS { return }
@@ -41,33 +48,14 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
         return
     }
     if a.picked.address != "" && a.mode != Mode.Copy { a.unpick() }
+    if button == 2 {
+        a.right_down(mods, x, y)
+        return
+    }
     if tile is .Some(t) {
         let id = a.tiles.tiles[t].id.clone()
-        let address = a.tiles.tiles[t].term.clone()
         if id != a.pane() { a.show_pane(id) }
-        if a.to_program(t, kind, button, mods, x, y) {
-            a.drag = .Program { address }
-            return
-        }
-        if button != 0 { return }
-        let .Some(i) = a.pane_at(address) else { return }
-        if !a.panes[i].vt.is_open() { return }
-        a.mode = .Terminal
-        let c = a.tiles.tiles[t].content
-        let again = a.pressed_x == x && a.pressed_y == y && now() < a.pressed_ns + 400_000_000
-        a.pressed_ns = now()
-        a.pressed_x = x
-        a.pressed_y = y
-        if again {
-            if a.panes[i].vt.select_word(x - c.x, (y - c.y).to_u64() + a.panes[i].vt.bar().offset) {
-                a.picked = Picked { address: address.clone(), active: true }
-                a.copy_out()
-                a.dirty = true
-            }
-            a.drag = .Word { address }
-            return
-        }
-        a.drag = .Select { address, x: x - c.x, y: (y - c.y).to_u64() + a.panes[i].vt.bar().offset }
+        a.press_in(a.tiles.tiles[t].clone(), button, mods, x, y)
         return
     }
     if a.tiles.seams.find_index({ s => s.hit.has(x, y) }) is .Some(s) {
@@ -80,23 +68,105 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
     a.click(a.hits[h].click.clone())
 }
 
+/// A right click opens the menu of what lies there, unless the program in the pane wants it.
+priv fn App.right_down(mut a: App, mods: u8, x: u16, y: u16) needs { Gh } {
+    if a.tiles.tiles.find_index({ t => t.rect.has(x, y) }) is .Some(i) {
+        let t = a.tiles.tiles[i].clone()
+        let own = a.config.ui.right_click_passthrough_modifier
+        let held = own != 0 && (mods & own) == own
+        if t.content.has(x, y) && (held || (mods == 0 && a.passes_right(t.term))) {
+            a.show_pane(t.id)
+            if a.to_program(t, terminal.MOUSE_PRESS, 2, if held { mods & ~own } else { mods }, x, y) {
+                a.drag = .Program { address: t.term.clone() }
+                return
+            }
+        }
+        let _ = a.right_click(.Pane { id: t.id.clone() }, x, y)
+        return
+    }
+    if a.hits.find_index({ h => h.area.has(x, y) }) is .Some(h) { let _ = a.right_click(a.hits[h].click.clone(), x, y) }
+}
+
+/// The mouse while a popup is open. Nothing of it reaches what lies behind.
+priv fn App.popup_mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs { Gh } {
+    if kind == terminal.MOUSE_DRAG || kind == terminal.MOUSE_RELEASE {
+        a.dragged(kind, button, mods, x, y)
+        return
+    }
+    let peek = a.popup.peek
+    let .Some(t) = a.popup.tile.clone() else {
+        // Without room for it there is nothing else to click on.
+        if peek && kind == terminal.MOUSE_PRESS { a.popup_over(.None) }
+        return
+    }
+    if !t.content.has(x, y) {
+        if kind == terminal.MOUSE_PRESS {
+            a.unpick()
+            if peek && !t.rect.has(x, y) { a.popup_over(.None) }
+        }
+        return
+    }
+    if kind >= terminal.MOUSE_SCROLL_UP { a.wheel(t, kind, mods, x, y) }
+    else if kind == terminal.MOUSE_MOVE { let _ = a.to_program(t, kind, button, mods, x, y) }
+    else if kind == terminal.MOUSE_PRESS {
+        if a.picked.address != "" { a.unpick() }
+        a.press_in(t, button, mods, x, y)
+    }
+}
+
+/// Where a terminal is on the screen: in the popup, or else in a pane.
+fn App.tile_of(a: App, address: str) -> Option<Tile> {
+    if a.has_popup() { return if a.popup.term == address { a.popup.tile.clone() } else { .None } }
+    if a.tiles.tiles.find_index({ t => t.term == address }) is .Some(t) { .Some(a.tiles.tiles[t].clone()) } else { .None }
+}
+
+/// A button goes down in a terminal: the program gets it, or a selection begins.
+priv fn App.press_in(mut a: App, t: Tile, button: u8, mods: u8, x: u16, y: u16) needs { Gh } {
+    let address = t.term.clone()
+    if a.to_program(t, terminal.MOUSE_PRESS, button, mods, x, y) {
+        a.drag = .Program { address }
+        return
+    }
+    if button != 0 { return }
+    let .Some(i) = a.pane_at(address) else { return }
+    if !a.panes[i].vt.is_open() { return }
+    a.mode = .Terminal
+    let c = t.content
+    let again = a.pressed_x == x && a.pressed_y == y && now() < a.pressed_ns + 400_000_000
+    a.pressed_ns = now()
+    a.pressed_x = x
+    a.pressed_y = y
+    if again {
+        if a.panes[i].vt.select_word(x - c.x, (y - c.y).to_u64() + a.panes[i].vt.bar().offset) {
+            a.picked = Picked { address: address.clone(), active: true }
+            a.copy_out()
+            a.dirty = true
+        }
+        a.drag = .Word { address }
+        return
+    }
+    a.drag = .Select { address, x: x - c.x, y: (y - c.y).to_u64() + a.panes[i].vt.bar().offset }
+}
+
 fn App.click(mut a: App, move what: Click) needs { Gh, std.sys.Random } {
     match what {
         .Tab { id } => a.show_tab(id)
         .Space { id } => a.show_space(id)
         .Pane { id } => a.show_pane(id)
-        .NewTab => a.new_tab()
-        .NewSpace => a.new_space(a.new_folder(), [])
+        .NewTab => a.ask_new_tab()
+        .NewSpace => a.ask_new_space()
         .Help => a.run(.Help)
-        .Close => ()
+        .Menu => a.open_menu()
+        .Agent { pane, child } => { if child == "" { a.show_pane(pane) } else { a.peek(child) } }
+        .Nothing | .Close | .Search | .Apply | .Section { .. } | .Button { .. } => ()
         .Sidebar => a.run(.Sidebar)
     }
 }
 
 /// Sends a mouse event to the program when it asked for the mouse.
-fn App.to_program(mut a: App, t: u64, kind: u8, button: u8, mods: u8, x: u16, y: u16) -> bool needs { Gh } {
-    let address = a.tiles.tiles[t].term.clone()
-    let c = a.tiles.tiles[t].content
+fn App.to_program(mut a: App, t: Tile, kind: u8, button: u8, mods: u8, x: u16, y: u16) -> bool needs { Gh } {
+    let address = t.term.clone()
+    let c = t.content
     let .Some(i) = a.pane_at(address) else { return false }
     if !a.panes[i].vt.is_open() || !a.panes[i].vt.wants_mouse() { return false }
     let cx = std.num.min<u16>(less(x, c.x), less(c.w, 1))
@@ -106,9 +176,9 @@ fn App.to_program(mut a: App, t: u64, kind: u8, button: u8, mods: u8, x: u16, y:
     true
 }
 
-fn App.wheel(mut a: App, t: u64, kind: u8, mods: u8, x: u16, y: u16) needs { Gh } {
+fn App.wheel(mut a: App, t: Tile, kind: u8, mods: u8, x: u16, y: u16) needs { Gh } {
     if a.to_program(t, kind, 0, mods, x, y) { return }
-    let address = a.tiles.tiles[t].term.clone()
+    let address = t.term.clone()
     let .Some(i) = a.pane_at(address) else { return }
     if kind > terminal.MOUSE_SCROLL_DOWN || !a.panes[i].vt.is_open() { return }
     let up = kind == terminal.MOUSE_SCROLL_UP
@@ -119,7 +189,8 @@ fn App.wheel(mut a: App, t: u64, kind: u8, mods: u8, x: u16, y: u16) needs { Gh 
         for _n in 0..3 { a.input(address, bytes) }
         return
     }
-    a.panes[i].vt.scroll(if up { -3 } else { 3 })
+    let lines = a.config.ui.mouse_scroll_lines.to_i64()
+    a.panes[i].vt.scroll(if up { -lines } else { lines })
     a.dirty = true
 }
 
@@ -130,7 +201,7 @@ fn App.dragged(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs
         // The word stays marked until the next press.
         .Word { .. } => ()
         .Program { address } => {
-            if a.tiles.tiles.find_index({ t => t.term == address }) is .Some(t) { let _ = a.to_program(t, kind, button, mods, x, y) }
+            if a.tile_of(address) is .Some(t) { let _ = a.to_program(t, kind, button, mods, x, y) }
         }
         .Seam { node, index, column, start, len, first, second } => {
             if !done {
@@ -139,9 +210,9 @@ fn App.dragged(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs
             }
         }
         .Select { address, x: ax, y: ay } => {
-            let .Some(t) = a.tiles.tiles.find_index({ t => t.term == address }) else { return }
+            let .Some(t) = a.tile_of(address) else { return }
             let .Some(i) = a.pane_at(address) else { return }
-            let c = a.tiles.tiles[t].content
+            let c = t.content
             if done {
                 if a.picked.active {
                     a.copy_out()

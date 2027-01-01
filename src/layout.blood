@@ -3,7 +3,7 @@ namespace jane
 
 const COMPACT: u16 = 4
 
-@derive(Copy)
+@derive(Copy, Eq)
 struct Box4 { x: u16 = 0, y: u16 = 0, w: u16 = 0, h: u16 = 0 }
 
 fn Box4.right(b: Box4) -> u16 { b.x + b.w }

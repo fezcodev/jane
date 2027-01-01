@@ -1,0 +1,278 @@
+/// A terminal over the panes: for a command of the config, for a program that jane asks something of, and to look
+/// into an agent that has no pane. Every key goes to it, and none to the pane behind.
+///
+/// `App.start_popup(Popup { argv: [..], .. })` runs a program in one. What its exit code means to the caller goes
+/// into a variant of `After`.
+namespace jane
+
+/// What happens when the program in a popup has ended.
+@derive(Copy, std.Default)
+enum After { @std.Default(default) Nothing }
+
+@derive(std.Default)
+struct Popup {
+    argv: Vec<str> = []
+    env: Vec<(str, str)> = []
+    /// Empty is the folder of the focused pane.
+    cwd: str = ""
+    title: str = ""
+    /// Without a size it is half of the room for panes.
+    width: Option<PopupSize> = .None
+    height: Option<PopupSize> = .None
+    after: After = .Nothing
+    /// It only shows a terminal that runs anyway. Closing it ends nothing.
+    peek: bool = false
+
+    /// 0 without a popup.
+    priv number: u64 = 0
+    /// The terminal, once hc has started it.
+    term: str = ""
+    /// Where it is, when there is room for it.
+    tile: Option<Tile> = .None
+}
+
+priv const OWNER_LABEL: str = "jane.owner"
+
+fn PopupSize.of(s: PopupSize, room: u16) -> u16 {
+    match s { .Cells { n } => n, .Percent { n } => (room.to_u32() * n.to_u32() / 100).to_u16() }
+}
+
+/// The frame of a popup in the middle of `area`, or nothing when that is too small.
+fn popup_box(width: Option<PopupSize>, height: Option<PopupSize>, area: Box4) -> Option<Box4> {
+    if area.w < 6 || area.h < 4 { return .None }
+    let w = std.num.min<u16>(std.num.max<u16>(if width is .Some(s) { s.of(area.w) } else { area.w / 2 }, 6), area.w)
+    let h = std.num.min<u16>(std.num.max<u16>(if height is .Some(s) { s.of(area.h) } else { area.h / 2 }, 4), area.h)
+    .Some(Box4 { x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2, w, h })
+}
+
+/// Where the popup is now. `App.relayout` asks for it, and gives its terminal that size.
+fn App.popup_tile(a: App) -> Option<Tile> {
+    let p = a.popup
+    if !a.has_popup() { return .None }
+    let .Some(b) = popup_box(p.width, p.height, a.regions.surface) else { return .None }
+    let plain = a.pane_at(p.term) is .Some(i) && a.panes[i].alternate
+    let t = tile("", p.term, p.title, b, TileLook { border: true, alternate: plain })
+    .Some(t)
+}
+
+fn App.has_popup(a: App) -> bool { a.popup.number != 0 }
+
+/// Runs a program over the panes.
+fn App.start_popup(mut a: App, move p: Popup) {
+    if a.has_popup() { a.fail_with("there is a popup already"); return }
+    if !a.online { a.fail_with("there is no connection to hc"); return }
+    let .Some(b) = popup_box(p.width, p.height, a.regions.surface) else { a.fail_with("the window is too small for a popup"); return }
+    let params = "{\"argv\":${json_list(p.argv)},\"env\":${json_map(p.env)},\"rm\":true,\"no_parent\":true,\"display\":${a.display()}"
+    params.push(",\"labels\":{\"$POPUP_LABEL\":\"1\",\"$OWNER_LABEL\":${quote(a.popup_owner)}}")
+    params.push(",\"size\":{\"cols\":${std.num.max<u16>(less(b.w, 3), 2)},\"rows\":${std.num.max<u16>(less(b.h, 2), 1)}}")
+    let folder = if p.cwd == "" { a.new_folder() } else { p.cwd.clone() }
+    if folder != "" { params.push(",\"cwd\":${quote(folder)}") }
+    params.push("}")
+    a.show_popup(move p)
+    a.ask("terminal.run", params, .Popup { number: a.popup.number })
+}
+
+priv fn App.show_popup(mut a: App, move p: Popup) {
+    a.overlays.clear()
+    a.mode = .Terminal
+    a.drag = .None
+    a.next_serial += 1
+    a.popup = move p
+    a.popup.number = a.next_serial
+    a.stale = true
+    a.dirty = true
+}
+
+fn json_list(items: [str]) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push(quote(items[i]))
+    }
+    out.push("]")
+    out
+}
+
+fn json_map(items: [(str, str)]) -> str {
+    let out = "{"
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push("${quote(items[i].0)}:${quote(items[i].1)}")
+    }
+    out.push("}")
+    out
+}
+
+/// hc's answer to the start of a popup.
+fn App.popup_started(mut a: App, number: u64, term: str, why: str) needs { Gh } {
+    if a.popup.number != number {
+        a.kill(term)
+        return
+    }
+    if why != "" || term == "" {
+        a.popup_over(.None)
+        a.fail_with("cannot start the popup: $why")
+        return
+    }
+    a.popup.term = term.clone()
+    a.laid_out()
+}
+
+/// Shows a running terminal in a popup, such as a child agent without a pane.
+fn App.peek(mut a: App, address: str) needs { Gh } {
+    if a.has_popup() { a.fail_with("there is a popup already"); return }
+    if popup_box(.Some(.Percent { n: 80 }), .Some(.Percent { n: 80 }), a.regions.surface) is .None { a.fail_with("the window is too small for a popup"); return }
+    let name = if a.term_at(address) is .Some(i) { a.terms[i].kid_name() } else { base_name(address) }
+    let keys = a.config.keys_of(.Detach)
+    a.show_popup(Popup {
+        title: "$name · ${a.config.prefix.label()} ${if keys == "" { "q" } else { keys }} close", width: .Some(.Percent { n: 80 }), height: .Some(.Percent { n: 80 })
+        peek: true, term: address.clone()
+    })
+    a.laid_out()
+}
+
+/// The popup is gone. `code` is how its program ended, when that is known.
+fn App.popup_over(mut a: App, _code: Option<i64>) needs { Gh } {
+    let old = std.mem.take(mut a.popup)
+    if old.number == 0 { return }
+    if a.mode == Mode.Prefix { a.mode = .Terminal }
+    a.drag = .None
+    a.laid_out()
+    match old.after { .Nothing => () }
+}
+
+/// A program ended by itself, or hc does not know its terminal any more.
+fn App.term_gone(mut a: App, term: str, code: Option<i64>) needs { Gh } {
+    if term != "" && a.popup.term == term { a.popup_over(code) }
+    if a.slot.doc.pane_of(term) != "" { a.edit(.Gone { term: term.clone() }) }
+}
+
+/// The connection is gone. A popup whose start hc never answered goes with it. Others come back with the connection.
+fn App.popup_lost(mut a: App) { if a.popup.term == "" { a.popup = Popup {} } }
+
+/// Ends the program of the popup, because jane ends.
+fn App.end_popup(mut a: App) { if !a.popup.peek { a.kill(a.popup.term.clone()) } }
+
+/// Ends popups that a jane on this machine left behind when it was killed.
+fn App.sweep_popups(mut a: App) {
+    let host = a.popup_owner[0..a.popup_owner.rfind(":") ?? 0].clone()
+    let left: Vec<(str, str)> = []
+    for t in a.terms {
+        let owner = t.tag(OWNER_LABEL)
+        if t.is_live() && owner != a.popup_owner && owner.starts_with("$host:") { left.push((t.address.clone(), owner[host.len() + 1..owner.len()].clone())) }
+    }
+    for x in left { a.start(.Owner { popup: x.0.clone() }, "ps", ["-p", x.1.clone()], 5) }
+}
+
+/// A key while a popup is open. False when it is not for the popup.
+fn App.popup_key(mut a: App, p: Press) -> bool needs { Gh } {
+    if !a.has_popup() { return false }
+    // Without hc nobody can answer. The user must still be able to leave.
+    if !a.online { return false }
+    let (peek, term) = (a.popup.peek, a.popup.term.clone())
+    if peek && p.kind != terminal.KEY_RELEASE {
+        if a.mode == Mode.Prefix {
+            a.mode = .Terminal
+            a.dirty = true
+            let act = a.config.act(p, true)
+            if act == Act.Detach || (p.code == 'q' && a.config.keys_of(.Detach) == "") {
+                a.popup_over(.None)
+                return true
+            }
+            if !a.config.is_prefix(p) { return true }
+        } else if a.config.is_prefix(p) {
+            a.mode = .Prefix
+            a.dirty = true
+            return true
+        }
+    }
+    a.forward_to(term, p)
+    true
+}
+
+/// Draws it over the panes, and returns its cursor.
+fn App.draw_popup(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs { Gh } {
+    let look = a.config.theme
+    let .Some(t) = a.popup.tile.clone() else { return HostCursor {} }
+    fill(mut g, t.rect, look.panel_bg)
+    let _ = frame(mut g, t.rect, on(ink(look.accent), look.panel_bg))
+    if t.title != "" { let _ = put(mut g, t.rect.x + 1, t.rect.y, less(t.rect.w, 2), " ${t.title} ", on(bold(look.accent), look.panel_bg)) }
+    let .Some(i) = a.pane_at(t.term) else { return HostCursor {} }
+    a.draw_content(mut g, mut l, t, i, true)
+}
+
+// --- Commands of the config ---
+
+/// What a command of the user can know about the place where it was called.
+fn App.active_env(a: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for x in [("HERDR_ACTIVE_WORKSPACE_ID", a.space.clone()), ("HERDR_ACTIVE_TAB_ID", a.tab()), ("HERDR_ACTIVE_PANE_ID", a.pane())] { if x.1 != "" { out.push((x.0.clone(), x.1.clone())) } }
+    if a.term_at(a.focused()) is .Some(i) && a.terms[i].folder() != "" { out.push(("HERDR_ACTIVE_PANE_CWD", a.terms[i].folder())) }
+    out
+}
+
+/// Clears the screen and the scrollback, here only: hc keeps its own copy. The line with the cursor goes to the top.
+fn App.clear_pane(mut a: App) needs { Gh } {
+    let .Some(i) = a.pane_at(a.focused()) else { return }
+    if !a.panes[i].vt.is_open() || a.panes[i].vt.alternate() { return }
+    let c = a.panes[i].vt.cursor_now()
+    a.panes[i].vt.feed(std.bytes.of_str("${if c.y > 0 { "\u{1b}[${c.y}S" } else { "" }}\u{1b}[3J\u{1b}[1;${c.x + 1}H"))
+    a.panes[i].vt.to_bottom()
+    a.dirty = true
+}
+
+fn App.run_command(mut a: App, n: u64) needs { std.sys.Random } {
+    if n >= a.config.keys.commands.len() { return }
+    let c = a.config.keys.commands[n].clone()
+    match c.kind {
+        .Shell => {
+            let params = "{\"argv\":${json_list(["/bin/sh", "-lc", c.command.clone()])},\"cwd\":${quote(a.new_folder())},\"env\":${json_map(a.active_env())},\"timeout\":600}"
+            a.ask("machine.exec", params, .Exec { command: c.command.clone() })
+        }
+        .Pane => a.split_with(false, ["/bin/sh", "-c", c.command.clone()])
+        .Popup => a.start_popup(Popup { argv: ["/bin/sh", "-c", c.command.clone()], env: a.active_env(), title: c.description.clone(), width: c.width, height: c.height })
+    }
+}
+
+fn App.ran_command(mut a: App, command: str, r: std.json.Value, why: str) {
+    if why != "" { a.fail_with("$command: $why"); return }
+    let code: Option<i64> = if r.get_view("code") is .Some(x) { x.as_i64() } else { .None }
+    if code is .Some(n) && n == 0 { return }
+    let how = if flag_of(r, "timed_out") { "took longer than 10 minutes" } else if code is .Some(n) { "exit $n" } else { "ended by a signal" }
+    a.card(Card { title: "Command failed", body: "$command: $how", dot: .Red, seconds: 8 })
+}
+
+// --- The scrollback in an editor ---
+
+/// Writes what comes in to a file of its own and prints where that is.
+priv const KEEP_TEXT: str = "umask 077
+f=$$(mktemp \"$${TMPDIR:-/tmp}/jane-scrollback.XXXXXX\") || exit 1
+cat > \"$$f\" || exit 1
+printf %s \"$$f\""
+
+priv const EDIT_TEXT: str = "f=$$1; eval \"$${EDITOR:-vi} \\\"\\$$f\\\"\"; s=$$?; rm -f \"$$f\"; exit $$s"
+
+fn App.edit_scrollback(mut a: App) needs { Gh } {
+    let .Some(i) = a.pane_at(a.focused()) else { return }
+    let text = a.panes[i].vt.all_text()
+    if text.len() == 0 || text[text.len() - 1] != '\n' { text.push('\n') }
+    let params = "{\"argv\":${json_list(["/bin/sh", "-c", KEEP_TEXT.clone()])},\"input\":\"${std.enc.base64_str(text, .Standard)}\",\"timeout\":30}"
+    a.ask("machine.exec", params, .KeptText)
+}
+
+fn App.kept_text(mut a: App, r: std.json.Value, why: str) {
+    let path = decoded(text_of(r, "stdout"))
+    let wrong = if why != "" { why.clone() } else if path == "" { decoded(text_of(r, "stderr")).trim() } else { "" }
+    if path == "" || wrong != "" {
+        a.fail_with("cannot save the scrollback: $wrong")
+        return
+    }
+    let env = a.active_env()
+    if a.editor != "" { env.push(("EDITOR", a.editor.clone())) }
+    a.start_popup(Popup { argv: ["/bin/sh", "-c", EDIT_TEXT.clone(), "sh", path], env, title: "scrollback", width: .Some(.Percent { n: 100 }), height: .Some(.Percent { n: 100 }) })
+}
+
+priv fn decoded(text: str) -> str {
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { std.Malformed { .. } => return "" }
+    std.text.from_utf8_lossy(raw)
+}

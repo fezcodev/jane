@@ -7,6 +7,7 @@ enum Act {
     NewTab, RenameTab, PreviousTab, NextTab, CloseTab, TabNumber { n: u64 }
     SplitRight, SplitDown, ClosePane, RenamePane, Zoom, CopyMode, FocusLeft, FocusDown, FocusUp, FocusRight
     SwapLeft, SwapDown, SwapUp, SwapRight, CycleNext, CyclePrevious, LastPane, ResizeMode, Sidebar, OpenCard
+    ResizeLeft, ResizeDown, ResizeUp, ResizeRight, Settings, EditScrollback, ClearPane, MoveTabPrevious, MoveTabNext, Command { n: u64 }
 }
 
 fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
@@ -14,39 +15,31 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
     let here = a.space != ""
     match act {
         .None => ()
-        .Help => a.open(.Help { top: 0 })
-        .Wall => a.open(.Wall { at: a.everything().find_index({ x => x.focused }) ?? 0 })
+        .Help => a.open(.Help { w: Help {} })
+        .Wall => a.open_wall()
         .Detach => { a.quit = true }
-        .NewSpace => a.new_space(a.new_folder(), [])
-        .RenameSpace => { if here { a.open(.Rename { what: .Space { id: a.space.clone() }, text: a.slot.doc.spaces[a.space_at].name.clone() }) } }
-        .CloseSpace => { if here { a.open(.Confirm { space: a.space.clone(), name: a.space_name(a.space_at) }) } }
+        .NewSpace => a.ask_new_space()
+        .RenameSpace => a.ask_space_name(a.space.clone())
+        .CloseSpace => a.ask_close_space(a.space.clone())
         .Navigate => {
             a.mode = .Navigate
             a.nav = a.space.clone()
         }
-        .Goto => a.open(.Goto { query: "", at: 0 })
+        .Goto => a.open_goto()
         .PreviousSpace => a.step_space(-1)
         .NextSpace => a.step_space(1)
         .PreviousAgent => a.step_agent(-1)
         .NextAgent => a.step_agent(1)
-        .NewTab => a.new_tab()
-        .RenameTab => { if here { a.open(.Rename { what: .Tab { id: a.tab() }, text: a.slot.doc.spaces[a.space_at].tabs[a.tab_at].name.clone() }) } }
+        .NewTab => a.ask_new_tab()
+        .RenameTab => a.ask_tab_name(a.tab())
         .PreviousTab => a.step_tab(-1)
         .NextTab => a.step_tab(1)
-        .CloseTab => {
-            if here {
-                let terms = terms_in(a.slot.doc.spaces[a.space_at].tabs[a.tab_at].root)
-                a.close(.CloseTab { tab: a.tab() }, terms)
-            }
-        }
+        .CloseTab => a.ask_close_tab(a.tab())
         .TabNumber(n) => { if here && n < a.slot.doc.spaces[a.space_at].tabs.len() { a.show_tab(a.slot.doc.spaces[a.space_at].tabs[n].id.clone()) } }
         .SplitRight => a.split(false)
         .SplitDown => a.split(true)
-        .ClosePane => { if here { a.close(.ClosePane { pane: a.pane() }, [a.focused()]) } }
-        .RenamePane => {
-            let id = a.pane()
-            if a.tiles.tiles.find_index({ t => t.id == id }) is .Some(i) { a.open(.Rename { what: .Pane { id }, text: a.tiles.tiles[i].title.clone() }) }
-        }
+        .ClosePane => a.ask_close_pane(a.pane())
+        .RenamePane => a.ask_pane_name(a.pane())
         .Zoom => {
             let id = a.pane()
             if a.zoomed.contains(id) { a.zoomed.retain { z => z != id } } else { a.zoomed.push(id) }
@@ -65,7 +58,17 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .CyclePrevious => a.step_pane(-1)
         .LastPane => a.show_pane(a.last_pane.clone())
         .ResizeMode => { a.mode = .Resize }
+        .ResizeLeft => a.push_seam(false, -2)
+        .ResizeDown => a.push_seam(true, 1)
+        .ResizeUp => a.push_seam(true, -1)
+        .ResizeRight => a.push_seam(false, 2)
         .OpenCard => a.open_card()
+        .Settings => a.open_settings()
+        .EditScrollback => a.edit_scrollback()
+        .ClearPane => a.clear_pane()
+        .MoveTabPrevious => { if here { a.edit(.MoveTab { tab: a.tab(), by: -1 }) } }
+        .MoveTabNext => { if here { a.edit(.MoveTab { tab: a.tab(), by: 1 }) } }
+        .Command(n) => a.run_command(n)
         .Sidebar => {
             a.side.collapsed = .Some(!a.collapsed())
             a.save_side()

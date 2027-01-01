@@ -1,110 +1,145 @@
 /// The windows over the screen, as a stack. The top one gets every key and click.
 ///
-/// A new window needs a file with its `..._key` and its `draw_...`, a variant here, and its line in the two
-/// matches below. `..._key` gets the window off the stack, and opens it again to let it stay.
+/// A new window needs a file with a struct for its state and with `..._key`, `..._mouse` and `draw_...`, a variant
+/// here, and its line in each of the matches below. A key or the mouse takes the window off the stack, and what it
+/// calls puts it back with `App.keep` to let it stay. `widgets.blood` and `field.blood` have the parts that windows
+/// are made of. A terminal over the panes is no such window: see `popup.blood`.
 namespace jane
 
-enum Overlay { Help { top: u64 }, Rename { what: Naming, text: str }, Goto { query: str, at: u64 }, Confirm { space: str, name: str }, Wall { at: u64 } }
+enum Overlay {
+    Help { w: Help }
+    Rename { w: Rename }
+    Goto { w: Goto }
+    Question { w: Question }
+    Menu { w: Menu }
+    Settings { w: Settings }
+    Wall { w: Wall }
+}
 
+/// Opens a window over what is there.
 fn App.open(mut a: App, move o: Overlay) {
-    a.overlays.push(move o)
+    // What was drawn so far lies behind it, and a click before the next frame must not reach that.
+    a.hits.clear()
+    a.window = Box4 { x: 0, y: 0, w: a.cols, h: a.rows }
+    a.drag = .None
+    if a.mode is .Prefix | .Navigate | .Resize { a.mode = .Terminal }
+    a.keep(move o)
+}
+
+/// Puts the top window back after a key or a click.
+fn App.keep(mut a: App, move o: Overlay) {
+    a.keep_quiet(move o)
     a.dirty = true
 }
 
-fn App.covered(a: App) -> bool { a.overlays.len() > 0 }
+/// The same when it may look as before.
+fn App.keep_quiet(mut a: App, move o: Overlay) { a.overlays.push(move o) }
 
-/// Whether the top window has a field for text.
-fn App.has_field(a: App) -> bool {
-    let n = a.overlays.len()
-    n > 0 && (a.overlays[n - 1] is .Rename { .. } || a.overlays[n - 1] is .Goto { .. })
+/// Whether something lies over the panes and gets the keys.
+fn App.covered(a: App) -> bool { a.overlays.len() > 0 || a.has_popup() }
+
+/// Closes the top window without doing anything.
+fn App.shut(mut a: App) {
+    a.dirty = true
+    let top = a.overlays.pop() catch { NotFound => return }
+    if move top is .Settings { w } { a.settings_left(w) }
 }
 
 fn App.overlay_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
     a.dirty = true
     let top = a.overlays.pop() catch { NotFound => return }
-    if p.code == terminal.KEY_ESCAPE { return }
     match move top {
-        .Help { top } => a.help_key(top, p)
-        .Confirm { space, name } => a.confirm_key(space, name, p)
-        .Rename { what, text } => a.rename_key(move what, text, p)
-        .Wall { at } => a.wall_key(at, p)
-        .Goto { query, at } => a.goto_key(query, at, p)
+        .Help { w } => a.help_key(move w, p)
+        .Rename { w } => a.rename_key(move w, p)
+        .Goto { w } => a.goto_key(move w, p)
+        .Question { w } => a.question_key(move w, p)
+        .Menu { w } => a.menu_key(move w, p)
+        .Settings { w } => a.settings_key(move w, p)
+        .Wall { w } => a.wall_key(move w, p)
     }
+}
+
+/// Pasted text goes into the field of the top window, if it has one that takes text now.
+fn App.overlay_paste(mut a: App, text: str) {
+    let top = a.overlays.pop() catch { NotFound => return }
+    match move top {
+        .Help { w } => a.keep(.Help { w: w.paste(text) })
+        .Rename { w } => a.keep(.Rename { w: w.paste(text) })
+        .Goto { w } => a.keep(.Goto { w: w.paste(text) })
+        .Wall { w } => a.keep(.Wall { w: w.paste(text) })
+        .Question { w } => a.keep(.Question { w })
+        .Menu { w } => a.keep(.Menu { w })
+        .Settings { w } => a.keep(.Settings { w })
+    }
+}
+
+/// A click beside the top window closes it. Everything else the mouse does is for the window.
+fn App.overlay_mouse(mut a: App, kind: u8, button: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {
+    let m = Poke { kind, button, x, y, inside: a.window.has(x, y), on: if a.hits.find_index({ h => h.area.has(x, y) }) is .Some(h) { a.hits[h].click.clone() } else { .Nothing } }
+    if kind == terminal.MOUSE_PRESS {
+        if button == 0 && m.on is .Close { a.overlay_key(Press { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS, key: 0 }); return }
+        if !m.inside { a.shut(); return }
+    }
+    let top = a.overlays.pop() catch { NotFound => return }
+    // Each says whether a pointer that only moved changed something.
+    let moved = match move top {
+        .Help { w } => a.help_mouse(move w, m)
+        .Rename { w } => a.rename_mouse(move w, m)
+        .Goto { w } => a.goto_mouse(move w, m)
+        .Question { w } => a.question_mouse(move w, m)
+        .Menu { w } => a.menu_mouse(move w, m)
+        .Settings { w } => a.settings_mouse(move w, m)
+        .Wall { w } => a.wall_mouse(move w, m)
+    }
+    if moved || kind != terminal.MOUSE_MOVE { a.dirty = true }
 }
 
 /// Draws all of them, the top one last. Only its clicks count.
 fn App.draw_overlays(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs { Gh } {
     let cursor = HostCursor {}
     let all = std.mem.take(mut a.overlays)
-    for o in all {
+    for o in move all {
         a.hits.clear()
-        cursor = match o {
-            .Help { top } => a.draw_help(mut g, top)
-            .Confirm { name, .. } => a.draw_confirm(mut g, name)
-            .Rename { what, text } => a.draw_rename(mut g, what, text)
-            .Wall { at } => a.draw_wall(mut g, mut l, at)
-            .Goto { query, at } => a.draw_goto(mut g, query, at)
+        let next: Overlay = match move o {
+            .Goto { w } => {
+                let own = move w
+                cursor = a.draw_goto(mut g, mut own)
+                .Goto { w: own }
+            }
+            .Menu { w } => {
+                let own = move w
+                cursor = a.draw_menu(mut g, mut own)
+                .Menu { w: own }
+            }
+            .Wall { w } => {
+                let own = move w
+                cursor = a.draw_wall(mut g, mut l, mut own)
+                .Wall { w: own }
+            }
+            .Help { w } => {
+                let own = move w
+                dim(mut g, mut l)
+                cursor = a.draw_help(mut g, mut own)
+                .Help { w: own }
+            }
+            .Settings { w } => {
+                let own = move w
+                dim(mut g, mut l)
+                cursor = a.draw_settings(mut g, mut own)
+                .Settings { w: own }
+            }
+            .Rename { w } => {
+                dim(mut g, mut l)
+                cursor = a.draw_rename(mut g, w)
+                .Rename { w }
+            }
+            .Question { w } => {
+                dim(mut g, mut l)
+                cursor = a.draw_question(mut g, w)
+                .Question { w }
+            }
         }
+        a.overlays.push(move next)
     }
-    a.overlays = move all
     cursor
-}
-
-/// A click on the top window does what is there, and one beside it closes it. The wheel moves like the arrows.
-fn App.overlay_mouse(mut a: App, kind: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {
-    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
-        a.overlay_key(Press { code: if kind == terminal.MOUSE_SCROLL_UP { terminal.KEY_UP } else { terminal.KEY_DOWN }, mods: 0, kind: terminal.KEY_PRESS, key: 0 })
-        return
-    }
-    if kind != terminal.MOUSE_PRESS { return }
-    a.dirty = true
-    if a.hits.find_index({ h => h.area.has(x, y) }) is .Some(h) {
-        let what = a.hits[h].click.clone()
-        if what is .Close { let _ = a.overlays.pop() ?? .Help { top: 0 } } else {
-            a.overlays.clear()
-            a.click(move what)
-        }
-    } else if !a.window.has(x, y) {
-        let _ = a.overlays.pop() ?? .Help { top: 0 }
-    }
-}
-
-/// An empty window with a title, in the middle of the screen. Returns the room inside.
-fn App.draw_window(mut a: App, mut g: terminal.Grid, w: u16, h: u16, title: str) -> Box4 {
-    let look = a.config.theme
-    let area = popup(a.cols, a.rows, w, h)
-    a.window = area
-    fill(mut g, area, look.panel_bg)
-    let inner = frame(mut g, area, on(ink(look.accent), look.panel_bg))
-    let _ = put(mut g, inner.x, inner.y, inner.w, title, on(bold(look.text), look.panel_bg))
-    let close = " esc close "
-    put_right(mut g, inner, inner.y, close, look.badge(look.accent))
-    let width = std.num.min<u16>(width_of(close), inner.w)
-    a.hit(Box4 { x: inner.right() - width, y: inner.y, w: width, h: 1 }, .Close)
-    inner
-}
-
-fn popup(cols: u16, rows: u16, w: u16, h: u16) -> Box4 {
-    let pw = std.num.min<u16>(w, less(cols, 4))
-    let ph = std.num.min<u16>(h, less(rows, 2))
-    Box4 { x: (cols - pw) / 2, y: (rows - ph) / 2, w: pw, h: ph }
-}
-
-/// Text after a key in a one-line field.
-fn edited(text: str, p: Press) -> str {
-    let out = text.clone()
-    if (p.mods & terminal.MOD_CTRL) != 0 {
-        if (p.code == 'u' || p.code == 'w') { return "" }
-        return out
-    }
-    if p.code == terminal.KEY_BACKSPACE {
-        let end = out.len()
-        while end > 0 {
-            end -= 1
-            if out.is_char_boundary(end) { break }
-        }
-        return out[0..end].clone()
-    }
-    if types_text(p.code) && (p.mods & terminal.MOD_ALT) == 0 { out.push_scalar(p.code) }
-    out
 }

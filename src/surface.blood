@@ -22,26 +22,31 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor 
                 let _ = put(mut g, x.rect.x + 1, x.rect.y, x.rect.w - 2, " $label ", if here { bold(look.accent) } else { ink(look.overlay0) })
             }
         }
-        let .Some(i) = a.pane_at(x.term) else {
-            let _ = put(mut g, x.content.x, x.content.y, x.content.w, if x.term == "" { "layout block" } else { "waiting for the terminal" }, ink(look.overlay0))
-            continue
-        }
-        if !a.panes[i].vt.is_open() || x.content.w == 0 || x.content.h == 0 { continue }
-        let c = a.panes[i].vt.draw(mut g, x.content.area(), mut l, look.badge(look.accent), 0)
-        if a.panes[i].link == Link.Ended {
-            let _ = put(mut g, x.content.x, x.content.bottom() - 1, x.content.w, "[${if a.panes[i].why == "" { "ended" } else { a.panes[i].why.clone() }}]", ink(look.red))
-        }
-        let bar = a.panes[i].vt.bar()
-        if x.gutter { draw_scrollbar(mut g, look, Box4 { x: x.content.right(), y: x.content.y, w: 1, h: x.content.h }, bar, here) }
-        if a.mode == Mode.Copy && a.picked.address == x.term {
-            if a.picked.y >= bar.offset && a.picked.y < bar.offset + x.content.h.to_u64() {
-                recolor(mut g, x.content.x + a.picked.x, x.content.y + (a.picked.y - bar.offset).to_u16(), look.badge(look.accent))
-            }
-        } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() {
-            cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }
-        }
+        if a.pane_at(x.term) is .Some(i) {
+            let c = a.draw_content(mut g, mut l, x, i, here)
+            if here { cursor = c }
+        } else { let _ = put(mut g, x.content.x, x.content.y, x.content.w, if x.term == "" { "layout block" } else { "waiting for the terminal" }, ink(look.overlay0)) }
     }
     cursor
+}
+
+/// What is inside the border of a pane. `here` says that it has the focus. Returns the cursor that it would show.
+fn App.draw_content(mut a: App, mut g: terminal.Grid, mut l: Lanes, x: Tile, i: u64, here: bool) -> HostCursor needs { Gh } {
+    let look = a.config.theme
+    if !a.panes[i].vt.is_open() || x.content.w == 0 || x.content.h == 0 { return HostCursor {} }
+    let c = a.panes[i].vt.draw(mut g, x.content.area(), mut l, look.badge(look.accent), 0)
+    if a.panes[i].link == Link.Ended {
+        let _ = put(mut g, x.content.x, x.content.bottom() - 1, x.content.w, "[${if a.panes[i].why == "" { "ended" } else { a.panes[i].why.clone() }}]", ink(look.red))
+    }
+    let bar = a.panes[i].vt.bar()
+    if x.gutter { draw_scrollbar(mut g, look, Box4 { x: x.content.right(), y: x.content.y, w: 1, h: x.content.h }, bar, here) }
+    if a.mode == Mode.Copy && a.picked.address == x.term {
+        if a.picked.y >= bar.offset && a.picked.y < bar.offset + x.content.h.to_u64() {
+            recolor(mut g, x.content.x + a.picked.x, x.content.y + (a.picked.y - bar.offset).to_u16(), look.badge(look.accent))
+        }
+        return HostCursor {}
+    }
+    if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() { HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) } } else { HostCursor {} }
 }
 
 fn cursor_shape(c: VtCursor) -> terminal.CursorShape {

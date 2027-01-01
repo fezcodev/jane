@@ -1,37 +1,230 @@
-/// The windows that ask for a name or a yes.
+/// The windows that ask for a name or a yes, and what closing asks first.
 namespace jane
 
-enum Naming { Tab { id: str }, Space { id: str }, Pane { id: str } }
+/// What gets the name. A tab or a workspace also knows the name that it shows now, and whether somebody gave it that.
+enum Naming {
+    Tab { id: str, shown: str, custom: bool }
+    Space { id: str, shown: str, custom: bool }
+    Pane { id: str }
+    NewTab { space: str, suggested: str }
+    NewSpace { suggested: str }
+}
 
-fn App.rename_key(mut a: App, move what: Naming, text: str, p: Press) needs { Gh } {
-    if p.code != terminal.KEY_ENTER {
-        a.open(.Rename { what, text: edited(text, p) })
+struct Rename { what: Naming, field: Field }
+
+/// A name that somebody gave can be edited. Typing replaces one that jane made up.
+priv fn named_field(shown: str, custom: bool) -> Field { if custom { Field.new(shown) } else { Field.suggest(shown) } }
+
+fn Rename.paste(move w: Rename, text: str) -> Rename {
+    w.field.insert(text)
+    w
+}
+
+fn App.ask_tab_name(mut a: App, tab: str) {
+    let .Some(at) = a.slot.doc.place(tab) else { return }
+    let shown = a.tab_name(at.0, at.1)
+    let custom = a.slot.doc.spaces[at.0].tabs[at.1].name != ""
+    a.open(.Rename { w: Rename { field: named_field(shown, custom), what: .Tab { id: tab.clone(), custom, shown } } })
+}
+
+fn App.ask_space_name(mut a: App, space: str) {
+    let .Some(i) = a.slot.doc.space_index(space) else { return }
+    let shown = a.space_name(i)
+    let custom = a.slot.doc.spaces[i].name != ""
+    a.open(.Rename { w: Rename { field: named_field(shown, custom), what: .Space { id: space.clone(), custom, shown } } })
+}
+
+fn App.ask_pane_name(mut a: App, pane: str) {
+    let .Some(at) = a.slot.doc.place(pane) else { return }
+    let .Some(n) = a.slot.doc.spaces[at.0].tabs[at.1].root.find(pane) else { return }
+    a.open(.Rename { w: Rename { field: Field.new(n.title), what: .Pane { id: pane.clone() } } })
+}
+
+/// A new tab, after the question for its name if the config wants one.
+fn App.ask_new_tab(mut a: App) needs { std.sys.Random } {
+    if a.space == "" || !a.config.ui.prompt_new_tab_name {
+        a.new_tab("")
         return
     }
-    match what {
-        .Tab { id } => a.edit(.RenameTab { tab: id, name: text.clone() })
-        .Space { id } => a.edit(.RenameSpace { space: id, name: text.clone() })
-        .Pane { id } => a.edit(.RenamePane { pane: id, name: text.clone() })
+    let suggested = "${a.slot.doc.spaces[a.space_at].tabs.len() + 1}"
+    a.open(.Rename { w: Rename { field: Field.suggest(suggested), what: .NewTab { space: a.space.clone(), suggested } } })
+}
+
+fn App.ask_new_space(mut a: App) needs { std.sys.Random } {
+    if !a.config.ui.prompt_new_workspace_name {
+        a.new_space(a.new_folder(), [], "")
+        return
+    }
+    let suggested = a.folder_name(a.new_folder())
+    a.open(.Rename { w: Rename { field: Field.suggest(suggested), what: .NewSpace { suggested } } })
+}
+
+/// Takes the name. An empty one gives a tab or a workspace back the name that it has by itself.
+priv fn App.named(mut a: App, move w: Rename) needs { Gh, std.sys.Random } {
+    let name = w.field.text.trim()
+    match move w.what {
+        .Tab { id, shown, custom } => { if custom || (name != shown && name != "") { a.edit(.RenameTab { tab: id, name }) } }
+        .Space { id, shown, custom } => { if custom || (name != shown && name != "") { a.edit(.RenameSpace { space: id, name }) } }
+        .Pane { id } => a.edit(.RenamePane { pane: id, name })
+        .NewTab { space, suggested } => {
+            if a.slot.doc.space_index(space) is .None { return }
+            a.show_space(space)
+            a.new_tab(if name == suggested { "" } else { name })
+        }
+        .NewSpace { suggested } => a.new_space(a.new_folder(), [], if name == suggested { "" } else { name })
     }
 }
 
-fn App.draw_rename(mut a: App, mut g: terminal.Grid, what: Naming, text: str) -> HostCursor {
-    let look = a.config.theme
-    let title = match what { .Tab { .. } => "rename tab", .Space { .. } => "rename workspace", .Pane { .. } => "rename pane" }
-    let inner = a.draw_window(mut g, 52, 5, title)
-    let x = put(mut g, inner.x, inner.y + 2, less(inner.w, 1), text, on(ink(look.text), look.panel_bg))
-    HostCursor { x, y: inner.y + 2, shown: true, shape: .BarBlink }
+fn App.rename_key(mut a: App, move w: Rename, p: Press) needs { Gh, std.sys.Random } {
+    if p.code == terminal.KEY_ESCAPE { return }
+    if p.code == terminal.KEY_ENTER {
+        a.named(move w)
+        return
+    }
+    let _ = w.field.key(p)
+    a.keep(.Rename { w })
 }
 
-fn App.confirm_key(mut a: App, space: str, name: str, p: Press) needs { Gh, std.sys.Random } {
-    if p.code == terminal.KEY_ENTER || p.code == 'y' { a.close_space(space) } else if p.code != 'n' && p.code != 'q' { a.open(.Confirm { space: space.clone(), name: name.clone() }) }
+fn App.rename_mouse(mut a: App, move w: Rename, m: Poke) -> bool needs { Gh, std.sys.Random } {
+    if m.pressed() && m.on is .Button { n } {
+        if n == 0 {
+            a.named(move w)
+            return true
+        }
+        w.field.clear()
+    }
+    a.keep(.Rename { w })
+    false
 }
 
-fn App.draw_confirm(mut a: App, mut g: terminal.Grid, name: str) -> HostCursor {
+fn App.draw_rename(mut a: App, mut g: terminal.Grid, w: Rename) -> HostCursor {
+    let title = match w.what { .Tab { .. } => "rename tab", .Space { .. } => "rename workspace", .Pane { .. } => "rename pane", .NewTab { .. } => "new tab", .NewSpace { .. } => "new workspace" }
+    a.draw_ask(mut g, title, w.field, " ↵ save ")
+}
+
+/// A window with a title, a field, and buttons: `Button { 0 }` for yes, `Button { 1 }` to clear the field, and `Close`.
+fn App.draw_ask(mut a: App, mut g: terminal.Grid, title: str, f: Field, yes: str) -> HostCursor {
     let look = a.config.theme
-    let inner = a.draw_window(mut g, 52, 6, "close workspace $name?")
-    let _ = put(mut g, inner.x, inner.y + 2, inner.w, "Its terminals end, with what runs in them.", on(ink(look.overlay1), look.panel_bg))
-    let x = put(mut g, inner.x, inner.y + 3, inner.w, "enter", on(bold(look.accent), look.panel_bg))
-    let _ = put(mut g, x + 1, inner.y + 3, less(inner.right(), x + 1), "close it", on(ink(look.overlay0), look.panel_bg))
+    let inner = a.draw_panel(mut g, 56, 7, look.accent)
+    let at: u16 = if inner.h >= 4 { 2 } else if inner.h >= 2 { 1 } else { 0 }
+    if at > 0 { let _ = put(mut g, inner.x, inner.y, inner.w, title, on(bold(look.text), look.panel_bg)) }
+    let row = Box4 { x: inner.x, y: inner.y + at, w: inner.w, h: 1 }
+    fill(mut g, row, look.surface0)
+    if inner.h >= 3 {
+        a.draw_buttons(mut g, Box4 { y: inner.bottom() - 1, h: 1, ..inner }, [
+            Button { label: yes.clone(), color: look.accent, does: .Button { n: 0 } }, Button { label: " ^c clear ", color: .Default, does: .Button { n: 1 } }, Button { label: " esc cancel ", color: .Default, does: .Close }
+        ])
+    }
+    f.draw(mut g, Box4 { x: row.x + 1, w: less(row.w, 1), ..row }, on(ink(look.text), look.surface0))
+}
+
+/// Something that happens only after a yes.
+enum Yes { CloseSpaces { spaces: Vec<str> }, CloseTab { tab: str }, ClosePane { pane: str }, CloseAgent { pane: str, child: str } }
+
+struct Question { title: str, detail: str, yes: Yes }
+
+priv fn App.agreed(mut a: App, y: Yes) needs { Gh, std.sys.Random } {
+    match y {
+        .CloseSpaces { spaces } => { for s in spaces { a.close_space(s) } }
+        .CloseTab { tab } => a.close_tab(tab)
+        .ClosePane { pane } => a.close_pane(pane)
+        .CloseAgent { pane, child } => a.close_agent(pane, child)
+    }
+}
+
+fn App.question_key(mut a: App, move w: Question, p: Press) needs { Gh, std.sys.Random } {
+    if p.code == terminal.KEY_ENTER || p.code == 'y' { a.agreed(w.yes) }
+    else if p.code != terminal.KEY_ESCAPE && p.code != 'n' && p.code != 'q' { a.keep(.Question { w }) }
+}
+
+fn App.question_mouse(mut a: App, move w: Question, m: Poke) -> bool needs { Gh, std.sys.Random } {
+    if m.pressed() && m.on is .Button { .. } { a.agreed(w.yes) } else { a.keep(.Question { w }) }
+    false
+}
+
+fn App.draw_question(mut a: App, mut g: terminal.Grid, w: Question) -> HostCursor {
+    let look = a.config.theme
+    let inner = a.draw_panel(mut g, 64, 6, look.red)
+    let _ = put(mut g, inner.x, inner.y, inner.w, " ${w.title}", on(bold(look.red), look.panel_bg))
+    if inner.h >= 3 { let _ = put(mut g, inner.x, inner.y + 1, inner.w, " ${w.detail}", on(ink(look.text), look.panel_bg)) }
+    if inner.h >= 2 {
+        a.draw_buttons(mut g, Box4 { y: inner.bottom() - 1, h: 1, ..inner }, [
+            Button { label: " ↵ confirm ", color: look.red, does: .Button { n: 0 } }, Button { label: " esc cancel ", color: .Default, does: .Close }
+        ])
+    }
     HostCursor {}
+}
+
+// --- Closing ---
+
+/// Asks before workspaces go, unless the config says not to.
+priv fn App.ask_close(mut a: App, spaces: Vec<str>, yes: Yes) needs { Gh, std.sys.Random } {
+    if !a.config.ui.confirm_close {
+        a.agreed(yes)
+        return
+    }
+    let (name, n): (str, u64) = ("", 0)
+    for s in spaces {
+        let .Some(i) = a.slot.doc.space_index(s) else { continue }
+        if name == "" { name = a.space_name(i) }
+        for t in a.slot.doc.spaces[i].tabs { n += terms_in(t.root).len() }
+    }
+    let panes = if n == 1 { "1 pane" } else { "$n panes" }
+    a.open(.Question { w: if spaces.len() > 1 { Question { title: "Close worktree group?", detail: "$name — ${spaces.len()} workspaces, $panes", yes: yes.clone() } } else { Question { title: "Close workspace?", detail: "$name — $panes", yes: yes.clone() } } })
+}
+
+/// A workspace and the worktrees that hang under it: they close together.
+fn App.group_of(a: App, space: str) -> Vec<str> {
+    let out: Vec<str> = [space.clone()]
+    let .Some(i) = a.model.spaces.find_index({ s => s.id == space }) else { return out }
+    let own = a.model.spaces[i].group
+    if own == 0 || a.model.spaces[i].linked { return out }
+    for s in a.model.spaces { if s.group == own && s.linked && s.id != space { out.push(s.id.clone()) } }
+    out
+}
+
+fn App.ask_close_space(mut a: App, space: str) needs { Gh, std.sys.Random } {
+    if a.slot.doc.space_index(space) is .None { return }
+    let all = a.group_of(space)
+    a.ask_close(all, .CloseSpaces { spaces: all.clone() })
+}
+
+/// Closes a tab. The last one of a workspace takes that with it, so it asks.
+fn App.ask_close_tab(mut a: App, tab: str) needs { Gh, std.sys.Random } {
+    let .Some(at) = a.slot.doc.place(tab) else { return }
+    if a.slot.doc.spaces[at.0].tabs.len() == 1 { a.ask_close([a.slot.doc.spaces[at.0].id.clone()], .CloseTab { tab: tab.clone() }) } else { a.close_tab(tab) }
+}
+
+/// The same for the last pane of the last tab.
+fn App.ask_close_pane(mut a: App, pane: str) needs { Gh, std.sys.Random } {
+    let .Some(at) = a.slot.doc.place(pane) else { return }
+    let panes: Vec<(str, str)> = []
+    a.slot.doc.spaces[at.0].tabs[at.1].root.panes(mut panes)
+    if a.slot.doc.spaces[at.0].tabs.len() == 1 && panes.len() == 1 { a.ask_close([a.slot.doc.spaces[at.0].id.clone()], .ClosePane { pane: pane.clone() }) } else { a.close_pane(pane) }
+}
+
+fn App.ask_close_agent(mut a: App, pane: str, child: str) needs { Gh, std.sys.Random } {
+    if child == "" {
+        a.ask_close_pane(pane)
+        return
+    }
+    let yes = Yes.CloseAgent { pane: pane.clone(), child: child.clone() }
+    if !a.config.ui.confirm_close {
+        a.agreed(yes)
+        return
+    }
+    let name = if a.term_at(child) is .Some(k) { a.terms[k].kid_name() } else { child.clone() }
+    let n = a.helpers_of([child.clone()]).len()
+    a.open(.Question { w: Question { title: "Close agent?", detail: if n == 0 { name } else if n == 1 { "$name — and 1 helper below it" } else { "$name — and $n helpers below it" }, yes } })
+}
+
+fn App.close_tab(mut a: App, tab: str) needs { Gh, std.sys.Random } {
+    let .Some(at) = a.slot.doc.place(tab) else { return }
+    a.close(.CloseTab { tab: tab.clone() }, terms_in(a.slot.doc.spaces[at.0].tabs[at.1].root))
+}
+
+fn App.close_pane(mut a: App, pane: str) needs { Gh, std.sys.Random } {
+    let .Some(at) = a.slot.doc.place(pane) else { return }
+    let .Some(n) = a.slot.doc.spaces[at.0].tabs[at.1].root.find(pane) else { return }
+    a.close(.ClosePane { pane: pane.clone() }, if n.term == "" { [] } else { [n.term.clone()] })
 }

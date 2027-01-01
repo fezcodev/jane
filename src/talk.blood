@@ -17,6 +17,9 @@ enum Ask {
     Attach { address: str, serial: u64 }
     Run { launch: Launch }
     Check { address: str }
+    Popup { number: u64 }
+    Exec { command: str }
+    KeptText
     Quiet
 }
 
@@ -56,6 +59,7 @@ fn App.lost(mut a: App) {
     a.slot.reading = false
     a.slot.sent = 0
     a.slot.stale = true
+    a.popup_lost()
     for p in mut a.panes {
         if p.link != Link.Ended { p.link = .Idle }
         p.channel = 0
@@ -199,7 +203,7 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
             a.slot.ready = true
             a.slot.stale = a.slot.known > a.slot.version
             a.laid_out()
-            if first && a.slot.doc.spaces.len() == 0 { a.new_space(a.home.clone(), []) }
+            if first && a.slot.doc.spaces.len() == 0 { a.new_space(a.home.clone(), [], "") }
         }
         .DocSet => {
             if why == "" {
@@ -224,7 +228,10 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
         .Check { address } => {
             a.checking.retain { c => c != address }
             let reason = text_of(r, "reason")
-            if kind == "not_found" || reason == "exited" || reason == "killed" { a.edit(.Gone { term: address }) }
+            if kind == "not_found" || reason == "exited" || reason == "killed" { a.term_gone(address, .None) }
         }
+        .Popup { number } => a.popup_started(number, text_of(r, "address"), why)
+        .Exec { command } => a.ran_command(command, r, why)
+        .KeptText => a.kept_text(r, why)
     }
 }
