@@ -172,7 +172,8 @@ def test_what_is_typed_while_a_popup_starts_reaches_it(t):
     t.config(CONFIG)
     t.ready()
     t.app.send("\x02yearly\r")
-    t.see(r"^.*│early\b.*\n.*│early\b")
+    # Once as it is typed, and once from the program.
+    t.until("the line twice", lambda: t.app.text().count("│early") == 2)
     t.send("\x04")
     t.gone("my popup")
     t.see("ready> *(│|$)")
