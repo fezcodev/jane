@@ -1,8 +1,6 @@
 /// The state of the program. Each part of it belongs to the file named above its fields.
 namespace jane
 
-const ERROR_NS: u64 = 5_000_000_000
-
 @derive(Copy, Eq)
 enum Mode { Terminal, Prefix, Navigate, Resize, Copy }
 
@@ -43,6 +41,7 @@ struct App {
     early: Vec<Early> = []
     online: bool = false
     core: str = ""
+    core_id: str = ""
     automatic: bool = false
 
     // events.blood
@@ -62,6 +61,9 @@ struct App {
     cell_h: u32 = 0
     fg: str = ""
     bg: str = ""
+    /// Whether the host terminal is in light mode, once it is known, and whether it said so itself.
+    light: Option<bool> = .None
+    mode_told: bool = false
 
     // upkeep.blood
     /// The last time that a terminal or the layout changed, and the pane whose scrollback gets packed first the next time.
@@ -121,6 +123,15 @@ struct App {
 
     // draw.blood
     error: str = ""
+
+    // messages.blood
+    messages: Messages = Messages {}
+
+    // news.blood
+    telling: Telling = Telling {}
+
+    // titles.blood
+    titled: str = ""
 }
 
 fn App.new(move config: Config, home: str) -> App needs { Gh, std.sys.Fs } {
@@ -167,13 +178,6 @@ fn App.free(mut a: App) needs { Gh } {
 }
 
 fn now() -> u64 { std.perf.now_ns() }
-
-/// Shows a problem at the bottom for some seconds.
-fn App.fail_with(mut a: App, why: str) {
-    a.error = why.clone()
-    a.timers.set(.ErrorGone, now() + ERROR_NS)
-    a.dirty = true
-}
 
 /// A new id for something in the layout.
 fn App.fresh(_a: App, prefix: str) -> str needs { std.sys.Random } {

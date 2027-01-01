@@ -16,10 +16,10 @@ struct Lanes { a: Vec<u64> = [], b: Vec<u64> = [], raw: Vec<u64> = [], text: Vec
 struct Inks { ids: [u16; 8] = [0; 8], attrs: [u16; 8] = [0; 8], words: [u64; 8] = [0; 8] }
 
 /// The colors that a program changed with OSC 4, 10 and 11. The others are left to the host terminal.
-struct Tint { fg: terminal.Color = .Default, bg: terminal.Color = .Default, palette: Vec<u8> = [], base: Vec<u8> = [] }
+struct Colors { fg: terminal.Color = .Default, bg: terminal.Color = .Default, palette: Vec<u8> = [], base: Vec<u8> = [] }
 
-fn Tint.of(v: Vt) -> Tint needs { Gh } {
-    let t = Tint { palette: Vec.zeroed_u8(768), base: Vec.zeroed_u8(768) }
+fn Colors.of(v: Vt) -> Colors needs { Gh } {
+    let t = Colors { palette: Vec.zeroed_u8(768), base: Vec.zeroed_u8(768) }
     let rgb: [u8; 3] = [0; 3]
     if Gh.get_color(v.term, GET_FG, mut rgb) == 0 { t.fg = terminal.rgb(rgb[0], rgb[1], rgb[2]) }
     if Gh.get_color(v.term, GET_BG, mut rgb) == 0 { t.bg = terminal.rgb(rgb[0], rgb[1], rgb[2]) }
@@ -28,14 +28,14 @@ fn Tint.of(v: Vt) -> Tint needs { Gh } {
     t
 }
 
-fn Tint.slot(t: Tint, i: u8) -> terminal.Color {
+fn Colors.slot(t: Colors, i: u8) -> terminal.Color {
     let at = i.to_u64() * 3
     let (r, g, b) = (t.palette[at], t.palette[at + 1], t.palette[at + 2])
     if r != t.base[at] || g != t.base[at + 1] || b != t.base[at + 2] { return terminal.rgb(r, g, b) }
     if i < 16 { terminal.ansi(i) } else { terminal.palette(i) }
 }
 
-fn Tint.color(t: Tint, c: StyleColor, none: terminal.Color) -> terminal.Color {
+fn Colors.color(t: Colors, c: StyleColor, none: terminal.Color) -> terminal.Color {
     if c.tag == 1 { t.slot(c.r) } else if c.tag == 2 { terminal.rgb(c.r, c.g, c.b) } else { none }
 }
 
@@ -60,7 +60,7 @@ fn Vt.draw(mut v: Vt, mut g: terminal.Grid, r: ui.tokens.Area, mut l: Lanes, mar
     v.look()
     let _ = Gh.state_u64(v.state, STATE_ROWS, mut v.rows_it)
     for _i in 0..skip { let _ = Gh.rows_next(v.rows_it) }
-    let tint = Tint.of(v)
+    let tint = Colors.of(v)
     let blank_b = terminal.pack_cell_b(tint.fg, tint.bg)
     let marked_b = terminal.pack_cell_b(marked.fg, marked.bg)
     let selection = GridSelection {}
@@ -92,7 +92,7 @@ priv fn fit(mut v: Vec<u64>, n: u64) {
 }
 
 /// Takes the row that the row iterator is at apart into the lanes, `width` cells of it. `y` is its place in the view.
-priv fn Vt.read_row(mut v: Vt, mut g: terminal.Grid, mut l: Lanes, tint: Tint, blank_b: u64, width: u64, y: u32) needs { Gh } {
+priv fn Vt.read_row(mut v: Vt, mut g: terminal.Grid, mut l: Lanes, tint: Colors, blank_b: u64, width: u64, y: u32) needs { Gh } {
     let view = CellsView {}
     let _ = Gh.row_raw(v.rows_it, ROW_CELLS_RAW, mut view)
     let n = std.num.min<u64>(view.len, width)

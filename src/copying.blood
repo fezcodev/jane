@@ -30,6 +30,7 @@ fn App.copy_out(mut a: App) needs { Gh } {
     let text = a.panes[i].vt.selected_text()
     if text.len() == 0 { return }
     a.host_out.push_str(terminal.clip_seq(text.into_str_lossy()))
+    if a.config.toasts.copied { a.note("copied to clipboard") }
 }
 
 fn App.select(mut a: App) needs { Gh } {
@@ -48,20 +49,20 @@ fn App.copy_key(mut a: App, p: Press) needs { Gh } {
     let ctrl = (p.mods & terminal.MOD_CTRL) != 0
     let typed = a.found.typing
     if typed && !a.search_key(p) { return }
-    if typed { a.to_match(v, !a.found.back) }
+    if typed { a.to_match(i, !a.found.back) }
     else if p.code == 'q' || (p.code == terminal.KEY_ESCAPE && !a.picked.active) {
         a.unpick()
-        v.to_bottom()
+        a.panes[i].vt.to_bottom()
         a.mode = .Terminal
         return
     }
     else if p.code == terminal.KEY_ESCAPE { a.picked.active = false }
     else if p.code == '/' || p.code == '?' { a.found = Found { typing: true, back: p.code == '?' } }
-    else if p.code == 'n' || p.code == 'N' { a.to_match(v, a.found.back == (p.code == 'N')) }
+    else if p.code == 'n' || p.code == 'N' { a.to_match(i, a.found.back == (p.code == 'N')) }
     else if p.code == 'y' || p.code == terminal.KEY_ENTER {
         if a.picked.active { a.copy_out() }
         a.unpick()
-        v.to_bottom()
+        a.panes[i].vt.to_bottom()
         a.mode = .Terminal
         return
     }

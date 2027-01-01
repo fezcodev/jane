@@ -51,13 +51,13 @@ fn App.search_key(mut a: App, p: Press) -> bool {
     false
 }
 
-/// Moves the cursor of copy mode to the next match, or to the one before.
-fn App.to_match(mut a: App, v: Vt, forward: bool) needs { Gh } {
+/// Moves the cursor of copy mode, in this pane, to the next match, or to the one before.
+fn App.to_match(mut a: App, i: u64, forward: bool) needs { Gh } {
     let query = a.found.query.clone()
-    a.found.look(v, query)
-    if a.found.next(a.picked.x, a.picked.y, forward) is .Some(i) {
-        a.picked.x = a.found.hits[i].x
-        a.picked.y = a.found.hits[i].y
+    a.found.look(a.panes[i].vt, query)
+    if a.found.next(a.picked.x, a.picked.y, forward) is .Some(n) {
+        a.picked.x = a.found.hits[n].x
+        a.picked.y = a.found.hits[n].y
     }
 }
 

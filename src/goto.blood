@@ -45,7 +45,7 @@ fn App.goto_rows(a: App, query: str) -> Vec<(str, str)> {
             let panes: Vec<(str, str)> = []
             a.slot.doc.spaces[i].tabs[j].root.panes(mut panes)
             for p in panes {
-                let what = if a.term_at(p.1) is .Some(k) { "${a.terms[k].live_name}  ${a.terms[k].title}" } else { p.1.clone() }
+                let what = if a.term_at(p.1) is .Some(k) { "${a.terms[k].live_name}  ${still(a.terms[k].title)}" } else { p.1.clone() }
                 let label = "$space / ${a.tab_name(i, j)}  $what"
                 if want == "" || matches(std.text.ascii_lower_str(label), want) { out.push((p.0.clone(), label)) }
             }

@@ -145,6 +145,8 @@ priv fn hear(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut keys:
         if got < 0 { return false }
         u.keys_from_host(h)
     }
+    a.telling.host = u.caps.notify
+    a.telling.in_tmux = u.caps.mux is .Tmux
     loop {
         let ev = u.read_event(keys[0..got.to_u64()])
         if ev is terminal.Event.None { return true }

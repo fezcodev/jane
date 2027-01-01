@@ -1,0 +1,106 @@
+namespace jane
+
+priv fn told(data: [u8]) -> str {
+    let s = Scan {}
+    s.read(data)
+    let whole = words(s)
+    // The same in two pieces, wherever the cut is, and byte by byte.
+    let small = Scan {}
+    for i in 0..data.len() {
+        let t = Scan {}
+        t.read(data[0..i])
+        t.read(data[i..data.len()])
+        assert words(t) == whole
+        small.read(data[i..i + 1])
+    }
+    assert words(small) == whole
+    whole
+}
+
+priv fn words(s: Scan) -> str {
+    let out = std.text.from_utf8_lossy(s.replies)
+    for x in s.said {
+        match x {
+            .Bell => out.push("bell|")
+            .Clip { primary, text } => out.push("${if primary { "primary" } else { "clip" }}:$text|")
+            .Notice { title, body } => out.push("$title:$body|")
+        }
+    }
+    out
+}
+
+test "notifications and the clipboard are found in what programs write" {
+    assert told(b"a\x1b]9;hi\x07b\x1b[31m\x1b]777;notify;t;b;c\x1b\\") == ":hi|t:b;c|"
+    assert told(b"\x1b]777;notify;only a title\x07") == "only a title:|"
+    assert told(b"\x1b]9;\x07\x1b]777;notify;;\x07\x1b]777;notify;\x07\x1b]99;;\x07") == ""
+    assert told(b"\x1b]9;4;1;50\x07\x1b]9;4 left\x07\x1b]9;12\x07\x1b]9;13\x07") == ":4 left|:13|"
+    assert told(b"\x1b]52;c;aGk=\x07\x1b]52;;aGk=\x1b\\\x1b]52;p;eA==\x07\x1b]52;c;?\x07\x1b]52;c;\x07\x1b]52;c\x07") == "clip:aGk=|clip:aGk=|primary:eA==|clip:|"
+    assert told(b"\x1b]0;title\x07\x1b]8;;http://x\x07\x1b]7501;state=idle\x07\x1b]1337;File=:aaaa\x07") == ""
+    // An escape ends one and begins the next. CAN takes it back.
+    assert told(b"\x1b]9;one\x1b]9;two\x1b]9;three\x18\x1b]9;four\x07") == ":one|:two|:four|"
+    assert told(b"\x1b\x1b]9;x\x07\x1b") == ":x|"
+}
+
+test "kitty's notifications come in parts" {
+    assert told(b"\x1b]99;;hello\x07") == "hello:|"
+    assert told(b"\x1b]99;i=1:d=0;ti\x1b\\\x1b]99;i=2:d=0;other\x1b\\\x1b]99;i=1:d=0;tle\x1b\\\x1b]99;i=1:p=body;text\x1b\\") == "title:text|"
+    assert told(b"\x1b]99;e=1;aGk=\x07\x1b]99;e=1;!\x07") == "hi:|"
+    assert told(b"\x1b]99;i=7:p=?;\x1b\\") == "\u{1b}]99;i=7:p=?;p=title,body\u{1b}\\"
+    assert told(b"\x1b]99;i=1:p=close;\x07\x1b]99;i=1:p=icon;x\x07") == ""
+    let s = Scan {}
+    for i in 0..100 { s.read(std.bytes.of_str("\u{1b}]99;i=$i:d=0;never done\u{7}")) }
+    assert s.parts.len() == 16
+}
+
+test "long ones and endless ones" {
+    let s = Scan {}
+    let long = "x".repeat(5000)
+    s.read(std.bytes.of_str("\u{1b}]9;$long\u{7}\u{1b}]777;notify;$long;$long\u{7}"))
+    assert s.said.len() == 2
+    assert s.said[0] is .Notice { body, .. } && body == long
+    s.said.clear()
+    s.read(std.bytes.of_str("\u{1b}]9;${"x".repeat(70_000)}\u{7}"))
+    assert s.said.len() == 0
+    s.read(b"\x1b]52;c;")
+    for _i in 0..50 { s.read(std.bytes.of_str("a".repeat(100_000))) }
+    assert s.held.len() == 0
+    s.read(b"\x07\x1b]9;and on\x07")
+    assert s.said.len() == 1
+}
+
+priv fn hi() -> Said { .Notice { title: "", body: "hi" } }
+
+test "what two streams of one pane say counts once" {
+    let t = Twice {}
+    assert t.heard([.Bell, hi()], true, 10).len() == 2
+    t.loaded([.Bell])
+    t.loaded([hi(), .Bell])
+    // The new one has rung once more than the old one said, and that is told at the swap.
+    assert t.swap(20).len() == 1
+    assert t.heard([.Bell], false, 30).len() == 1
+    assert t.heard([.Bell, hi()], true, 40).len() == 2
+    assert t.swap(50).len() == 0
+    // Its copies may come later on the new one.
+    assert t.heard([hi()], false, 60).len() == 0
+    assert t.heard([hi()], false, 70).len() == 1
+    assert t.heard([.Bell], false, 50 + ECHO_NS).len() == 1
+}
+
+test "a terminal passes on what its program says" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let v = Vt.open(20, 4)
+        v.feed(b"a\x07\x07\x1b]2;title\x07\x1b]9;hi\x07\x1b]99;i=1:p=?;\x07\x1b[c")
+        let said = v.take_said()
+        assert said.len() == 3
+        assert said[1] == Said.Bell && said[2] == Said.Bell
+        assert v.take_replies().into_str_lossy().starts_with("\u{1b}]99;i=1:p=?;p=title,body\u{7}\u{1b}[?")
+        v.feed(b"\x1b]9;")
+        v.feed(std.bytes.of_str("${"y".repeat(3000)}\u{7}"))
+        assert v.take_said().len() == 1
+        v.free()
+        let a = App.new(Config.standard(), "/me")
+        a.pass_on("t1", [.Bell, .Clip { primary: false, text: "aGk=" }, .Bell])
+        assert a.host_out.into_str_lossy() == "\u{1b}]52;c;aGk=\u{7}\u{7}"
+        a.keys.free()
+    }
+}

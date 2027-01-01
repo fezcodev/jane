@@ -1,0 +1,119 @@
+/// What the config says about notifications and sounds. Names and defaults are Herdr's.
+namespace jane
+
+/// Where news of an agent goes: nowhere, into a card in jane, to the terminal around jane, or to the system.
+@derive(Copy, Eq)
+enum Delivery { Off, Herdr, Terminal, System }
+
+@derive(Copy)
+struct Toasts {
+    delivery: Delivery = .Off
+    /// An agent must still be in the same state after this time.
+    delay: u64 = 1
+    corner: Corner = .BottomRight
+    copied: bool = true
+    copy_corner: Corner = .BottomCenter
+}
+
+struct Sounds {
+    enabled: bool = true
+    /// Files that play in place of jane's own sounds, as the config names them.
+    path: str = ""
+    done_path: str = ""
+    request_path: str = ""
+    /// Agents without a sound.
+    silent: Vec<str> = ["droid"]
+}
+
+fn Delivery.read(name: str) -> Option<Delivery> {
+    match name { "off" => .Some(.Off), "herdr" => .Some(.Herdr), "terminal" => .Some(.Terminal), "system" => .Some(.System), _ => .None }
+}
+
+/// The agents that have a setting, each with the name that it reports when that is another one.
+priv fn agents_with_sound() -> Vec<(str, str)> {
+    [
+        ("pi", "pi"), ("claude", "claude"), ("codex", "codex"), ("gemini", "gemini"), ("cursor", "cursor"), ("devin", "devin"), ("agy", "agy"), ("cline", "cline")
+        ("open_code", "opencode"), ("github_copilot", "copilot"), ("kimi", "kimi"), ("kiro", "kiro"), ("droid", "droid"), ("amp", "amp"), ("grok", "grok"), ("hermes", "hermes")
+        ("kilo", "kilo"), ("qodercli", "qodercli"), ("qwen", "qwen"), ("letta", "letta"), ("maki", "maki"), ("muse", "muse")
+    ]
+}
+
+/// Reads `[ui.toast]`, `[ui.sound]` and `ui.window_title`. What makes no sense keeps its default, and is told.
+fn Config.read_telling(mut c: Config, ui: toml.Value) {
+    if ui.get("toast") is .Some(v) { c.read_toast(v) }
+    if ui.get("sound") is .Some(v) { c.read_sound(v) }
+    if ui.get("window_title") is .Some(v) {
+        if v is .Str { v: text } {
+            let t = WindowTitle.read(text)
+            if t.why == "" { c.window_title = move t } else {
+                c.problems.push("config: ui.window_title ${t.why}; jane leaves the title alone")
+                c.window_title = WindowTitle {}
+            }
+        } else { c.problems.push("config: ui.window_title must be a text") }
+    }
+}
+
+priv fn Config.read_flag(mut c: Config, v: toml.Value, name: str, old: bool) -> bool {
+    if v is .Bool { v: on } { return on }
+    c.problems.push("config: $name must be true or false")
+    old
+}
+
+priv fn Config.read_corner(mut c: Config, v: toml.Value, name: str, centers: bool, old: Corner) -> Corner {
+    if v is .Str { v: text } && Corner.read(text) is .Some(at) && (centers || !(at is .TopCenter | .BottomCenter)) { return at }
+    c.problems.push("config: $name must be ${if centers { "top-left, top-center, top-right, bottom-left, bottom-center" } else { "top-left, top-right, bottom-left" }} or bottom-right")
+    old
+}
+
+priv fn Config.read_toast(mut c: Config, v: toml.Value) {
+    let .Table { entries } = v else { c.problems.push("config: ui.toast must be a table"); return }
+    // The old way to turn them on, which counts only without `delivery`.
+    if v.get("delivery") is .None && v.get("enabled") is .Some(on) { c.toasts.delivery = if c.read_flag(on, "ui.toast.enabled", false) { .Herdr } else { .Off } }
+    for e in entries {
+        match e.key {
+            "enabled" => ()
+            "delivery" => {
+                let found: Option<Delivery> = if e.value is .Str { v: name } { Delivery.read(name) } else { .None }
+                if found is .Some(d) { c.toasts.delivery = d } else { c.problems.push("config: ui.toast.delivery must be off, herdr, terminal or system") }
+            }
+            "delay_seconds" => { if e.value is .Int { v: n } && n >= 0 && n <= 3600 { c.toasts.delay = n.to_u64() } else { c.problems.push("config: ui.toast.delay_seconds must be between 0 and 3600") } }
+            "herdr" => { if e.value.get("position") is .Some(at) { c.toasts.corner = c.read_corner(at, "ui.toast.herdr.position", false, c.toasts.corner) } }
+            "clipboard" => {
+                if e.value.get("enabled") is .Some(on) { c.toasts.copied = c.read_flag(on, "ui.toast.clipboard.enabled", true) }
+                if e.value.get("position") is .Some(at) { c.toasts.copy_corner = c.read_corner(at, "ui.toast.clipboard.position", true, c.toasts.copy_corner) }
+            }
+            _ => c.problems.push("config: jane does not know ui.toast.${e.key}")
+        }
+    }
+}
+
+priv fn Config.read_sound(mut c: Config, v: toml.Value) {
+    let .Table { entries } = v else { c.problems.push("config: ui.sound must be a table"); return }
+    for e in entries {
+        match e.key {
+            "enabled" => { c.sounds.enabled = c.read_flag(e.value, "ui.sound.enabled", true) }
+            "path" | "done_path" | "request_path" => {
+                let .Str { v: path } = e.value else { c.problems.push("config: ui.sound.${e.key} must be a text"); continue }
+                if !std.text.ascii_lower_str(path).ends_with(".mp3") { c.problems.push("config: ui.sound.${e.key} must be an mp3 file; jane plays its own sound"); continue }
+                if e.key == "path" { c.sounds.path = path.clone() } else if e.key == "done_path" { c.sounds.done_path = path.clone() } else { c.sounds.request_path = path.clone() }
+            }
+            "agents" => c.read_agent_sounds(e.value)
+            _ => c.problems.push("config: jane does not know ui.sound.${e.key}")
+        }
+    }
+}
+
+priv fn Config.read_agent_sounds(mut c: Config, v: toml.Value) {
+    let .Table { entries } = v else { c.problems.push("config: ui.sound.agents must be a table"); return }
+    for e in entries {
+        let name = ""
+        for a in agents_with_sound() { if a.0 == e.key { name = a.1.clone() } }
+        if name == "" { c.problems.push("config: jane does not know ui.sound.agents.${e.key}"); continue }
+        let word = if e.value is .Str { v: text } { text.clone() } else { "" }
+        match word {
+            "off" => { if !c.sounds.silent.contains(name) { c.sounds.silent.push(name) } }
+            "on" | "default" => c.sounds.silent.retain { s => s != name }
+            _ => c.problems.push("config: ui.sound.agents.${e.key} must be default, on or off")
+        }
+    }
+}

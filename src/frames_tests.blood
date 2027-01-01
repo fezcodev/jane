@@ -118,12 +118,17 @@ priv fn Dice.act(mut d: Dice, mut a: App) -> str needs { Gh, Hooks, std.sys.Rand
         a.event(std.json.Value.parse(text) ?? std.json.Value.Null)
         return text
     }
-    let what = d.below(5)
+    let what = d.below(11)
     if what == 0 { a.host_event(.Focus { gained: d.below(2) == 0 }) }
     else if what == 1 { a.fail_with("something broke") }
     else if what == 2 { a.pack() }
     else if what == 3 { a.resized((30 + d.below(90)).to_u16(), (6 + d.below(30)).to_u16(), 0, 0) }
-    else { a.paste(b"some text") }
+    else if what == 4 { a.paste(b"some text") }
+    else if what == 5 { a.note("copied") }
+    else if what == 6 { a.note_gone() }
+    else if what == 7 { a.card(Card { title: "an agent waits", body: d.of(["", "in a tab"]), pane: "p3" }) }
+    else if what == 8 { a.card_gone() }
+    else { a.banner(.Config, if what == 9 { "a setting is unknown" } else { "" }) }
     "number $what"
 }
 
@@ -131,6 +136,7 @@ test "the kept screen is what a new one would be" (seed: u64) {
     provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
         let d = Dice.new(seed)
         let a = world(100, 24)
+        a.config.window_title = WindowTitle.read("{workspace} {tab} {pane} {terminal_title}")
         let (kept, lanes, cursor) = (terminal.new_grid(100, 24), Lanes {}, HostCursor {})
         let host = Vt.open(100, 24)
         host.feed(b"\x1b[?1049h")
@@ -141,6 +147,8 @@ test "the kept screen is what a new one would be" (seed: u64) {
         for step in 0..150 {
             for _n in 0..d.below(3) + 1 { log.push(d.act(mut a)) }
             if a.panes.len() < 2 { break }
+            // No program holds a synchronized update open for the whole test.
+            if step % 30 == 29 { for i in 0..a.panes.len() { a.output(i, b"\x1b[?2026l") } }
             if kept.cols != a.cols.to_u64() || kept.rows != a.rows.to_u64() {
                 terminal.resize(mut kept, a.cols.to_u64(), a.rows.to_u64())
                 host.resize(a.cols, a.rows, 9, 20)
@@ -157,8 +165,10 @@ test "the kept screen is what a new one would be" (seed: u64) {
             if drift != "" { std.test.fail_msg("seed $seed step $step: the host shows $drift${if moved.len() > 0 { " after ${std.text.from_utf8_lossy(moved).replace("\u{1b}", "^")}" } else { "" }}") }
             if a.held_until() > 0 { continue }
             let fresh = terminal.new_grid(a.cols.to_u64(), a.rows.to_u64())
+            let titled = a.titled.clone()
             let want = a.draw(mut fresh, mut lanes)
             let wrong = differ(kept, fresh)
+            if wrong == "" && a.titled != titled { wrong = "the window is called '$titled' instead of '${a.titled}'" }
             if wrong == "" && (cursor.shown != want.shown || cursor.x != want.x || cursor.y != want.y || cursor.shape != want.shape) { wrong = "the cursor is at ${cursor.x},${cursor.y} instead of ${want.x},${want.y}" }
             checked += 1
             if wrong != "" {

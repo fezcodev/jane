@@ -32,7 +32,7 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor 
 
 /// Whether new text in a pane changes nothing but that pane on the screen. What lies over the panes, or over
 /// part of them, must be drawn again after them, so it needs its line here.
-fn App.only_text(a: App) -> bool { a.mode == Mode.Terminal && a.error == "" && a.online && !a.covered() }
+fn App.only_text(a: App) -> bool { a.mode == Mode.Terminal && a.error == "" && a.online && !a.covered() && a.messages.areas.len() == 0 }
 
 /// Draws the panes with new text over the last frame, and nothing else. One that is in the middle of a
 /// synchronized update waits for its end.

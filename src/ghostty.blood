@@ -193,7 +193,7 @@ extern service Hooks {
 }
 
 /// What a terminal says back while it reads output.
-struct Effects { replies: Vec<u8> = [], bell: bool = false }
+struct Effects { replies: Vec<u8> = [], bells: u64 = 0 }
 
 @c_fn("jane_on_reply")
 fn on_reply(_t: u64, user: u64, data: [u8]) {
@@ -202,5 +202,5 @@ fn on_reply(_t: u64, user: u64, data: [u8]) {
 
 @c_fn("jane_on_bell")
 fn on_bell(_t: u64, user: u64) {
-    let _ = std.hot.try_with_box_mut<Effects, ()>(user) { mut e => { e.bell = true } }
+    let _ = std.hot.try_with_box_mut<Effects, ()>(user) { mut e => { e.bells += 1 } }
 }

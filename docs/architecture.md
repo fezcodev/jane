@@ -68,6 +68,14 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 - Ghostty does not always mark a changed row, for one after the scrollback was erased. So each drawing of a pane starts with a fresh render state, which costs about a microsecond, and never asks which rows changed.
 - The cells of a row come in Ghostty's own layout of bits (`cells.blood`), which a new version may change. `cells_tests.blood` compares every cell with what the slow calls say.
 
+## Telling the user
+
+- `messages.blood`: short messages on the screen. Everything that wants to say something uses it: `App.note`, `App.fail_with`, `App.busy`, `App.card`, `App.banner`.
+- `news.blood`: decides who is told about an agent, and how. A change of state waits for `ui.toast.delay_seconds` and must still hold then. A finished agent is news only while nobody has seen its last turn, and that mark (`herdr.seen`) is shared by all clients. After a break, jane compares what it knew with what `hc` says.
+- `said.blood`: finds the clipboard and notifications in the output of programs. While a pane loads its history, two streams carry the same output; `Twice` pairs them, so that everything counts once.
+- `sounds.blood`: computes the sounds. A shell plays them, and shows notifications, in the background, so that not even the job threads wait.
+- Of several janes on one machine and core only the one with a lock plays sounds and asks the system (`Wire.speaks`). It lets go when its connection breaks or it ends.
+
 ## Windows over the screen
 
 `overlays.blood` keeps a stack. The top one gets all keys and clicks, and escape takes it away.

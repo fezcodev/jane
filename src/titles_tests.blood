@@ -1,0 +1,52 @@
+namespace jane
+
+test "a title template" {
+    let t = WindowTitle.read("{{x}} {hostname}: { workspace }é")
+    assert t.why == ""
+    assert t.parts.len() == 5
+    assert t.parts[0] is .Text { text } && text == "{x} "
+    assert t.parts[4] is .Text { text } && text == "é"
+    assert WindowTitle.read("").parts.len() == 0
+    assert WindowTitle.read("{nope}").why == "has unknown token '{nope}'"
+    assert WindowTitle.read("a {tab").why == "has an unclosed '{'"
+    assert WindowTitle.read("a } b").why == "has an unmatched '}'"
+}
+
+test "the spinner in front of a title does not count" {
+    assert still("⠋ building") == "building"
+    assert still("✳ Claude") == "Claude"
+    assert still("⠋") == ""
+    assert still("plain") == "plain"
+    assert still("✳x") == "✳x"
+    assert still("") == ""
+}
+
+test "the window gets its title once" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        a.core = "a\u{1b}]0;b\u{7}c"
+        a.tell_title()
+        assert a.host_out.clone().into_str_lossy() == "\u{1b}]0;ac:\u{7}"
+        a.host_out.clear()
+        a.tell_title()
+        assert a.host_out.len() == 0
+        a.config.window_title = WindowTitle {}
+        a.core = "other"
+        a.tell_title()
+        assert a.host_out.len() == 0
+        a.free()
+    }
+}
+
+test "the host terminal changes between light and dark" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        a.host_event(.Background { light: true, rgb: .Some(0xeff1f5) })
+        assert a.light == .Some(true) && a.bg == "#eff1f5"
+        a.host_event(.Background { light: false, rgb: .None })
+        assert a.light == .Some(false)
+        a.host_event(.Background { light: true, rgb: .Some(0xffffff) })
+        assert a.light == .Some(false) && a.bg == "#ffffff"
+        a.free()
+    }
+}

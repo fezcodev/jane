@@ -31,6 +31,7 @@ struct Pane {
     load_serial: u64 = 0
     load_channel: u32 = 0
     load_owed: u64 = 0
+    twice: Twice = Twice {}
     queued: Vec<u8> = []
     synced_ns: u64 = 0
     alternate: bool = false
@@ -71,8 +72,12 @@ fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
         let channel = a.panes[i].channel
         a.frame(channel, if a.automatic { KIND_AUTOMATIC } else { KIND_DATA }, replies)
     }
-    if a.panes[i].vt.take_bell() { a.host_out.push(7) }
     a.loosen(i)
+    let said = a.panes[i].vt.take_said()
+    if said.len() > 0 {
+        let fresh = a.panes[i].twice.heard(said, a.panes[i].load_serial != 0, now())
+        a.pass_on(a.panes[i].address.clone(), fresh)
+    }
     if a.walled() { a.dirty = true }
     if a.panes[i].shown {
         a.soak(i)
@@ -120,7 +125,8 @@ fn App.load_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     a.panes[i].load_owed += data.len()
     a.panes[i].load.feed(data)
     let _ = a.panes[i].load.take_replies()
-    let _ = a.panes[i].load.take_bell()
+    let said = a.panes[i].load.take_said()
+    a.panes[i].twice.loaded(said)
     let n = data.len()
     let painted = std.bytes.find(data, 0, n, b"\x1b[?9001l") < n || std.bytes.find(data, 0, n, b"\x1b[?9001h") < n
     if !painted { return }
@@ -137,6 +143,8 @@ fn App.load_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     a.panes[i].load_channel = 0
     a.panes[i].load_serial = 0
     a.panes[i].load_owed = 0
+    let late = a.panes[i].twice.swap(now())
+    a.pass_on(a.panes[i].address.clone(), late)
     a.panes[i].led = 0
     a.panes[i].focus = 0
     a.stale = true
@@ -145,6 +153,7 @@ fn App.load_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
 
 fn App.drop_load(mut a: App, i: u64) needs { Gh } {
     a.panes[i].load.free()
+    a.panes[i].twice.reset()
     a.panes[i].load_channel = 0
     a.panes[i].load_serial = 0
     a.panes[i].load_owed = 0
@@ -182,6 +191,7 @@ fn App.attach(mut a: App, i: u64, again: bool) needs { Gh, Hooks } {
         a.panes[i].partial = false
         a.panes[i].load.become(move fresh)
         a.panes[i].load_serial = serial
+        a.panes[i].twice.reset()
     } else {
         a.drop_load(i)
         a.panes[i].vt.become(move fresh)
