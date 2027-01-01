@@ -1,0 +1,366 @@
+/// The machine where hc is, and those it links to. Each has a layout of its own, which this file reads and writes.
+///
+/// `App.doc` is what the rest of the program sees: the workspaces of all machines that are shown, one after the other,
+/// the one where hc is first. It changes only here. A change goes through `App.edit`, which makes it in the layout of
+/// the machine it is about, at once, and sends it from there.
+namespace jane
+
+const LAYOUT: str = "herdr-app"
+/// hc tells nothing about machines by itself.
+const MACHINES_NS: u64 = 2_500_000_000
+const LAYOUT_AGAIN_NS: u64 = 2_000_000_000
+
+/// The layout of a machine as hc has it, and the edits that hc has not taken yet.
+struct Slot {
+    ready: bool = false
+    base: str = ""
+    /// The same as this program would write it, to see whether there is something to write.
+    plain: str = ""
+    version: u64 = 0
+    doc: Doc = Doc {}
+    queue: Vec<Edit> = []
+    /// How many edits of the queue are on their way, and the layout they make.
+    sent: u64 = 0
+    sent_text: str = ""
+    reading: bool = false
+    stale: bool = true
+    known: u64 = 0
+    /// The request whose answer counts. An older one is from before the machine went away.
+    turn: u64 = 0
+    /// Nothing is asked before this.
+    again_ns: u64 = 0
+    tries: u64 = 0
+    /// Why this program cannot read the layout. Then it writes nothing either.
+    trouble: str = ""
+}
+
+/// `name` is empty for the machine where hc is.
+struct Machine {
+    name: str = ""
+    /// What hc says: connected, connecting, unreachable, needs_login, needs_update, ...
+    state: str = "connected"
+    why: str = ""
+    target: str = ""
+    via: bool = false
+    version: str = ""
+    slot: Slot = Slot {}
+}
+
+struct Machines {
+    /// The one where hc is, then the others by name. Those that hc calls temporary are left out.
+    list: Vec<Machine> = [Machine {}]
+    /// By name, those that the user does not want to see.
+    hidden: Vec<str> = []
+    /// The space that was shown last on each.
+    last: Map<str, str> = Map.new()
+    /// A machine without spaces that the user picked, for new work.
+    picked: Option<str> = .None
+    asked: bool = false
+    asked_ns: u64 = 0
+    turn: u64 = 0
+}
+
+fn Machine.is_up(m: Machine) -> bool { m.state == "connected" }
+
+/// Whether its layout is known, and nothing newer is on its way. Only then is something gone that it does not have.
+fn Machine.is_current(m: Machine) -> bool { m.is_up() && m.slot.ready && !m.slot.stale && !m.slot.reading && m.slot.trouble == "" }
+
+fn Slot.rebase(mut s: Slot, machine: str) {
+    let v = std.json.Value.parse(s.base) ?? std.json.Value.Null
+    s.trouble = trouble_in(v)
+    if s.trouble != "" { return }
+    let d = Doc.read(v, machine)
+    s.plain = d.write(machine)
+    for e in s.queue { d.apply(machine, e) }
+    s.doc = move d
+}
+
+/// Takes what was read. Returns whether that is news.
+fn Slot.read(mut s: Slot, machine: str, move base: str, version: u64) -> bool {
+    let news = !s.ready || version != s.version || s.trouble != ""
+    if news {
+        s.base = move base
+        s.version = version
+        s.rebase(machine)
+    }
+    s.ready = s.ready || s.trouble == ""
+    // A newer version can have been told about while this one was on its way.
+    s.stale = s.known > version
+    s.known = version
+    news
+}
+
+/// hc has the layout that was sent.
+fn Slot.took(mut s: Slot, machine: str, version: u64) {
+    s.queue.drop_front(std.num.min<u64>(s.sent, s.queue.len()))
+    s.sent = 0
+    s.tries = 0
+    s.base = std.mem.take(mut s.sent_text)
+    s.version = version
+    s.stale = s.known > version
+    s.known = version
+    s.rebase(machine)
+}
+
+/// The line is gone, and nobody knows whether hc took what was on its way. The edits stay, and reading tells.
+fn Slot.lost(mut s: Slot) {
+    s.sent = 0
+    s.reading = false
+    s.stale = true
+    s.known = 0
+    s.turn = 0
+    s.again_ns = 0
+}
+
+// ---- which machine ----
+
+fn App.machine_at(a: App, name: str) -> Option<u64> { a.machines.list.find_index { m => m.name == name } }
+
+/// A hidden machine stays hidden only while another one is shown.
+fn App.hides(a: App, name: str) -> bool { a.machines.hidden.contains(name) && a.machines.list.any({ m => !a.machines.hidden.contains(m.name) }) }
+
+/// What to call a machine.
+fn machine_label(name: str) -> str { if name == "" { "Local" } else { name.clone() } }
+
+/// The linked machine that hc's address of a terminal names, or empty.
+fn machine_of(address: str) -> str {
+    let at = address.find("/") catch { NotFound => return "" }
+    address[0..at].clone()
+}
+
+/// The machine whose layout has something, or would get it.
+fn App.home_of(a: App, id: str) -> str {
+    for s in a.doc.spaces { if s.id == id { return s.machine.clone() } }
+    if a.doc.place(id) is .Some(at) { return a.doc.spaces[at.0].machine.clone() }
+    for m in a.machines.list { if m.name != "" && bare(m.name, id) != id { return m.name.clone() } }
+    ""
+}
+
+fn App.edited(a: App, e: Edit) -> str {
+    if e is .Gone { term } {
+        let pane = a.doc.pane_of(term)
+        if pane != "" { return a.home_of(pane) }
+    }
+    a.home_of(e.about())
+}
+
+/// The machine of the shown space.
+fn App.active_machine(a: App) -> str {
+    if a.space != "" { return a.doc.spaces[a.space_at].machine.clone() }
+    for m in a.machines.list { if !a.hides(m.name) { return m.name.clone() } }
+    ""
+}
+
+/// The machine that gets new work.
+fn App.target_machine(a: App) -> str {
+    if a.machines.picked is .Some(name) && a.machine_at(name) is .Some(i) && a.machines.list[i].is_up() && !a.hides(name) { return name.clone() }
+    a.active_machine()
+}
+
+/// Goes to the space that was shown last on a machine. Without any, new work goes there.
+fn App.show_machine(mut a: App, name: str) {
+    let last = a.machines.last.get_cloned(name) ?? ""
+    let to = a.doc.spaces.find_index({ s => s.id == last && s.machine == name })
+    if to is .None { to = a.doc.spaces.find_index({ s => s.machine == name }) }
+    if to is .Some(i) { a.show_space(a.doc.spaces[i].id.clone()) } else if a.machine_at(name) is .Some(_) {
+        a.machines.picked = .Some(name.clone())
+        a.dirty = true
+    }
+}
+
+/// Whether what the layout of a machine lacks is really gone, and hc there can be asked.
+fn App.is_current(a: App, machine: str) -> bool { a.online && !a.hides(machine) && a.machine_at(machine) is .Some(i) && a.machines.list[i].is_current() }
+
+/// Whether a machine can be reached, as far as hc knows.
+fn App.is_up(a: App, machine: str) -> bool { a.online && a.machine_at(machine) is .Some(i) && a.machines.list[i].is_up() }
+
+/// A new id for something in the layout of a machine.
+fn App.fresh_on(a: App, machine: str, prefix: str) -> str needs { std.sys.Random } { qualified(machine, a.fresh(prefix)) }
+
+// ---- changing a layout ----
+
+/// Why the layout of a machine cannot change now, or nothing.
+fn App.refusal(a: App, machine: str) -> str {
+    if !a.online { return "no connection to hc" }
+    let .Some(i) = a.machine_at(machine) else { return "$machine is no machine of hc any more" }
+    let m = a.machines.list[i]
+    if !m.is_up() { return "$machine is not connected" }
+    if m.slot.trouble != "" { return "this jane cannot read the layout of ${machine_label(machine)}: ${m.slot.trouble}" }
+    if !m.slot.ready { return "the layout of ${machine_label(machine)} is still loading" }
+    ""
+}
+
+/// Changes the layout, on screen at once. Says so when it cannot.
+fn App.edit(mut a: App, move e: Edit) needs { Gh } {
+    let why = a.try_edit(move e)
+    if why != "" { a.fail_with(why) }
+}
+
+/// The same for what nobody asked for. Returns why it cannot, or nothing.
+fn App.try_edit(mut a: App, move e: Edit) -> str needs { Gh } {
+    let machine = a.edited(e)
+    let why = a.refusal(machine)
+    let .Some(i) = a.machine_at(machine) else { return why }
+    if why != "" { return why }
+    a.machines.list[i].slot.doc.apply(machine, e)
+    a.machines.list[i].slot.queue.push(move e)
+    a.gather()
+    ""
+}
+
+/// Puts the layouts of the shown machines together.
+fn App.gather(mut a: App) needs { Gh } {
+    let d = Doc {}
+    for m in a.machines.list {
+        if a.hides(m.name) { continue }
+        for s in m.slot.doc.spaces { d.spaces.push(s.clone()) }
+    }
+    a.doc = move d
+    a.laid_out()
+}
+
+/// Sends the next step of each layout's sync, one at a time for each machine.
+fn App.sync(mut a: App) {
+    if !a.online { return }
+    let at = now()
+    for i in 0..a.machines.list.len() {
+        let s = a.machines.list[i].slot
+        if s.reading || s.sent > 0 || (!s.stale && s.queue.len() == 0) || at < s.again_ns { continue }
+        if !a.machines.list[i].is_up() || a.hides(a.machines.list[i].name) { continue }
+        let name = a.machines.list[i].name.clone()
+        let there = if name == "" { "" } else { ",\"on\":${quote(name)}" }
+        if !s.stale {
+            if !s.ready || s.trouble != "" { continue }
+            let text = s.doc.write(name)
+            if text == s.plain {
+                a.machines.list[i].slot.queue.clear()
+                continue
+            }
+            a.machines.turn += 1
+            let turn = a.machines.turn
+            a.machines.list[i].slot.turn = turn
+            a.machines.list[i].slot.sent = a.machines.list[i].slot.queue.len()
+            a.machines.list[i].slot.sent_text = text.clone()
+            let version = a.machines.list[i].slot.version
+            a.ask("doc.set", "{\"name\":\"$LAYOUT\",\"value\":$text,\"version\":$version$there}", .DocSet { machine: name, turn })
+            continue
+        }
+        a.machines.turn += 1
+        let turn = a.machines.turn
+        a.machines.list[i].slot.turn = turn
+        a.machines.list[i].slot.stale = false
+        a.machines.list[i].slot.reading = true
+        a.ask("doc.get", "{\"name\":\"$LAYOUT\"$there}", .DocGet { machine: name, turn })
+    }
+}
+
+fn App.got_layout(mut a: App, machine: str, turn: u64, why: str, kind: str, r: std.json.Value) needs { Gh, std.sys.Random } {
+    let .Some(i) = a.machine_at(machine) else { return }
+    if a.machines.list[i].slot.turn != turn { return }
+    a.machines.list[i].slot.reading = false
+    if why != "" {
+        a.machines.list[i].slot.stale = true
+        a.machines.list[i].slot.again_ns = now() + LAYOUT_AGAIN_NS
+        if machine == "" && kind != "unavailable" { a.fail_with("cannot read the layout: $why") }
+        return
+    }
+    let first = !a.machines.list[i].slot.ready
+    let value = if r.get_view("value") is .Some(value) { value.encode() } else { "null" }
+    if !a.machines.list[i].slot.read(machine, move value, num_of(r, "version")) { return }
+    if a.machines.list[i].slot.trouble != "" { a.fail_with(a.refusal(machine)) }
+    a.gather()
+    if first && machine == "" && a.machines.list[i].slot.ready && a.doc.spaces.len() == 0 { a.new_space_on("", a.home_on(""), []) }
+}
+
+fn App.wrote_layout(mut a: App, machine: str, turn: u64, why: str, kind: str, r: std.json.Value) needs { Gh } {
+    let .Some(i) = a.machine_at(machine) else { return }
+    if a.machines.list[i].slot.turn != turn { return }
+    if why == "" {
+        a.machines.list[i].slot.took(machine, num_of(r, "version"))
+        a.gather()
+        return
+    }
+    // Somebody was faster, or hc gave no clear answer and may have taken it. Either way the newest layout tells, and
+    // the edits are made again on it.
+    a.machines.list[i].slot.sent = 0
+    a.machines.list[i].slot.stale = true
+    if kind == "conflict" { return }
+    a.machines.list[i].slot.again_ns = now() + LAYOUT_AGAIN_NS
+    if kind == "unavailable" { return }
+    a.machines.list[i].slot.tries += 1
+    a.fail_with("cannot save the layout: $why")
+    if a.machines.list[i].slot.tries < 3 { return }
+    a.machines.list[i].slot.tries = 0
+    a.machines.list[i].slot.queue.clear()
+    a.machines.list[i].slot.rebase(machine)
+    a.gather()
+}
+
+/// hc says that the layout of a machine has a new version.
+fn App.layout_moved(mut a: App, machine: str, version: u64) {
+    let .Some(i) = a.machine_at(machine) else { return }
+    let known = a.machines.list[i].slot.known
+    a.machines.list[i].slot.known = std.num.max<u64>(known, version)
+    if version != a.machines.list[i].slot.version { a.machines.list[i].slot.stale = true }
+}
+
+// ---- the list of machines ----
+
+fn App.ask_machines(mut a: App) {
+    if a.machines.asked { return }
+    a.machines.asked = true
+    a.machines.asked_ns = now()
+    a.ask("machine.list", "{}", .Machines)
+}
+
+/// Asks again from time to time.
+fn App.watch_machines(mut a: App) { if now() >= a.machines.asked_ns + MACHINES_NS { a.ask_machines() } }
+
+priv fn Machine.read(v: std.json.Value) -> Machine {
+    Machine {
+        name: text_of(v, "name"), state: text_of(v, "state"), why: text_of(v, "why"), target: text_of(v, "target"), via: flag_of(v, "via")
+        version: text_of(v, "version")
+    }
+}
+
+priv fn Machine.looks_like(m: Machine, o: Machine) -> bool {
+    m.state == o.state && m.why == o.why && m.target == o.target && m.via == o.via && m.version == o.version
+}
+
+fn App.got_machines(mut a: App, why: str, r: std.json.Value) needs { Gh } {
+    a.machines.asked = false
+    if why != "" { return }
+    let .Some(list) = r.get_view("machines") else { return }
+    let .List { items } = list else { return }
+    let fresh: Vec<Machine> = []
+    for i in 0..items.len() { if text_of(items[i], "name") != "" && !flag_of(items[i], "temporary") { fresh.push(Machine.read(items[i])) } }
+    a.take_machines(move fresh)
+}
+
+/// The machines that hc has now, without the one where it is.
+fn App.take_machines(mut a: App, move fresh: Vec<Machine>) needs { Gh } {
+    fresh.sort_by { (x: Machine, y: Machine) -> Ordering => x.name.cmp(y.name) }
+    let old = std.mem.take(mut a.machines.list)
+    let changed = old.len() != fresh.len() + 1
+    let back: Vec<str> = []
+    let next: Vec<Machine> = []
+    for m in fresh {
+        let n = m.clone()
+        if old.find_index({ o => o.name == m.name }) is .Some(i) {
+            if !old[i].looks_like(m) { changed = true }
+            n.slot = old[i].slot.clone()
+            if old[i].state != m.state {
+                // What was on its way may have been lost with the line.
+                n.slot.lost()
+                if m.is_up() { back.push(m.name.clone()) }
+            }
+        } else { changed = true }
+        next.push(move n)
+    }
+    let all: Vec<Machine> = [old[0].clone()]
+    for n in next { all.push(n.clone()) }
+    a.machines.list = move all
+    if !changed { return }
+    for p in mut a.panes { if p.link == Link.Ended && back.contains(machine_of(p.address)) { p.link = .Idle } }
+    a.gather()
+}

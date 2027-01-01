@@ -1,0 +1,108 @@
+"""Workspaces on machines that hc links to, each a second core on this host."""
+import os
+from bed import same
+
+
+def shells(t, name):
+    return [x for x in t.client(name).call("terminal.list")["terminals"] if x["state"] == "live"]
+
+
+def far_space(t, name="box", folder="/usr"):
+    """A workspace on the linked machine, made by another program there."""
+    c = t.client(name)
+    term = c.call("terminal.run", argv=["/bin/sh", "-c", "echo I am $0 in $PWD; exec cat", name], cwd=folder, keep=True, size={"cols": 80, "rows": 24})["address"]
+    c.change(lambda d: d["spaces"].append({"id": "sp1", "name": "far-work", "folder": folder, "tabs": [{"id": "tb1", "name": "", "root": {"id": "tb1", "type": "row", "children": [
+        {"id": "p1", "type": "block", "content": {"terminal": term}}]}}]}))
+    return c, term
+
+
+def test_workspaces_of_a_linked_machine_show_and_work(t):
+    t.link("box")
+    c, term = far_space(t)
+    t.ready()
+    t.see("far-work")
+    t.click(*t.find("far-work"))
+    t.see("I am box in /usr")
+    t.send("typed there\r")
+    t.see("typed there\n.*typed there")
+    # A new tab and a split belong to the machine of the workspace.
+    t.act("v")
+    t.until("a second terminal there", lambda: len(shells(t, "box")) == 2)
+    t.act("c")
+    t.until("a third terminal there", lambda: len(shells(t, "box")) == 3)
+    same(len(t.terminals()), 4)
+    t.until("the layout there", lambda: len(c.layout()[0]["spaces"][0]["tabs"]) == 2)
+    layout, _ = c.layout()
+    if "box/" in str(layout):
+        raise Exception(f"ids with the name of the machine in the layout: {layout}")
+    here, _ = t.client().layout()
+    same(len(here["spaces"]), 1)
+    # A new workspace too. Closing ends the terminals there.
+    t.act("N")
+    t.until("a second workspace there", lambda: len(c.layout()[0]["spaces"]) == 2)
+    t.act("D")
+    t.send("\r")
+    t.until("one workspace there", lambda: len(c.layout()[0]["spaces"]) == 1)
+    t.act("X")
+    t.until("one tab there", lambda: len(c.layout()[0]["spaces"][0]["tabs"]) == 1)
+    t.until("two terminals there", lambda: len(shells(t, "box")) == 2)
+
+
+def test_a_layout_with_an_id_twice_ends_nothing(t):
+    t.ready()
+    c = t.client()
+    other = c.call("terminal.run", argv=["sleep", "300"], keep=True)["address"]
+
+    def twin(d):
+        pane = d["spaces"][0]["tabs"][0]["root"]["children"][0]
+        d["spaces"].append({"id": "sp9", "name": "twin", "folder": "/", "tabs": [{"id": "tb9", "name": "", "root": {"id": "tb9", "type": "row", "children": [
+            {"id": pane["id"], "type": "block", "content": {"terminal": other}}]}}]})
+
+    c.change(twin)
+    t.see("twin")
+    t.act("x")
+    t.see("same id")
+    t.wait(0.5)
+    same(len([x for x in t.terminals() if x["state"] == "live"]), 2)
+    same(len(c.layout()[0]["spaces"]), 2)
+
+
+def test_a_layout_that_cannot_be_read_is_left_alone(t):
+    c = t.client()
+    strange = {"spaces": [{"id": "sp", "name": "", "folder": "/", "tabs": [{"id": "tb", "name": "", "root": {"id": "r", "type": "spiral", "children": []}}]}]}
+    c.call("doc.set", name="herdr-app", value=strange, version=0)
+    t.start()
+    t.see("spiral")
+    t.act("N")
+    t.wait(1)
+    same(c.layout(), (strange, 1))
+    same(t.terminals(), [])
+
+
+def test_a_linked_machine_goes_away_and_comes_back(t):
+    far = t.link("box")
+    far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    # The line ends, and hc cannot start a new one.
+    os.rename(far + "/bin", far + "/gone")
+    t.kill_line(far)
+    t.wait(4)
+    t.see("far-work")
+    t.see("I am box")
+    t.act("c")
+    t.see("box is not connected")
+    # Nothing else waits for it.
+    t.act("w")
+    t.send("\x1b[A\r")
+    t.see(r"ready>$")
+    t.send("echo ST''ILL\r")
+    t.see("STILL")
+    t.click(*t.find("far-work"))
+    os.rename(far + "/gone", far + "/bin")
+    t.wait(1)
+    t.until("hc links again", lambda: t.client().call("machine.list")["machines"][0]["state"] == "connected", 40)
+    t.wait(3)
+    t.send("back\r")
+    t.see("back\n.*back")

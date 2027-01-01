@@ -37,13 +37,14 @@ struct Telling {
 
 /// Call it after something about the agent changed, with its mood from before.
 fn App.agent_changed(mut a: App, address: str, before: Mood) {
+    if a.hides(machine_of(address)) { return }
     let .Some(i) = a.term_at(address) else { return }
     let after = a.terms[i].mood()
     if before == after { return }
     let attention = after == Mood.Blocked
     if !attention && !(before is .Working | .Blocked && after is .Idle | .Done) { return }
     if a.config.toasts.delivery == Delivery.Off && !a.config.sounds.enabled { return }
-    a.drop_cards(a.slot.doc.pane_of(address))
+    a.drop_cards(a.doc.pane_of(address))
     a.telling.news.retain { n => n.address != address || n.kind is .Words { .. } }
     let at = now()
     let delay = a.config.toasts.delay * 1_000_000_000
@@ -83,7 +84,7 @@ fn App.tell_news(mut a: App, mut w: Wire) needs { std.os.Libc } {
             continue
         }
         let .Some(k) = a.term_at(n.address) else { continue }
-        if a.slot.doc.pane_of(n.address) == "" {
+        if a.doc.pane_of(n.address) == "" {
             if a.terms[k].is_live() && a.terms[k].space != "" && at < n.since + a.config.toasts.delay * 1_000_000_000 + PANE_NS { a.telling.news.push(News { due: at + PANE_AGAIN_NS, ..n.clone() }) }
             continue
         }
@@ -111,25 +112,25 @@ fn App.still_news(a: App, c: Card) -> bool {
     if c.pane == "" { return true }
     if a.in_view(c.pane) { return false }
     if c.mood == Mood.None { return true }
-    a.terms.any({ t => t.mood() == c.mood && a.slot.doc.pane_of(t.address) == c.pane })
+    a.terms.any({ t => t.mood() == c.mood && a.doc.pane_of(t.address) == c.pane })
 }
 
 priv fn App.tell_agent(mut a: App, mut w: Wire, address: str, attention: bool) needs { std.os.Libc } {
-    let pane = a.slot.doc.pane_of(address)
-    let .Some(at) = a.slot.doc.place(pane) else { return }
+    let pane = a.doc.pane_of(address)
+    let .Some(at) = a.doc.place(pane) else { return }
     let .Some(k) = a.term_at(address) else { return }
     let agent = a.terms[k].agent()
     let quiet = a.host_focused && a.in_view(pane)
     if a.config.sounds.enabled && !a.telling.muted && !a.config.sounds.silent.contains(agent) && (attention || !quiet) { a.sound(mut w, attention) }
     let name = if agent == "" { "agent" } else { agent }
     let place = "${a.space_name(at.0)} · ${at.0 + 1}"
-    if a.slot.doc.spaces[at.0].tabs.len() > 1 { place.push(" · ${a.tab_name(at.0, at.1)}") }
+    if a.doc.spaces[at.0].tabs.len() > 1 { place.push(" · ${a.tab_name(at.0, at.1)}") }
     a.tell(mut w, address, Card { title: if attention { "$name needs attention" } else { "$name finished" }, body: place, dot: if attention { .Red } else { .Blue }, seconds: if attention { 8 } else { 5 }, mood: if attention { .Blocked } else { .Done } })
 }
 
 /// Gives it out, unless the user looks at it.
 priv fn App.tell(mut a: App, mut w: Wire, address: str, move c: Card) needs { std.os.Libc } {
-    let pane = a.slot.doc.pane_of(address)
+    let pane = a.doc.pane_of(address)
     let seen = a.in_view(pane)
     let quiet = seen && a.host_focused
     match a.config.toasts.delivery {

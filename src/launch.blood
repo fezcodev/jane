@@ -1,77 +1,98 @@
 /// New terminals, and the end of old ones.
 namespace jane
 
-enum Plan { Space { folder: str, kill: Vec<str> }, Tab, Split { target: str, column: bool } }
+enum Plan { Space { folder: str, kill: Vec<str> }, Tab { after: str }, Split { target: str, column: bool } }
 
 struct Launch { space: str, tab: str, pane: str, plan: Plan }
 
-fn App.launch(mut a: App, folder: str, move what: Launch) {
+/// Starts a shell on the machine that `what.space` is on, or will be.
+fn App.launch(mut a: App, machine: str, folder: str, move what: Launch) {
     let s = a.regions.surface
-    let labels = "{\"herdr.space\":${quote(what.space)},\"herdr.tab\":${quote(what.tab)},\"herdr.seen\":\"0\"}"
+    let labels = "{\"herdr.space\":${quote(bare(machine, what.space))},\"herdr.tab\":${quote(bare(machine, what.tab))},\"herdr.seen\":\"0\"}"
     let cwd = if folder == "" { "" } else { ",\"cwd\":${quote(folder)}" }
-    let params = "{\"size\":{\"cols\":${std.num.max<u16>(s.w, 3) - 1},\"rows\":${std.num.max<u16>(s.h, 1)}},\"display\":${a.display()},\"labels\":$labels,\"keep\":true$cwd}"
+    let there = if machine == "" { "" } else { ",\"on\":${quote(machine)}" }
+    let params = "{\"size\":{\"cols\":${std.num.max<u16>(s.w, 3) - 1},\"rows\":${std.num.max<u16>(s.h, 1)}},\"display\":${a.display()},\"labels\":$labels,\"keep\":true$cwd$there}"
+    a.launching.push(what.tab.clone())
     a.ask("terminal.run", params, .Run { launch: move what })
 }
 
 fn App.launched(mut a: App, l: Launch, r: std.json.Value) needs { Gh, std.sys.Random } {
-    let term = text_of(r, "address")
+    let machine = a.home_of(l.space)
+    let term = qualified(machine, bare(machine, text_of(r, "address")))
     if term == "" { return }
-    let (space, tab, pane) = (l.space.clone(), l.tab.clone(), l.pane.clone())
+    let (space, tab, pane, started) = (l.space.clone(), l.tab.clone(), l.pane.clone(), term.clone())
     match l.plan {
         .Space { folder, kill } => {
             a.edit(.NewSpace { space, folder: folder.clone(), tab, pane, term })
             for k in kill { a.kill(k) }
         }
-        .Tab => a.edit(.NewTab { space, tab, pane, term, after: a.tab() })
+        .Tab { after } => a.edit(.NewTab { space, tab, pane, term, after: after.clone() })
         .Split { target, column } => {
-            let wrap = a.fresh("s")
+            let wrap = a.fresh_on(machine, "s")
             a.edit(.Split { target: target.clone(), column, pane, term, wrap })
         }
     }
     a.mode = .Terminal
-    a.show_pane(l.pane)
+    if a.doc.place(l.pane) is .Some(_) { a.show_pane(l.pane) } else { a.kill(started) }
 }
 
-/// The folder a new terminal starts in: the one the focused program is in, then the space's.
-fn App.new_folder(a: App) -> str {
-    if a.term_at(a.focused()) is .Some(i) && a.terms[i].live_cwd != "" { return a.terms[i].live_cwd.clone() }
-    if a.slot.doc.space_index(a.space) is .Some(s) && a.slot.doc.spaces[s].folder != "" { return a.slot.doc.spaces[s].folder.clone() }
-    a.home.clone()
+/// The folder a new terminal on a machine starts in: the one the focused program is in, then the space's. Without one
+/// hc takes the home folder there.
+fn App.new_folder(a: App, machine: str) -> str {
+    if a.active_machine() == machine {
+        if a.term_at(a.focused()) is .Some(i) && a.terms[i].live_cwd != "" { return a.terms[i].live_cwd.clone() }
+        if a.doc.space_index(a.space) is .Some(s) && a.doc.spaces[s].folder != "" { return a.doc.spaces[s].folder.clone() }
+    }
+    a.home_on(machine)
 }
 
-fn App.new_space(mut a: App, folder: str, move kill: Vec<str>) needs { std.sys.Random } {
-    let l = Launch { space: a.fresh("sp"), tab: a.fresh("tb"), pane: a.fresh("p"), plan: .Space { folder: folder.clone(), kill: move kill } }
-    a.launch(folder, move l)
+/// The home folder on a machine, or empty when only hc there knows it.
+fn App.home_on(a: App, machine: str) -> str { if machine == "" { a.home.clone() } else { "" } }
+
+/// Opens a space in a folder of a machine, and ends `kill` once it is there.
+fn App.new_space_on(mut a: App, machine: str, folder: str, move kill: Vec<str>) needs { std.sys.Random } {
+    let why = a.refusal(machine)
+    if why != "" { a.fail_with(why); return }
+    let l = Launch { space: a.fresh_on(machine, "sp"), tab: a.fresh_on(machine, "tb"), pane: a.fresh_on(machine, "p"), plan: .Space { folder: folder.clone(), kill: move kill } }
+    a.launch(machine, folder, move l)
+}
+
+fn App.new_space(mut a: App) needs { std.sys.Random } {
+    let machine = a.target_machine()
+    a.new_space_on(machine, a.new_folder(machine), [])
 }
 
 fn App.new_tab(mut a: App) needs { std.sys.Random } {
-    if a.space == "" { a.new_space(a.home.clone(), []); return }
-    let l = Launch { space: a.space.clone(), tab: a.fresh("tb"), pane: a.fresh("p"), plan: .Tab }
-    a.launch(a.new_folder(), move l)
+    let machine = a.target_machine()
+    if a.space == "" || machine != a.active_machine() { a.new_space(); return }
+    let why = a.refusal(machine)
+    if why != "" { a.fail_with(why); return }
+    let l = Launch { space: a.space.clone(), tab: a.fresh_on(machine, "tb"), pane: a.fresh_on(machine, "p"), plan: .Tab { after: a.tab() } }
+    a.launch(machine, a.new_folder(machine), move l)
 }
 
 fn App.split(mut a: App, column: bool) needs { std.sys.Random } {
     let target = a.pane()
-    if target == "" { a.new_space(a.home.clone(), []); return }
-    let l = Launch { space: a.space.clone(), tab: a.tab(), pane: a.fresh("p"), plan: .Split { target, column } }
-    a.launch(a.new_folder(), move l)
+    if target == "" || a.space == "" { a.new_space(); return }
+    let machine = a.active_machine()
+    let why = a.refusal(machine)
+    if why != "" { a.fail_with(why); return }
+    let l = Launch { space: a.space.clone(), tab: a.tab(), pane: a.fresh_on(machine, "p"), plan: .Split { target, column } }
+    a.launch(machine, a.new_folder(machine), move l)
 }
 
-/// Takes terminals out of the layout and ends them. The last space makes room for a new one.
-fn App.close(mut a: App, move e: Edit, terms: Vec<str>) needs { Gh, std.sys.Random } {
-    let after = a.slot.doc.clone()
-    after.apply(e)
-    let last = after.spaces.len() == 0
+/// Closes a pane, a tab or a space, and ends the terminals that no pane shows after it. The last space makes room for
+/// a new one.
+fn App.close(mut a: App, move e: Edit) needs { Gh, std.sys.Random } {
+    let machine = a.edited(e)
+    let why = a.refusal(machine)
+    if why == "" { why = a.doc.keeps(e) }
+    if why != "" { a.fail_with(why); return }
+    let before = a.doc.terms()
     a.edit(move e)
-    for t in terms { a.kill(t) }
-    if last { a.new_space(a.home.clone(), []) }
-}
-
-fn App.close_space(mut a: App, space: str) needs { Gh, std.sys.Random } {
-    let .Some(i) = a.slot.doc.space_index(space) else { return }
-    let terms: Vec<str> = []
-    for t in a.slot.doc.spaces[i].tabs { for x in terms_in(t.root) { terms.push(x.clone()) } }
-    a.close(.CloseSpace { space: space.clone() }, terms)
+    let after = a.doc.terms()
+    for t in before { if !after.contains(t) && !a.killing.contains(t) { a.kill(t) } }
+    if a.doc.spaces.len() == 0 { a.new_space_on(machine, a.home_on(machine), []) }
 }
 
 fn terms_in(n: Node) -> Vec<str> {

@@ -24,7 +24,7 @@ fn App.draw_rename(mut a: App, mut g: terminal.Grid, what: Naming, text: str) ->
 }
 
 fn App.confirm_key(mut a: App, space: str, name: str, p: Press) needs { Gh, std.sys.Random } {
-    if p.code == terminal.KEY_ENTER || p.code == 'y' { a.close_space(space) } else if p.code != 'n' && p.code != 'q' { a.open(.Confirm { space: space.clone(), name: name.clone() }) }
+    if p.code == terminal.KEY_ENTER || p.code == 'y' { a.close(.CloseSpace { space: space.clone() }) } else if p.code != 'n' && p.code != 'q' { a.open(.Confirm { space: space.clone(), name: name.clone() }) }
 }
 
 fn App.draw_confirm(mut a: App, mut g: terminal.Grid, name: str) -> HostCursor {

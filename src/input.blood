@@ -96,10 +96,10 @@ fn App.paste(mut a: App, text: [u8]) needs { Gh, std.sys.Random } {
 
 fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
     a.dirty = true
-    let n = a.slot.doc.spaces.len()
-    let at = a.slot.doc.space_index(a.nav) ?? 0
-    if n > 0 && (p.code == terminal.KEY_DOWN || p.code == 'j') { a.nav = a.slot.doc.spaces[(at + 1) % n].id.clone(); return }
-    if n > 0 && (p.code == terminal.KEY_UP || p.code == 'k') { a.nav = a.slot.doc.spaces[(at + n - 1) % n].id.clone(); return }
+    let n = a.doc.spaces.len()
+    let at = a.doc.space_index(a.nav) ?? 0
+    if n > 0 && (p.code == terminal.KEY_DOWN || p.code == 'j') { a.nav = a.doc.spaces[(at + 1) % n].id.clone(); return }
+    if n > 0 && (p.code == terminal.KEY_UP || p.code == 'k') { a.nav = a.doc.spaces[(at + n - 1) % n].id.clone(); return }
     if p.code == terminal.KEY_TAB { a.step_pane(if (p.mods & 1) != 0 { -1 } else { 1 }); return }
     a.mode = .Terminal
     if p.code == terminal.KEY_ENTER && n > 0 { a.show_space(a.nav.clone()); return }
