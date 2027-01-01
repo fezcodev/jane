@@ -42,6 +42,10 @@ release_tools() {
       CC="$BLOOD_CC" AR=ar RANLIB=ranlib ./configure --disable-shared --prefix="$tmp/static/usr" \
         --libdir="$tmp/static/usr/lib/$arch-linux-musl" --includedir="$tmp/static/usr/include/$arch-linux-musl" &&
       make -j"$(nproc)" install) >"$tmp/musl.log" 2>&1 || { tail -30 "$tmp/musl.log" >&2; die "musl did not build"; }
+    # Clang does not look into the folder of GCC on Ubuntu for arm64 when it links with musl.
+    for file in crtbeginT.o crtend.o libgcc.a libgcc_eh.a; do
+      cp "$(gcc -print-file-name=$file)" "$tmp/static/usr/lib/$arch-linux-musl/"
+    done
     build_vt "$arch-linux-musl" "$tmp/vt"
     cp "$tmp/vt/lib/libghostty-vt.a" "$tmp/static/"
     mv "$tmp/static" "$static"
