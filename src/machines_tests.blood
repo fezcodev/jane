@@ -52,3 +52,32 @@ test "an unreadable layout leaves the last one on screen" {
     let _ = s.read("", ONE.clone(), 3)
     assert s.trouble == ""
 }
+
+test "an older hc on a machine is told" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        a.machines.here = plain_version("hc 0.1.23")
+        assert a.is_outdated(Machine { name: "box", version: "0.1.9" })
+        assert !a.is_outdated(Machine { name: "box", version: "0.1.23" }) && !a.is_outdated(Machine { name: "box", version: "0.2.0" })
+        assert !a.is_outdated(Machine { name: "box", state: "unreachable" }) && a.is_outdated(Machine { name: "box", state: "needs_update" })
+        assert !a.is_outdated(Machine { version: "0.1.9" })
+        a.keys.free()
+    }
+}
+
+test "what is on the screen stays when its machine gets another name" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        let base = "{\"spaces\":[{\"id\":\"s\",\"name\":\"\",\"folder\":\"/\",\"tabs\":[{\"id\":\"t\",\"name\":\"\",\"root\":{\"id\":\"p\",\"type\":\"block\",\"content\":{\"terminal\":\"t1\"}}}]}]}"
+        a.take_machines([Machine { name: "box", id: "42" }, Machine { name: "other", id: "43" }])
+        let _ = a.machines.list[0].slot.read("", base.clone(), 1)
+        let _ = a.machines.list[1].slot.read("box", base.clone(), 1)
+        a.gather()
+        a.show_space("box/s")
+        a.machines.hidden = ["other"]
+        a.take_machines([Machine { name: "crate", id: "42" }, Machine { name: "another", id: "43" }])
+        assert a.space == "crate/s" && a.tab() == "crate/t" && a.pane() == "crate/p" && a.active_machine() == "crate"
+        assert a.machines.hidden == ["another"] && a.prefs.hidden_machines == [.Some("another")]
+        a.free()
+    }
+}

@@ -27,7 +27,7 @@ struct Edges { left: bool = false, top: bool = false, right: bool = false, botto
 const ALL_EDGES: Edges = Edges { left: true, top: true, right: true, bottom: true }
 
 /// One pane on the screen. `gutter` is the column for the scrollbar, in `inner` but not in `content`.
-struct Tile { id: str, term: str, title: str, rect: Box4, inner: Box4, content: Box4, gutter: bool, edges: Edges }
+struct Tile { id: str, term: str, block: str, title: str, rect: Box4, inner: Box4, content: Box4, gutter: bool, edges: Edges }
 
 /// The line between two neighbours, which the mouse can drag at `hit`. The second one begins at `pos`, and `area` is
 /// what both share with the others in their row.
@@ -85,16 +85,16 @@ fn tile(f: Framed, rect: Box4, edges: Edges, plain: bool, c: Chrome) -> Tile {
     let inner = Box4 { x: std.num.min<u16>(rect.x + left, rect.right()), y: std.num.min<u16>(rect.y + top, rect.bottom()), w: less(rect.w, left + right), h: less(rect.h, top + bottom) }
     let gutter = c.scrollbars && !plain && inner.w > 4
     let content = if gutter { Box4 { w: inner.w - 1, ..inner } } else { inner }
-    Tile { id: f.id.clone(), term: f.term.clone(), title: f.title.clone(), rect, inner, content, gutter, edges }
+    Tile { id: f.id.clone(), term: f.term.clone(), block: f.block.clone(), title: f.title.clone(), rect, inner, content, gutter, edges }
 }
 
 /// A pane and its place, before its lines are known.
-struct Framed { id: str, term: str, title: str, rect: Box4 }
+struct Framed { id: str, term: str, block: str = "", title: str, rect: Box4 }
 
 fn place(n: Node, area: Box4, mut frames: Vec<Framed>, mut seams: Vec<Seam>) {
     if n.hidden { return }
     match n.shape {
-        .Block => frames.push(Framed { id: n.id.clone(), term: n.term.clone(), title: n.title.clone(), rect: area })
+        .Block => frames.push(Framed { id: n.id.clone(), term: n.term.clone(), block: n.block.clone(), title: n.title.clone(), rect: area })
         .Stack => { if n.shown_child() is .Some(i) { place(n.kids[i], area, mut frames, mut seams) } }
         .Row | .Column => {
             let column = n.shape == Shape.Column

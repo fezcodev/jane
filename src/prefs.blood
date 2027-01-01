@@ -35,6 +35,7 @@ fn App.remembered(mut a: App) needs { std.sys.Fs } {
     a.side.split = p.sidebar_section_split ?? 0.5
     a.side.sort = match p.agent_panel_sort ?? "" { "priority" => .Some(.Priority), "spaces" => .Some(.Spaces), _ => .None }
     a.side.folded = p.collapsed_groups.clone()
+    a.machines.hidden = p.hidden_machines.map { m => m.clone() ?? "" }
     a.left = kept<View>(a.files.view)
 }
 

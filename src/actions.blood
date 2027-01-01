@@ -8,9 +8,7 @@ enum Act {
     SplitRight, SplitDown, ClosePane, RenamePane, Zoom, CopyMode, FocusLeft, FocusDown, FocusUp, FocusRight
     SwapLeft, SwapDown, SwapUp, SwapRight, CycleNext, CyclePrevious, LastPane, ResizeMode, Sidebar, OpenCard
     SpaceNumber { n: u64 }, AgentNumber { n: u64 }, ResizeLeft, ResizeDown, ResizeUp, ResizeRight, NavUp, NavDown, Command { n: u64 }, ReloadConfig
-    Settings, EditScrollback, ClearPane, MoveTabPrevious, MoveTabNext
-    // Not built yet.
-    Machines, NewWorktree, OpenWorktree, RemoveWorktree
+    Settings, EditScrollback, ClearPane, MoveTabPrevious, MoveTabNext, Machines, NewWorktree, OpenWorktree, RemoveWorktree
 }
 
 fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
@@ -86,6 +84,9 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .NavUp => a.step_nav(-1)
         .NavDown => a.step_nav(1)
         .ReloadConfig => a.chore(.Reload)
-        .Machines | .NewWorktree | .OpenWorktree | .RemoveWorktree => a.fail_with("jane cannot do this yet")
+        .Machines => a.open_manager(a.target_machine(), "", "")
+        .NewWorktree => a.open_trees(.New, a.space)
+        .OpenWorktree => a.open_trees(.Open, a.space)
+        .RemoveWorktree => a.open_trees(.Remove, a.space)
     }
 }

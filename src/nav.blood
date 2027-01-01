@@ -139,8 +139,10 @@ fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
                 _ => true
             }
             if !there { return }
+            let on = if a.nav is .Some(.Space { id }) { id.clone() } else { a.space.clone() }
             a.leave_navigate()
-            a.run(act)
+            // These are about the workspace that the keys are on.
+            match act { .NewWorktree => a.open_trees(.New, on), .OpenWorktree => a.open_trees(.Open, on), .RemoveWorktree => a.open_trees(.Remove, on), _ => a.run(act) }
         }
     }
     a.dirty = true

@@ -14,7 +14,13 @@ enum Ask {
     Events
     DocGet { machine: str, turn: u64 }
     DocSet { machine: str, turn: u64 }
-    Machines
+    Machines { turn: u64 }
+    /// Something that the window for machines asked for.
+    Managed { task: MachineTask, name: str, to: str }
+    /// What git does for a window about worktrees.
+    Trees { id: u64, step: TreeStep }
+    /// What is in the folder of a block.
+    Listing { machine: str, folder: str }
     Git { machine: str, folders: Vec<str>, slow: bool }
     Attach { address: str, serial: u64 }
     Run { launch: Launch }
@@ -68,6 +74,9 @@ fn App.lost(mut a: App) needs { Gh } {
     a.killing.clear()
     a.event_text.clear()
     a.popup_lost()
+    a.trees_lost()
+    a.manager_lost()
+    a.listings_lost()
     a.machines.asked = false
     a.launching.clear()
     a.forget_status()
@@ -91,6 +100,7 @@ fn App.greeted(mut a: App, line: [u8]) -> str {
         a.core = text_of(core, "name")
         a.core_id = text_of(core, "id")
     }
+    a.machines.here = plain_version(text_of(r, "version"))
     if r.get_view("features") is .Some(f) && f is .List { items } {
         for i in 0..items.len() {
             let .Some(s) = items[i].as_str_view() else { continue }
@@ -218,7 +228,10 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
         .DocGet { machine, turn } => a.got_layout(machine, turn, why, kind, r)
         .DocSet { machine, turn } => a.wrote_layout(machine, turn, why, kind, r)
         .Git { machine, folders, slow } => a.got_git(machine, folders, slow, r)
-        .Machines => a.got_machines(why, r)
+        .Machines { turn } => a.got_machines(turn, why, r)
+        .Managed { task, name, to } => a.machine_managed(task, name, to, r, why)
+        .Trees { id, step } => a.trees_answered(id, step, r, why)
+        .Listing { machine, folder } => a.listed(machine, folder, r, why)
         .Status { entry, line } => a.got_status(entry, line, why, r)
         .Attach { address, serial } => a.attached(address, serial, why, num_of(r, "channel").to_u32())
         .Run { launch } => a.launched(launch, why, r)

@@ -16,6 +16,8 @@ struct Node {
     kids: Vec<Node> = []
     /// The address of the terminal in a block. Empty for other content.
     term: str = ""
+    /// The mod of the Herdr app that draws a block without a terminal, such as `files`.
+    block: str = ""
     /// 0 when the node has no weight of its own.
     weight: f64 = 0.0
     active: str = ""
@@ -146,6 +148,7 @@ fn Node.read(v: std.json.Value, machine: str) -> Node {
     let plain = false
     if v.get_view("content") is .Some(content) {
         n.term = qualified(machine, text_of(content, "terminal"))
+        n.block = text_of(content, "mod")
         plain = n.term != "" && content.len() == 1
     }
     let weighted = false

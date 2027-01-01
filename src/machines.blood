@@ -37,6 +37,8 @@ struct Slot {
 /// `name` is empty for the machine where hc is.
 struct Machine {
     name: str = ""
+    /// hc's name for the core there, which stays when the machine gets another name.
+    id: str = ""
     /// What hc says: connected, connecting, unreachable, needs_login, needs_update, ...
     state: str = "connected"
     why: str = ""
@@ -49,7 +51,11 @@ struct Machine {
 struct Machines {
     /// The one where hc is, then the others by name. Those that hc calls temporary are left out.
     list: Vec<Machine> = [Machine {}]
-    /// By name, those that the user does not want to see.
+    /// Those, which only the window for machines shows.
+    temporary: Vec<Machine> = []
+    /// The version of the hc here.
+    here: str = ""
+    /// By name, those that the user does not want to see. `App.prefs` keeps them.
     hidden: Vec<str> = []
     /// The space that was shown last on each.
     last: Map<str, str> = Map.new()
@@ -57,6 +63,8 @@ struct Machines {
     picked: Option<str> = .None
     asked: bool = false
     asked_ns: u64 = 0
+    /// Counts the questions for the list. Only the answer to the last one counts.
+    asks: u64 = 0
     turn: u64 = 0
 }
 
@@ -355,11 +363,19 @@ fn App.line_lost(mut a: App, name: str) {
     a.dirty = true
 }
 
+/// A remote hc is used alone, without the machines that it links to.
 fn App.ask_machines(mut a: App) {
-    if a.machines.asked { return }
+    if a.machines.asked || a.away.remote { return }
     a.machines.asked = true
     a.machines.asked_ns = now()
-    a.ask("machine.list", "{}", .Machines)
+    a.machines.asks += 1
+    a.ask("machine.list", "{}", .Machines { turn: a.machines.asks })
+}
+
+/// The same after a change, which an answer on its way may not know of.
+fn App.ask_machines_anew(mut a: App) {
+    a.machines.asked = false
+    a.ask_machines()
 }
 
 /// Asks again from time to time.
@@ -367,8 +383,8 @@ fn App.watch_machines(mut a: App) { if now() >= a.machines.asked_ns + MACHINES_N
 
 priv fn Machine.read(v: std.json.Value) -> Machine {
     Machine {
-        name: text_of(v, "name"), state: text_of(v, "state"), why: text_of(v, "why"), target: text_of(v, "target"), via: flag_of(v, "via")
-        version: text_of(v, "version")
+        name: text_of(v, "name"), id: text_of(v, "id"), state: text_of(v, "state"), why: text_of(v, "why"), target: text_of(v, "target"), via: flag_of(v, "via")
+        version: plain_version(text_of(v, "version"))
     }
 }
 
@@ -376,19 +392,29 @@ priv fn Machine.looks_like(m: Machine, o: Machine) -> bool {
     m.state == o.state && m.why == o.why && m.target == o.target && m.via == o.via && m.version == o.version
 }
 
-fn App.got_machines(mut a: App, why: str, r: std.json.Value) needs { Gh } {
+fn App.got_machines(mut a: App, turn: u64, why: str, r: std.json.Value) needs { Gh } {
+    if turn != a.machines.asks { return }
     a.machines.asked = false
     if why != "" { return }
     let .Some(list) = r.get_view("machines") else { return }
     let .List { items } = list else { return }
     let fresh: Vec<Machine> = []
-    for i in 0..items.len() { if text_of(items[i], "name") != "" && !flag_of(items[i], "temporary") { fresh.push(Machine.read(items[i])) } }
+    a.machines.temporary.clear()
+    for i in 0..items.len() {
+        if text_of(items[i], "name") == "" { continue }
+        if flag_of(items[i], "temporary") { a.machines.temporary.push(Machine.read(items[i])) } else { fresh.push(Machine.read(items[i])) }
+    }
+    if a.has_manager() { a.dirty = true }
     a.take_machines(move fresh)
 }
 
 /// The machines that hc has now, without the one where it is.
 fn App.take_machines(mut a: App, move fresh: Vec<Machine>) needs { Gh } {
     fresh.sort_by { (x: Machine, y: Machine) -> Ordering => x.name.cmp(y.name) }
+    for f in fresh {
+        if f.id == "" || a.machine_at(f.name) is .Some(_) { continue }
+        for m in a.machines.list.clone() { if m.id == f.id && !fresh.any({ x => x.name == m.name }) { a.machine_renamed(m.name, f.name) } }
+    }
     let old = std.mem.take(mut a.machines.list)
     let changed = old.len() != fresh.len() + 1
     let back: Vec<str> = []
@@ -412,4 +438,75 @@ fn App.take_machines(mut a: App, move fresh: Vec<Machine>) needs { Gh } {
     if !changed { return }
     for p in mut a.panes { if p.link == Link.Ended && back.contains(machine_of(p.address)) { p.link = .Idle } }
     a.gather()
+}
+
+/// An id with the name that its machine has now.
+priv fn moved_id(from: str, to: str, id: str) -> str {
+    let own = bare(from, id)
+    if own == id { id.clone() } else { qualified(to, own) }
+}
+
+/// hc calls a machine by another name now. What is on the screen stays there. Edits that hc has not taken name their
+/// panes the old way and are lost, which takes a change in the same moment.
+fn App.machine_renamed(mut a: App, from: str, to: str) needs { Gh } {
+    let .Some(i) = a.machine_at(from) else { return }
+    a.machines.list[i].name = to.clone()
+    a.machines.list[i].slot.queue.clear()
+    a.machines.list[i].slot.lost()
+    if a.machines.list[i].slot.ready { a.machines.list[i].slot.rebase(to) }
+    a.space = moved_id(from, to, a.space)
+    a.last_pane = moved_id(from, to, a.last_pane)
+    a.zoomed = a.zoomed.map { z => moved_id(from, to, z) }
+    a.zoomed_for = a.zoomed_for.map { z => (moved_id(from, to, z.0), moved_id(from, to, z.1)) }
+    let (tabs, focus): (Map<str, str>, Map<str, str>) = (Map.new(), Map.new())
+    for e in a.tabs.entries() { tabs.insert(moved_id(from, to, e.0), moved_id(from, to, e.1)) }
+    for e in a.focus.entries() { focus.insert(moved_id(from, to, e.0), moved_id(from, to, e.1)) }
+    a.tabs = move tabs
+    a.focus = move focus
+    if a.machines.last.remove(from) is .Some(id) { a.machines.last.insert(to.clone(), moved_id(from, to, id)) }
+    if a.machines.picked is .Some(name) && name == from { a.machines.picked = .Some(to.clone()) }
+    if a.side.folded_machines.contains(from) { a.side.folded_machines.push(to.clone()) }
+    a.side.folded = a.side.folded.map { g => if g.starts_with("$from:") { "$to:${g[from.len() + 1..g.len()]}" } else { g.clone() } }
+    if a.machines.hidden.contains(from) {
+        a.machines.hidden.push(to.clone())
+        a.set_hidden(from, false)
+    }
+    a.gather()
+}
+
+// ---- hidden machines ----
+
+/// Hides a machine or shows it again, also after a restart.
+fn App.set_hidden(mut a: App, name: str, hide: bool) needs { Gh } {
+    a.machines.hidden.retain { h => h != name }
+    if hide { a.machines.hidden.push(name.clone()) }
+    a.machines.hidden.sort()
+    a.prefs.hidden_machines = a.machines.hidden.map { h => if h == "" { Option<str>.None } else { .Some(h.clone()) } }
+    a.save_prefs()
+    a.gather()
+}
+
+// ---- versions ----
+
+fn plain_version(text: str) -> str { if text.starts_with("hc ") { text[3..text.len()].clone() } else { text.clone() } }
+
+priv fn version_parts(v: str) -> [u64; 3] {
+    let out: [u64; 3] = [0; 3]
+    let i: u64 = 0
+    let plain = v[0..v.find("-") ?? v.len()].clone()
+    for p in plain.split(".") {
+        if i < 3 { out[i] = p.parse_u64() ?? 0 }
+        i += 1
+    }
+    out
+}
+
+/// Whether `hc machine update` would bring the hc of a machine forward.
+fn App.is_outdated(a: App, m: Machine) -> bool {
+    if m.name == "" { return false }
+    if m.state == "needs_update" { return true }
+    if m.version == "" || a.machines.here == "" { return false }
+    let (there, here) = (version_parts(m.version), version_parts(a.machines.here))
+    for i in 0..3 { if there[i] != here[i] { return there[i] < here[i] } }
+    false
 }

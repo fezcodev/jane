@@ -8,6 +8,7 @@ enum Naming {
     Pane { id: str }
     NewTab { space: str, suggested: str }
     NewSpace { machine: str, folder: str, suggested: str }
+    Machine { name: str }
 }
 
 struct Rename { what: Naming, field: Field }
@@ -75,6 +76,7 @@ priv fn App.named(mut a: App, move w: Rename) needs { Gh, std.sys.Random } {
             a.new_tab(if name == suggested { "" } else { name })
         }
         .NewSpace { machine, folder, suggested } => a.new_space_on(machine, folder, if name == suggested { "" } else { name })
+        .Machine { name: old } => a.rename_machine(old, name)
     }
 }
 
@@ -101,7 +103,7 @@ fn App.rename_mouse(mut a: App, move w: Rename, m: Poke) -> bool needs { Gh, std
 }
 
 fn App.draw_rename(mut a: App, mut g: terminal.Grid, w: Rename) -> HostCursor {
-    let title = match w.what { .Tab { .. } => "rename tab", .Space { .. } => "rename workspace", .Pane { .. } => "rename pane", .NewTab { .. } => "new tab", .NewSpace { .. } => "new workspace" }
+    let title = match w.what { .Tab { .. } => "rename tab", .Space { .. } => "rename workspace", .Pane { .. } => "rename pane", .NewTab { .. } => "new tab", .NewSpace { .. } => "new workspace", .Machine { .. } => "rename machine" }
     a.draw_ask(mut g, title, w.field, " ↵ save ")
 }
 
@@ -122,7 +124,7 @@ fn App.draw_ask(mut a: App, mut g: terminal.Grid, title: str, f: Field, yes: str
 }
 
 /// Something that happens only after a yes.
-enum Yes { CloseSpaces { spaces: Vec<str> }, CloseTab { tab: str }, ClosePane { pane: str }, CloseAgent { pane: str, child: str } }
+enum Yes { CloseSpaces { spaces: Vec<str> }, CloseTab { tab: str }, ClosePane { pane: str }, CloseAgent { pane: str, child: str }, RemoveMachine { machine: str } }
 
 struct Question { title: str, detail: str, yes: Yes }
 
@@ -132,6 +134,7 @@ priv fn App.agreed(mut a: App, y: Yes) needs { Gh, std.sys.Random } {
         .CloseTab { tab } => a.close(.CloseTab { tab: tab.clone() })
         .ClosePane { pane } => a.close(.ClosePane { pane: pane.clone() })
         .CloseAgent { pane, child } => a.close_agent(pane, child)
+        .RemoveMachine { machine } => a.remove_machine(machine)
     }
 }
 
