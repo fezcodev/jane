@@ -1,0 +1,82 @@
+/// The title of the window around jane, and what is shown of the titles that programs set.
+namespace jane
+
+const WINDOW_TITLE: str = "{hostname}: {workspace}"
+
+enum TitlePart { Text { text: str }, Hostname, Workspace, Tab, Pane, Terminal }
+
+/// `ui.window_title`. Without parts, jane leaves the title alone.
+struct WindowTitle { parts: Vec<TitlePart> = [], why: str = "" }
+
+/// Reads a template. `why` says what is wrong with it.
+fn WindowTitle.read(template: str) -> WindowTitle {
+    let out = WindowTitle {}
+    let text = ""
+    let i: u64 = 0
+    while i < template.len() {
+        let c = template.byte(i)
+        if (c == '{' || c == '}') && i + 1 < template.len() && template.byte(i + 1) == c {
+            text.push_byte(c)
+            i += 2
+            continue
+        }
+        if c == '}' { return WindowTitle { why: "has an unmatched '}'" } }
+        if c != '{' {
+            let d = std.text.decode_char(template, i)
+            text.push(template[i..i + d.len])
+            i += d.len
+            continue
+        }
+        let end = template.find_from("}", i) catch { NotFound => return WindowTitle { why: "has an unclosed '{'" } }
+        let name = template[i + 1..end].clone()
+        let part: TitlePart = match name.trim() {
+            "hostname" => .Hostname
+            "workspace" => .Workspace
+            "tab" => .Tab
+            "pane" => .Pane
+            "terminal_title" => .Terminal
+            _ => return WindowTitle { why: "has unknown token '{$name}'" }
+        }
+        if text != "" { out.parts.push(.Text { text: std.mem.take(mut text) }) }
+        out.parts.push(move part)
+        i = end + 1
+    }
+    if text != "" { out.parts.push(.Text { text }) }
+    out
+}
+
+/// A title without the spinner in front of it, which agents turn many times a second.
+fn still(title: str) -> str {
+    if title == "" { return "" }
+    let d = std.text.decode_char(title, 0)
+    let c = d.c
+    let spins = (c >= 0x2800 && c <= 0x28FF) || "·✢✳✶✻✽◐◓◑◒".contains(title[0..d.len])
+    if !spins || (d.len < title.len() && title.byte(d.len) != ' ') { return title.clone() }
+    title[d.len..title.len()].trim()
+}
+
+/// Sets the title of the window when it is another one than before.
+fn App.tell_title(mut a: App) {
+    if a.config.window_title.parts.len() == 0 { return }
+    let raw = ""
+    for p in a.config.window_title.parts {
+        match p {
+            .Text { text } => raw.push(text)
+            .Hostname => raw.push(a.core)
+            .Workspace => { if a.space != "" { raw.push(a.space_name(a.space_at)) } }
+            .Tab => { if a.space != "" { raw.push(a.tab_name(a.space_at, a.tab_at)) } }
+            .Pane => {
+                let id = a.pane()
+                if a.tiles.tiles.find_index({ t => t.id == id }) is .Some(i) { raw.push(a.tiles.tiles[i].title) }
+            }
+            .Terminal => { if a.term_at(a.focused()) is .Some(k) { raw.push(still(a.terms[k].title)) } }
+        }
+    }
+    let title = clean(raw, 200)
+    if title == "" { title = "jane" }
+    if title == a.titled { return }
+    let out = std.bytes.Bytes.new()
+    terminal.write_title_osc0(mut out, title)
+    a.host_out.push_bytes(out.view_of())
+    a.titled = title
+}

@@ -1,0 +1,165 @@
+/// Tells the user that an agent needs somebody or is done, and what other programs want to say.
+///
+/// A change of state first has to last (`ui.toast.delay_seconds`), and a finished agent must still be unseen.
+/// Then it goes where the config wants it: into a card, to the host terminal or to the system.
+namespace jane
+
+const AGAIN_NS: u64 = 50_000_000
+/// hc may say that an agent is idle a moment before it counts the turn.
+const GRACE_NS: u64 = 1_000_000_000
+/// A new terminal gets its pane only after a while. News of it waits for that, but not forever.
+const PANE_AGAIN_NS: u64 = 250_000_000
+const PANE_NS: u64 = 10_000_000_000
+const SOUND_GAP_NS: u64 = 1_000_000_000
+/// Programs may say this many things at once, and one more each second.
+const WORDS_MOST: u64 = 5
+
+/// Something about the program in a terminal that may be told.
+priv struct News { address: str, kind: NewsKind, due: u64, since: u64 }
+
+priv enum NewsKind { Attention { check: bool }, Finished, Words { title: str, body: str } }
+
+struct Telling {
+    priv news: Vec<News> = []
+    priv sounded: [u64; 2] = [0; 2]
+    priv words: u64 = WORDS_MOST
+    priv words_at: u64 = 0
+    /// No sounds at all, from the environment.
+    muted: bool = false
+    /// How the host terminal takes notifications.
+    host: terminal.NotifyProto = .None
+    in_tmux: bool = false
+    /// Where the config file is, for the sounds that it names.
+    folder: str = ""
+    /// Where programs of this user meet, for the lock of `Wire.speaks`.
+    run_dir: str = "/tmp"
+}
+
+/// Call it after something about the agent changed, with its mood from before.
+fn App.agent_changed(mut a: App, address: str, before: Mood) {
+    let .Some(i) = a.term_at(address) else { return }
+    let after = a.terms[i].mood()
+    if before == after { return }
+    let attention = after == Mood.Blocked
+    if !attention && !(before is .Working | .Blocked && after is .Idle | .Done) { return }
+    if a.config.toasts.delivery == Delivery.Off && !a.config.sounds.enabled { return }
+    a.drop_cards(a.slot.doc.pane_of(address))
+    a.telling.news.retain { n => n.address != address || n.kind is .Words { .. } }
+    let at = now()
+    let delay = a.config.toasts.delay * 1_000_000_000
+    a.telling.news.push(News { address: address.clone(), kind: if attention { .Attention { check: delay > 0 } } else { .Finished }, due: at + delay, since: at })
+    a.news_next()
+}
+
+/// A program that is no agent wants to say something. Agents are told by their state.
+fn App.program_says(mut a: App, address: str, title: str, body: str) {
+    if a.config.toasts.delivery == Delivery.Off { return }
+    let at = now()
+    let more = (at - a.telling.words_at) / 1_000_000_000
+    if more > 0 {
+        a.telling.words = std.num.min<u64>(a.telling.words + std.num.min<u64>(more, WORDS_MOST), WORDS_MOST)
+        a.telling.words_at = at
+    }
+    if a.telling.words == 0 { return }
+    a.telling.words -= 1
+    a.telling.news.push(News { address: address.clone(), kind: .Words { title: clean(title, 80), body: clean(body, 240) }, due: at, since: at })
+    a.news_next()
+}
+
+/// Sets the timer for the first of them. Without hc they wait, until `App.snapshot` calls this again.
+fn App.news_next(mut a: App) {
+    if a.telling.news.len() == 0 || !a.online || !a.terms_ready { return }
+    let first = a.telling.news[0].due
+    for n in a.telling.news { first = std.num.min<u64>(first, n.due) }
+    a.timers.set(.News, first)
+}
+
+fn App.tell_news(mut a: App, mut w: Wire) needs { std.os.Libc } {
+    if !a.online || !a.terms_ready { return }
+    let at = now()
+    for n in std.mem.take(mut a.telling.news) {
+        if n.due > at {
+            a.telling.news.push(n.clone())
+            continue
+        }
+        let .Some(k) = a.term_at(n.address) else { continue }
+        if a.slot.doc.pane_of(n.address) == "" {
+            if a.terms[k].is_live() && a.terms[k].space != "" && at < n.since + a.config.toasts.delay * 1_000_000_000 + PANE_NS { a.telling.news.push(News { due: at + PANE_AGAIN_NS, ..n.clone() }) }
+            continue
+        }
+        let mood = a.terms[k].mood()
+        match n.kind {
+            .Attention { check } => { if !check || mood == Mood.Blocked { a.tell_agent(mut w, n.address, true) } }
+            .Finished => {
+                if mood == Mood.Done { a.tell_agent(mut w, n.address, false) }
+                else if mood != Mood.Blocked && at < n.since + GRACE_NS { a.telling.news.push(News { due: at + AGAIN_NS, ..n.clone() }) }
+            }
+            .Words { title, body } => {
+                if a.terms[k].has_status { continue }
+                let name = if title != "" { title.clone() } else if a.terms[k].live_name != "" { a.terms[k].live_name.clone() } else { base_name(a.terms[k].program) }
+                a.tell(mut w, n.address, Card { title: name, body: body.clone(), dot: .Accent, seconds: 5 })
+            }
+        }
+    }
+    a.news_next()
+}
+
+fn App.in_view(a: App, pane: str) -> bool { a.tiles.tiles.any({ t => t.id == pane }) }
+
+/// Whether a card that waited still has something to say.
+fn App.still_news(a: App, c: Card) -> bool {
+    if c.pane == "" { return true }
+    if a.in_view(c.pane) { return false }
+    if c.mood == Mood.None { return true }
+    a.terms.any({ t => t.mood() == c.mood && a.slot.doc.pane_of(t.address) == c.pane })
+}
+
+priv fn App.tell_agent(mut a: App, mut w: Wire, address: str, attention: bool) needs { std.os.Libc } {
+    let pane = a.slot.doc.pane_of(address)
+    let .Some(at) = a.slot.doc.place(pane) else { return }
+    let .Some(k) = a.term_at(address) else { return }
+    let agent = a.terms[k].agent()
+    let quiet = a.host_focused && a.in_view(pane)
+    if a.config.sounds.enabled && !a.telling.muted && !a.config.sounds.silent.contains(agent) && (attention || !quiet) { a.sound(mut w, attention) }
+    let name = if agent == "" { "agent" } else { agent }
+    let place = "${a.space_name(at.0)} · ${at.0 + 1}"
+    if a.slot.doc.spaces[at.0].tabs.len() > 1 { place.push(" · ${a.tab_name(at.0, at.1)}") }
+    a.tell(mut w, address, Card { title: if attention { "$name needs attention" } else { "$name finished" }, body: place, dot: if attention { .Red } else { .Blue }, seconds: if attention { 8 } else { 5 }, mood: if attention { .Blocked } else { .Done } })
+}
+
+/// Gives it out, unless the user looks at it.
+priv fn App.tell(mut a: App, mut w: Wire, address: str, move c: Card) needs { std.os.Libc } {
+    let pane = a.slot.doc.pane_of(address)
+    let seen = a.in_view(pane)
+    let quiet = seen && a.host_focused
+    match a.config.toasts.delivery {
+        .Off => ()
+        .Herdr => { if !seen { a.card(Card { pane, ..c }) } }
+        .Terminal => { if !quiet { a.host_out.push_bytes(host_notice(a.telling.host, a.telling.in_tmux, clean(c.title, 80), clean(c.body, 240))) } }
+        .System => { if !quiet && w.speaks(a.telling.run_dir, a.core_id) { a.start(.Forget, "sh", ["-c", NOTIFY, "sh", clean(c.title, 80), clean(c.body, 240), markup(clean(c.body, 240)), "jane-$address"], 10) } }
+    }
+}
+
+/// A notification as the host terminal takes it, or nothing.
+fn host_notice(how: terminal.NotifyProto, in_tmux: bool, title: str, body: str) -> Vec<u8> {
+    let text = match how {
+        .None => return []
+        .Osc9 => "\u{1b}]9;$title${if body == "" { "" } else { ": $body" }}\u{1b}\\"
+        .Osc777 => "\u{1b}]777;notify;${title.replace(";", ",")};$body\u{1b}\\"
+        .Osc99 => "\u{1b}]99;i=jane:d=0;$title\u{1b}\\\u{1b}]99;i=jane:p=body;$body\u{1b}\\"
+    }
+    if in_tmux { text = "\u{1b}Ptmux;${text.replace("\u{1b}", "\u{1b}\u{1b}")}\u{1b}\\" }
+    std.bytes.of_str(text)
+}
+
+/// Notification services on Linux read the body as markup.
+priv fn markup(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+/// Shows a notification with what the system has, and goes on by itself: title, body, body as markup, name of the group.
+const NOTIFY: str = "(
+  terminal-notifier -title \"$$1\" -message \"$$2\" -group \"$$4\" ||
+  osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' \"$$1\" \"$$2\" ||
+  notify-send --app-name=jane -- \"$$1\" \"$$3\" ||
+  gdbus call --session --dest=org.freedesktop.Notifications --object-path=/org/freedesktop/Notifications \\
+    --method=org.freedesktop.Notifications.Notify -- jane 0 '' \"$$1\" \"$$3\" '[]' '{}' -1
+) </dev/null >/dev/null 2>&1 &"

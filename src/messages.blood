@@ -1,0 +1,282 @@
+/// Short messages to the user. Every part of jane uses these, and none of them waits for anything:
+///
+/// - `App.fail_with(why)`: something that the user wanted did not work. In the mode bar, for 5 s or until the next key.
+/// - `App.note(text)`: something worked. A small box, for 2 s.
+/// - `App.busy(text)`: something takes long. The same box, from 1 s on, until it is set to an empty text.
+/// - `App.card(Card { .. })`: news. A box in a corner, one at a time; up to 8 wait. With a pane, a click goes there.
+/// - `App.banner(which, text)`: a state that lasts. A line at the top right, until it is set to an empty text.
+///
+/// Another lasting state is a variant of `Banner`.
+namespace jane
+
+const ERROR_NS: u64 = 5_000_000_000
+const NOTE_NS: u64 = 2_000_000_000
+const BUSY_NS: u64 = 1_000_000_000
+const CARDS_WAITING: u64 = 8
+/// Windows up to this width get a line in place of a card.
+const NARROW: u16 = 64
+
+@derive(Copy, Eq)
+enum Tint { Red, Yellow, Blue, Green, Accent, Gray }
+
+/// What lasts: a config with problems, and the line to hc. They show from top to bottom in this order.
+@derive(Copy, Eq)
+enum Banner { Config, Line { tint: Tint } }
+
+@derive(Copy, Eq)
+enum Corner { TopLeft, TopCenter, TopRight, BottomLeft, BottomCenter, BottomRight }
+
+struct Card {
+    title: str
+    body: str = ""
+    dot: Tint = .Accent
+    seconds: u64 = 5
+    /// The pane that it is about, or empty.
+    pane: str = ""
+    /// The state of the agent there that it tells of.
+    mood: Mood = .None
+    /// It cannot wait. The one that it covers goes on after it.
+    first: bool = false
+    /// What is left of its time when another one covered it.
+    priv left_ns: u64 = 0
+}
+
+struct Lasting { what: Banner, text: str }
+
+struct Messages {
+    priv card: Option<Card> = .None
+    priv card_until: u64 = 0
+    priv waiting: Vec<Card> = []
+    priv note: str = ""
+    priv busy: str = ""
+    priv busy_from: u64 = 0
+    priv banners: Vec<Lasting> = []
+    /// The cells that messages cover since the last frame, such as for images under them.
+    areas: Vec<Box4> = []
+    priv card_area: Box4 = Box4 {}
+}
+
+fn Tint.color(t: Tint, look: Theme) -> terminal.Color {
+    match t { .Red => look.red, .Yellow => look.yellow, .Blue => look.blue, .Green => look.green, .Accent => look.accent, .Gray => look.overlay0 }
+}
+
+fn Corner.read(name: str) -> Option<Corner> {
+    match name {
+        "top-left" => .Some(.TopLeft)
+        "top-center" => .Some(.TopCenter)
+        "top-right" => .Some(.TopRight)
+        "bottom-left" => .Some(.BottomLeft)
+        "bottom-center" => .Some(.BottomCenter)
+        "bottom-right" => .Some(.BottomRight)
+        _ => .None
+    }
+}
+
+fn Corner.on_top(c: Corner) -> bool { c is .TopLeft | .TopCenter | .TopRight }
+
+/// The first column of something `w` wide.
+fn Corner.column(c: Corner, room: Box4, w: u16) -> u16 {
+    match c {
+        .TopLeft | .BottomLeft => room.x
+        .TopCenter | .BottomCenter => room.x + less(room.w, w) / 2
+        .TopRight | .BottomRight => room.x + less(room.w, w)
+    }
+}
+
+priv fn ahead<T: std.Storable>(mut v: Vec<T>, move x: T) {
+    let rest = std.mem.take(mut v)
+    v.push(move x)
+    for r in move rest { v.push(move r) }
+}
+
+/// Text from outside without anything that a terminal would obey, on one line, at most `most` characters.
+fn clean(text: str, most: u64) -> str {
+    // What is cut anyway need not be read.
+    let end = std.num.min<u64>(text.len(), most * 8)
+    let b = std.bytes.Bytes.new()
+    terminal.push_sanitized(mut b, text[0..text.floor_char_boundary(end)], false)
+    let out = ""
+    let n: u64 = 0
+    for c in std.text.from_utf8_lossy(b.view_of()).chars() {
+        if n == most { break }
+        out.push_scalar(scalar(c))
+        n += 1
+    }
+    out.trim()
+}
+
+/// Shows a problem at the bottom for some seconds.
+fn App.fail_with(mut a: App, why: str) {
+    a.error = clean(why, 400)
+    a.timers.set(.ErrorGone, now() + ERROR_NS)
+    a.dirty = true
+}
+
+fn App.note(mut a: App, text: str) {
+    a.messages.note = clean(text, 200)
+    a.timers.set(.NoteGone, now() + NOTE_NS)
+    a.dirty = true
+}
+
+fn App.note_gone(mut a: App) {
+    a.messages.note = ""
+    a.dirty = true
+}
+
+fn App.busy(mut a: App, text: str) {
+    if text == "" {
+        if a.messages.busy == "" { return }
+        a.timers.stop(.BusyShown)
+        a.dirty = true
+    } else {
+        a.messages.busy_from = now() + BUSY_NS
+        a.timers.set(.BusyShown, a.messages.busy_from)
+    }
+    a.messages.busy = clean(text, 200)
+}
+
+fn App.banner(mut a: App, what: Banner, text: str) {
+    let same = a.messages.banners.find_index { b => if what is .Config { b.what is .Config } else { b.what is .Line { .. } } }
+    if same is .Some(i) {
+        if text == a.messages.banners[i].text && what == a.messages.banners[i].what { return }
+        let _ = a.messages.banners.try_remove(i)
+    } else if text == "" { return }
+    a.dirty = true
+    if text == "" { return }
+    let b = Lasting { what, text: clean(text, 400) }
+    if what is .Config { ahead(mut a.messages.banners, move b) } else { a.messages.banners.push(move b) }
+}
+
+priv fn App.show_card(mut a: App, move c: Card) {
+    let ns = if c.left_ns > 0 { c.left_ns } else { c.seconds * 1_000_000_000 }
+    a.messages.card_until = now() + ns
+    a.timers.set(.CardGone, a.messages.card_until)
+    a.messages.card = .Some(Card { title: clean(c.title, 80), body: clean(c.body, 240), left_ns: 0, ..c })
+    a.dirty = true
+}
+
+fn App.card(mut a: App, move c: Card) {
+    let old = if a.messages.card is .Some(o) { o.clone() } else {
+        a.show_card(move c)
+        return
+    }
+    if c.first {
+        let at = now()
+        ahead(mut a.messages.waiting, Card { left_ns: if a.messages.card_until > at { a.messages.card_until - at } else { 1 }, ..old })
+        a.show_card(move c)
+        return
+    }
+    if a.messages.waiting.len() >= CARDS_WAITING { let _ = a.messages.waiting.try_remove(0) }
+    a.messages.waiting.push(move c)
+}
+
+/// The next one that waits takes its place.
+fn App.card_gone(mut a: App) {
+    a.messages.card = .None
+    a.timers.stop(.CardGone)
+    a.dirty = true
+    while a.messages.waiting.len() > 0 {
+        let c = a.messages.waiting[0].clone()
+        let _ = a.messages.waiting.try_remove(0)
+        if a.still_news(c) {
+            a.show_card(move c)
+            return
+        }
+    }
+}
+
+/// Takes away what was said about a pane, because there is something newer.
+fn App.drop_cards(mut a: App, pane: str) {
+    a.messages.waiting.retain { c => c.pane != pane }
+    if a.messages.card is .Some(c) && c.pane == pane { a.card_gone() }
+}
+
+/// Takes the card away. Returns the pane that it is about, or `.None` without a card.
+fn App.take_card(mut a: App) -> Option<str> {
+    let pane = if a.messages.card is .Some(c) { c.pane.clone() } else { return .None }
+    a.card_gone()
+    .Some(pane)
+}
+
+/// Goes to the pane of the card.
+fn App.open_card(mut a: App) {
+    if a.take_card() is .Some(pane) && pane != "" { a.show_pane(pane) }
+}
+
+/// What is wrong in the config, for as long as it is wrong.
+fn App.show_problems(mut a: App) {
+    let n = a.config.problems.len()
+    a.banner(.Config, if n == 0 { "" } else if n == 1 { a.config.problems[0].clone() } else { "${a.config.problems[0]} (and ${n - 1} more)" })
+}
+
+fn App.on_card(a: App, x: u16, y: u16) -> bool { a.messages.card is .Some(_) && a.messages.card_area.has(x, y) }
+
+fn App.draw_messages(mut a: App, mut g: terminal.Grid) {
+    a.messages.areas.clear()
+    a.messages.card_area = Box4 {}
+    let screen = Box4 { x: 0, y: 0, w: a.cols, h: a.rows }
+    if screen.w == 0 || screen.h == 0 { return }
+    let look = a.config.theme
+    let top: u16 = 0
+    for b in a.messages.banners {
+        if top >= screen.h { break }
+        let w = std.num.min<u16>(width_of(b.text) + 2, screen.w)
+        let area = Box4 { x: screen.w - w, y: top, w, h: 1 }
+        let style = match b.what {
+            .Config => look.badge(look.yellow)
+            .Line { tint } => terminal.style_fg_bg(tint.color(look), look.surface0)
+        }
+        fill(mut g, area, style.bg)
+        if w > 2 { let _ = put(mut g, area.x + 1, top, w - 2, b.text, style) }
+        a.messages.areas.push(area)
+        top += 1
+    }
+    if a.messages.card is .Some(c) {
+        let area = if screen.w <= NARROW { draw_card_line(mut g, screen, top, c, look) } else { draw_card(mut g, screen, top, if c.pane == "" { .TopRight } else { a.config.toasts.corner }, c, look) }
+        a.messages.card_area = area
+        a.messages.areas.push(area)
+    }
+    let note = if a.messages.note != "" { a.messages.note.clone() } else if a.messages.busy != "" && now() >= a.messages.busy_from { a.messages.busy.clone() } else { "" }
+    if note == "" { return }
+    let room = if screen.w <= NARROW { screen } else { a.regions.surface }
+    let w = std.num.min<u16>(width_of(note) + 4, room.w)
+    if w < 4 || room.h < 3 { return }
+    let at = a.config.toasts.copy_corner
+    let card = a.messages.card_area
+    let box = Box4 { x: at.column(room, w), y: if at.on_top() { room.y + top } else { room.bottom() - 3 }, w, h: 3 }
+    let meets = card.w > 0 && box.x < card.right() && card.x < box.right() && box.y < card.bottom() && card.y < box.bottom()
+    if meets { box.y = if at.on_top() { card.bottom() } else { less(card.y, 3) } }
+    if box.bottom() > screen.h { return }
+    draw_box(mut g, box, look.green, look.green, note, "", look)
+    a.messages.areas.push(box)
+}
+
+/// A box with a dot, a bold line, and a second line when there is one.
+priv fn draw_box(mut g: terminal.Grid, area: Box4, line: terminal.Color, dot: terminal.Color, title: str, body: str, look: Theme) {
+    fill(mut g, area, look.panel_bg)
+    if area.w < 2 || area.h < 3 { return }
+    let inner = frame(mut g, area, on(ink(line), look.panel_bg))
+    let _ = put(mut g, inner.x, inner.y, std.num.min<u16>(inner.w, 1), "●", on(ink(dot), look.panel_bg))
+    let _ = put(mut g, inner.x + 2, inner.y, less(inner.w, 2), title, on(bold(look.text), look.panel_bg))
+    if body != "" && inner.h > 1 { let _ = put(mut g, inner.x + 2, inner.y + 1, less(inner.w, 2), body, on(ink(look.overlay0), look.panel_bg)) }
+}
+
+priv fn draw_card(mut g: terminal.Grid, screen: Box4, top: u16, at: Corner, c: Card, look: Theme) -> Box4 {
+    let w = std.num.min<u16>(std.num.max<u16>(width_of(c.title), width_of(c.body)) + 6, screen.w)
+    let h = std.num.min<u16>(if c.body == "" { 3 } else { 4 }, screen.h)
+    let y = if at.on_top() { std.num.min<u16>(top, screen.h - h) } else { less(screen.h, h + top) }
+    let area = Box4 { x: at.column(screen, w), y, w, h }
+    draw_box(mut g, area, look.overlay0, c.dot.color(look), c.title, c.body, look)
+    area
+}
+
+/// The same on one line, for a narrow window.
+priv fn draw_card_line(mut g: terminal.Grid, screen: Box4, top: u16, c: Card, look: Theme) -> Box4 {
+    let area = Box4 { x: 0, y: less(screen.h, 1 + std.num.min<u16>(top, 1)), w: screen.w, h: 1 }
+    let bg = look.surface0
+    fill(mut g, area, bg)
+    let x = put(mut g, 1, area.y, less(screen.w, 1), "●", on(ink(c.dot.color(look)), bg)) + 1
+    x = put(mut g, x, area.y, less(screen.w, x), c.title, on(bold(look.text), bg))
+    if c.body != "" { let _ = put(mut g, x, area.y, less(screen.w, x), " · ${c.body}", on(ink(look.overlay0), bg)) }
+    area
+}
