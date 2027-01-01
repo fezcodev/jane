@@ -8,17 +8,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mkdir -p "$JANE_TOOLS"
 tmp="$(mktemp -d "$JANE_TOOLS/.new.XXXXXX")"
 trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
-
-sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
-
-# get URL SHA: downloads into $tmp and prints the path. Ends the script when the checksum is another one.
-get() {
-  local file="$tmp/${1##*/}"
-  echo "fetching ${1##*/}" >&2
-  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$file" "$1"
-  [ "$(sha "$file")" = "$2" ] || { echo "wrong checksum: $1" >&2; exit 1; }
-  echo "$file"
-}
+. "$here/tools/get.sh"
 
 # A tool appears under its final name only when it is complete.
 if [ ! -d "$JANE_TOOLS/blood-$BLOOD_VERSION" ]; then
@@ -55,16 +45,7 @@ if [ ! -d "$JANE_TOOLS/ghostty-vt-$GHOSTTY_VT_VERSION" ]; then
     cp "$tmp"/ghostty-vt.xcframework/macos-*/libghostty-vt.a "$tmp/vt/lib/"
     clang -arch arm64 -dynamiclib -Wl,-all_load "$tmp/vt/lib/libghostty-vt.a" -o "$tmp/vt/lib/libghostty-vt.dylib"
   else
-    zig="$(get "$zig_url/zig-$zig_host-$ZIG_VERSION.tar.xz" $zig_sha)"
-    source="$(get "$vt_url/libghostty-vt-$GHOSTTY_VT_VERSION.tar.gz" $vt_source_sha)"
-    deps="$(get "$vt_url/libghostty-vt-$GHOSTTY_VT_VERSION-deps.tar.gz" $vt_deps_sha)"
-    tar -xJf "$zig" -C "$tmp"
-    tar -xzf "$source" -C "$tmp"
-    tar -xzf "$deps" -C "$tmp"
-    echo "building libghostty-vt" >&2
-    (cd "$tmp/libghostty-vt-$GHOSTTY_VT_VERSION" &&
-      ZIG_GLOBAL_CACHE_DIR="$tmp/zig-cache" "$tmp/zig-$zig_host-$ZIG_VERSION/zig" build \
-        --prefix "$tmp/vt" --system "$tmp/libghostty-vt-$GHOSTTY_VT_VERSION-deps" -Doptimize=ReleaseFast -Dcpu=baseline)
+    build_vt native "$tmp/vt"
   fi
   mv "$tmp/vt" "$JANE_TOOLS/ghostty-vt-$GHOSTTY_VT_VERSION"
 fi
