@@ -54,28 +54,31 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
     a.timers.set(.Tick, now() + TICK_NS)
     let keys: [u8; 65536] = [0; 65536]
     let shown = Shown {}
+    let sink = Sink.new()
+    defer sink.finish(mut h)
     while !a.quit {
         a.sync()
         if a.stale { a.relayout() }
         let held = a.held_until()
         let what = a.to_draw(held > 0)
         let due = if a.answered { 0 } else { shown.next }
-        if what != Draw.Nothing && now() >= due {
-            if !show(mut a, mut h, mut u, mut shown, what) { break }
+        if what != Draw.Nothing && sink.is_empty() && now() >= due {
+            if !show(mut a, mut h, mut u, mut shown, mut sink, what) { break }
             what = .Nothing
         }
-        if what == Draw.Nothing { a.pay() }
+        if what == Draw.Nothing || !sink.is_empty() { a.pay() }
         if a.host_out.len() > 0 {
-            let _ = h.write(a.host_out)
+            sink.add(a.host_out)
             a.host_out.clear()
         }
+        if !sink.push(mut h) { break }
         for j in std.mem.take(mut a.jobs.todo) { let _ = todo.send(j.clone()) }
         let ok = w.send(mut a.out)
         // Wait for the host, hc, a job, or the next thing that is due.
         let until = a.timers.next(now() + LONG_TICK_NS)
         if held > 0 { until = std.num.min<u64>(until, held) }
-        if what != Draw.Nothing { until = std.num.min<u64>(until, due) }
-        if a.out.len() > 0 { until = std.num.min<u64>(until, now() + 2_000_000) }
+        if !sink.is_empty() { until = std.num.min<u64>(until, sink.again(now())) } else if what != Draw.Nothing { until = std.num.min<u64>(until, due) }
+        if a.out.len() > 0 { until = std.num.min<u64>(until, now() + 300_000) }
         // A lone Escape byte becomes a key once nothing follows it for 25 ms.
         until = u.wait_deadline(until)
         let t = now()
@@ -109,7 +112,7 @@ fn App.to_draw(a: App, held: bool) -> Draw {
 }
 
 /// Draws a frame. False when the host is gone.
-priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Shown, what: Draw) -> bool needs { Gh, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Shown, mut sink: Sink, what: Draw) -> bool needs { Gh, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
     a.answered = false
     s.rev += 1
     let c = if what == Draw.Text { a.draw_text(mut u.grid, mut s.lanes) } else {
@@ -124,7 +127,12 @@ priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Sh
         }
     }
     let n = u.present(s.rev)
-    if !h.show(mut u, n) { return false }
+    // This writes the modes that the host turned out to have. The cells take the way that does not wait.
+    if !h.show(mut u, 0) { return false }
+    if n > u.out.len() { a.dirty = true } else {
+        sink.add_frame(u.out.view_of()[0..n], a.frame_out.view_of(), u.enc.sync)
+    }
+    a.frame_out.clear()
     s.next = now() + if n > 0 { FRAME_NS } else { EMPTY_NS }
     true
 }

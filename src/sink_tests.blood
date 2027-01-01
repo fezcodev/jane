@@ -1,0 +1,26 @@
+namespace jane
+
+test "what follows the cells is inside the synchronized update of the frame" {
+    let s = Sink.new()
+    s.add_frame(b"", b"", true)
+    assert s.is_empty()
+    s.add_frame(b"\x1b[?2026hcells\x1b[?2026l", b"", true)
+    assert s.rest.view_of() == b"\x1b[?2026hcells\x1b[?2026l"
+    s.rest.clear()
+    s.add_frame(b"\x1b[?2026hcells\x1b[?2026l", b"image", true)
+    assert s.rest.view_of() == b"\x1b[?2026hcellsimage\x1b[?2026l"
+    s.rest.clear()
+    s.add_frame(b"cursor", b"image", true)
+    assert s.rest.view_of() == b"\x1b[?2026hcursorimage\x1b[?2026l"
+    s.rest.clear()
+    s.add_frame(b"cells", b"image", false)
+    assert s.rest.view_of() == b"cellsimage"
+}
+
+test "a host that takes nothing is asked again ever more rarely" {
+    let s = Sink.new()
+    s.since = 1000
+    assert s.again(1000) == 1000 + 1_000_000
+    assert s.again(160_001_000) == 160_001_000 + 20_000_000
+    assert s.again(9_000_000_000) == 9_000_000_000 + 50_000_000
+}

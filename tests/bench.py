@@ -165,7 +165,7 @@ class Tabs:
             raise
 
     def run(self, argv):
-        argv = [sys.executable, ACTOR, *map(str, argv)] if argv[0] in ("echo", "full", "agent") else argv
+        argv = [sys.executable, ACTOR, *map(str, argv)] if argv[0] in ("echo", "full", "agent", "eat", "stream") else argv
         got = self.rpc.call("terminal.run", argv=argv, size={"cols": 134, "rows": 44}, cwd=self.bed.root, keep=True)
         self.terminals.append(got["address"])
         return got["address"]
@@ -279,6 +279,37 @@ def output(b):
             run.note("60 MB of text, CPU, ms", run.cost())
             run.rest(0.3)
         b.rounds(t.bed, 0, work)
+
+
+@case
+def stream(b):
+    """Colored text that an agent prints, 200 lines a second, over the whole width and in half of it."""
+    for what, panes in ("one pane", 1), ("two panes", 2):
+        with Tabs([[["stream", i] for i in range(panes)]]) as t:
+            def work(run, _i):
+                run.rest(2)
+                run.zero()
+                run.rest(8)
+                run.note(f"{what} of streaming text, CPU, ms a second", run.cost() / 8)
+                run.note(f"{what} of streaming text, kB a second to the terminal", (run.screen.bytes - run.sent) / 8000)
+            b.rounds(t.bed, 0, work)
+
+
+@case
+def paste(b):
+    """Pasted text, until the program has all of it, and a key to another program right after."""
+    with Tabs([[["eat", 0]]]) as t:
+        def work(run, _i):
+            run.rest(1)
+            for name, size in ("20 kB", 20_000), ("2 MB", 2_000_000):
+                text = ("".join(f"line {n} of the text\n" for n in range(size // 20)))[:size].encode()
+                run.zero()
+                at = time.perf_counter()
+                run.send(b"\x1b[200~" + text + b"\x1b[201~")
+                run.note(f"{name} pasted, ms", run.until(actor.glyph(0), 30, at) or 30000.0)
+                run.note(f"{name} pasted, CPU, ms", run.cost())
+                run.rest(0.3)
+        b.rounds(t.bed, 0, work, b.runs * 2)
 
 
 @case

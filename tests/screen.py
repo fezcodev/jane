@@ -105,7 +105,8 @@ class Screen:
             try:
                 data = data[os.write(self.fd, data):]
             except BlockingIOError:
-                self.pump(0.02)
+                if select.select([self.fd], [self.fd], [], 0.02)[0]:
+                    self.pump(0.001)
             except OSError:
                 self.ended = True
 

@@ -2,6 +2,8 @@
 
 actor.py echo MARK          answers every key with the next glyph of a long row, so that each answer is known by its glyph
 actor.py full LINES MARK    fills its scrollback, and again at every Enter
+actor.py eat MARK           takes pasted text, and says how much it was
+actor.py stream MARK        prints 200 lines of text a second, as an agent does when it answers
 actor.py agent MARK         draws like a busy coding agent: a spinner, a title that turns and text that streams
 """
 import os, sys, termios, time, tty
@@ -71,6 +73,25 @@ def agent(own):
         time.sleep(0.08)
 
 
+def eat(own):
+    write("\x1b[?2004h" + mark(own) + "\r\n")
+    seen, count = b"", 0
+    while data := os.read(0, 1 << 16):
+        seen, count = (seen + data)[-6:], count + len(data)
+        if seen == b"\x1b[201~":
+            write(f"{glyph(0)} {count}\r\n")
+            seen, count = b"", 0
+
+
+def stream(own):
+    n, at = 0, time.perf_counter()
+    while True:
+        write(mark(own) + "".join(lines(n, 4)))
+        n += 4
+        at += 0.02
+        time.sleep(max(0, at - time.perf_counter()))
+
+
 if __name__ == "__main__":
     tty.setraw(0, termios.TCSANOW)
-    {"echo": echo, "full": full, "agent": agent}[sys.argv[1]](*map(int, sys.argv[2:]))
+    {"echo": echo, "full": full, "agent": agent, "eat": eat, "stream": stream}[sys.argv[1]](*map(int, sys.argv[2:]))
