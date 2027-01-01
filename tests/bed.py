@@ -1,5 +1,5 @@
 """A test bed: an hc core of its own, and jane on it in a terminal of its own."""
-import base64, json, os, re, socket, subprocess
+import base64, json, os, re, socket, struct, subprocess
 from screen import Screen
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -52,6 +52,28 @@ class Bed:
         os.makedirs(self.root + "/config/jane", exist_ok=True)
         with open(self.root + "/config/jane/config.toml", "w") as f:
             f.write(text)
+
+    def call(self, method, **params):
+        """Asks the test core something as another program would."""
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(10)
+            s.connect(self.socket)
+            hello = {"jsonrpc": "2.0", "id": 0, "method": "hello", "params": {"generation": 1, "framed": True}}
+            s.sendall(json.dumps(hello).encode() + b"\n")
+            f = s.makefile("rb")
+            f.readline()
+            body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+            s.sendall(struct.pack("<IBI", 0, 0, len(body)) + body)
+            head = f.read(9)
+            answer = json.loads(f.read(struct.unpack("<IBI", head)[2]))
+        if "error" in answer:
+            raise Failed(f"{method}: {answer['error']}")
+        return answer["result"]
+
+    def doc(self):
+        """The layout as it is stored, and its version."""
+        got = self.call("doc.get", name="herdr-app")
+        return got["value"], got["version"]
 
     def terminals(self):
         return json.loads(self.hc("ls"))["terminals"]

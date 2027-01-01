@@ -115,7 +115,7 @@ fn Wire.speaks(mut w: Wire, run_dir: str, core: str) -> bool needs { std.os.Libc
 /// What the main loop waits on.
 fn Wire.raw(w: Wire) -> i32 { w.ready.raw() }
 
-priv fn Wire.at(w: Wire, part: Part) -> Option<u64> { w.lines.find_index { l => l.part == part } }
+priv fn Wire.at(w: Wire, role: Role) -> Option<u64> { w.lines.find_index { l => l.role == role } }
 
 /// Ends it for good.
 fn Wire.close(move w: Wire) needs { std.os.Libc } {
@@ -138,7 +138,7 @@ priv fn Wire.drop_line(mut w: Wire, i: u64, at: u64) needs { std.os.Libc } {
     }
 }
 
-priv fn Wire.drop_part(mut w: Wire, part: Part, at: u64) needs { std.os.Libc } { if w.at(part) is .Some(i) { w.drop_line(i, at) } }
+priv fn Wire.drop_part(mut w: Wire, role: Role, at: u64) needs { std.os.Libc } { if w.at(role) is .Some(i) { w.drop_line(i, at) } }
 
 /// Something is due then.
 priv fn Wire.soon(mut w: Wire, at: u64) { if w.next == 0 || at < w.next { w.next = at } }
@@ -153,7 +153,7 @@ fn Wire.dial(mut w: Wire, asks: bool, at: u64) -> str needs { std.os.Libc } {
     why
 }
 
-priv fn Wire.start_line(mut w: Wire, part: Part, packed: bool, asks: bool, at: u64) -> str needs { std.os.Libc } {
+priv fn Wire.start_line(mut w: Wire, role: Role, packed: bool, asks: bool, at: u64) -> str needs { std.os.Libc } {
     let made = match w.to {
         .Socket { path } => Line.local(path, at)
         .Remote { name, session } => Line.remote(ssh_command(w.ssh, name, remote_command(session, packed), asks), packed, asks, at)
@@ -161,7 +161,7 @@ priv fn Wire.start_line(mut w: Wire, part: Part, packed: bool, asks: bool, at: u
     match move made {
         .Err(why) => why
         .Ok(l) => {
-            l.part = part
+            l.role = role
             w.lines.push_linear(move l)
             let i = w.lines.len() - 1
             let _ = w.lines[i].send(mut std.bytes.Bytes.new())
@@ -176,7 +176,7 @@ priv fn Wire.start_line(mut w: Wire, part: Part, packed: bool, asks: bool, at: u
 fn Wire.send(mut w: Wire, mut out: std.bytes.Bytes) needs { std.os.Libc } {
     for i in 0..w.lines.len() {
         let none = std.bytes.Bytes.new()
-        let used = w.lines[i].part == Part.Now
+        let used = w.lines[i].role == Role.Now
         // A line that broke says so when it is read.
         let fine = if used { w.lines[i].send(mut out) } else if w.lines[i].waits_for_room() { w.lines[i].send(mut none) } else { true }
         w.ready.watch(w.lines[i].raw(), fine && (w.lines[i].waits_for_room() || (used && out.len() > 0)))
@@ -189,7 +189,7 @@ fn Wire.read(mut w: Wire, mut a: App) needs { Gh, Hooks, std.sys.Random, std.os.
     for i in 0..w.lines.len() {
         let got = w.lines[i].read(at)
         if got == Read.Nothing { continue }
-        if w.lines[i].part == Part.Now {
+        if w.lines[i].role == Role.Now {
             if got == Read.Some { a.pulse.heard_now(at) }
             w.use_line(mut a, i, at)
         } else if !w.lines[i].greet(at) { w.lines[i].over = at }
@@ -246,8 +246,8 @@ priv fn Wire.limit(w: Wire) -> u64 { if w.took == 0 { DIAL_MOST } else { std.num
 
 priv fn Wire.watch_dial(mut w: Wire, mut a: App, at: u64) needs { Gh, Hooks, std.sys.Random, std.os.Libc } {
     if w.dialing == 0 { return }
-    for part in [Part.First, Part.Beside] {
-        let .Some(i) = w.at(part) else { continue }
+    for role in [Role.First, Role.Beside] {
+        let .Some(i) = w.at(role) else { continue }
         if w.lines[i].answer != "" {
             w.won(mut a, i, at)
             return
@@ -303,8 +303,8 @@ priv fn Wire.drop_dial(mut w: Wire, at: u64) needs { std.os.Libc } {
 
 /// A line has hc's answer: the first one that does is taken.
 priv fn Wire.won(mut w: Wire, mut a: App, i: u64, at: u64) needs { Gh, Hooks, std.sys.Random, std.os.Libc } {
-    if w.lines[i].part == Part.Beside { w.habit.plain_worked(at) }
-    w.lines[i].part = .Spare
+    if w.lines[i].role == Role.Beside { w.habit.plain_worked(at) }
+    w.lines[i].role = .Spare
     w.spare_at = at
     let began = w.dialing
     let second = w.second
@@ -328,7 +328,7 @@ priv fn Wire.take_spare(mut w: Wire, mut a: App, began: u64, at: u64) needs { Gh
         w.failed(mut a, .Missing, why, at)
         return
     }
-    w.lines[i].part = .Now
+    w.lines[i].role = .Now
     let took = w.spare_at - began
     w.took = if w.took == 0 { took } else { std.num.min<u64>(w.took, took) }
     w.backoff = 0

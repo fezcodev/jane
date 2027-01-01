@@ -41,7 +41,7 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor 
             if a.picked.y >= bar.offset && a.picked.y < bar.offset + x.content.h.to_u64() {
                 recolor(mut g, x.content.x + a.picked.x, x.content.y + (a.picked.y - bar.offset).to_u16(), look.badge(look.accent))
             }
-        } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() {
+        } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() && !a.drops(i) {
             cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }
         }
     }

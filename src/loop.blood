@@ -72,6 +72,7 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
     a.dirty = true
     while !a.quit && !w.wants_terminal {
         a.sync()
+        a.take_screens()
         if a.stale { a.relayout() }
         if a.is_away() { a.look_away(std.sys.Clock.wall().ns.to_u64()) }
         let held = a.held_until()

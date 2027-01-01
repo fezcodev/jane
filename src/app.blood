@@ -162,6 +162,7 @@ fn App.free(mut a: App) needs { Gh } {
     for p in mut a.panes {
         p.vt.free()
         p.load.free()
+        p.next.free()
     }
     a.keys.free()
 }

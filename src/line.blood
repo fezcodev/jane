@@ -9,10 +9,10 @@ priv const MAX_ERRORS: u64 = 8192
 /// What a line is for: the one that is used, one on its way, a second one on its way without compression, or one that
 /// waits to take over.
 @derive(Copy, Eq)
-enum Part { Now, First, Beside, Spare }
+enum Role { Now, First, Beside, Spare }
 
 linear struct Line {
-    part: Part = .First
+    role: Role = .First
     priv io: std.os.Fd
     priv errors: Option<std.os.Fd> = .None
     /// The ssh, until it is waited for. 0 for none.

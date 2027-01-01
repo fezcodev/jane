@@ -28,6 +28,7 @@ struct Pane {
     /// Attached without its history, which loads when the pane is first shown.
     partial: bool = false
     load: Vt = Vt {}
+    load_paint: Paint = Paint {}
     load_serial: u64 = 0
     load_channel: u32 = 0
     load_owed: u64 = 0
@@ -35,8 +36,10 @@ struct Pane {
     queued: Vec<u8> = []
     synced_ns: u64 = 0
     alternate: bool = false
-    /// `vt` still has the screen of a line that ended.
+    /// `vt` still has the screen of a line that ended, and the current attach fills `next` if the pane is in view.
     stale: bool = false
+    next: Vt = Vt {}
+    paint: Paint = Paint {}
 }
 
 fn App.pane_at(a: App, address: str) -> Option<u64> { a.panes.find_index { p => p.address == address } }
@@ -52,9 +55,6 @@ fn App.input(mut a: App, address: str, data: [u8]) {
     }
 }
 
-/// Whether the new screen is there and only waits to be shown.
-fn Pane.is_painted(_p: Pane) -> bool { false }
-
 fn App.kill(mut a: App, address: str) {
     if address == "" { return }
     a.killing.push(address.clone())
@@ -63,16 +63,21 @@ fn App.kill(mut a: App, address: str) {
 
 fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     a.panes[i].owed += data.len()
-    a.panes[i].vt.feed(data)
-    let replies = a.panes[i].vt.take_replies()
+    let waits = a.panes[i].next.is_open()
+    if waits {
+        a.panes[i].paint.feed(data)
+        a.panes[i].next.feed(data)
+    } else { a.panes[i].vt.feed(data) }
+    let replies = if waits { a.panes[i].next.take_replies() } else { a.panes[i].vt.take_replies() }
     if replies.len() > 0 && a.panes[i].link == Link.Attached {
         a.send_input(i, if a.automatic { KIND_AUTOMATIC } else { KIND_DATA }, replies)
     }
-    let said = a.panes[i].vt.take_said()
+    let said = if waits { a.panes[i].next.take_said() } else { a.panes[i].vt.take_said() }
     if said.len() > 0 {
         let fresh = a.panes[i].twice.heard(said, a.panes[i].load_serial != 0, now())
         a.pass_on(a.panes[i].address.clone(), fresh)
     }
+    if waits { return }
     if a.walled() { a.dirty = true }
     if a.panes[i].shown {
         a.dirty = true
@@ -108,36 +113,17 @@ fn App.held_until(mut a: App) -> u64 needs { Gh } {
 /// The second attach of a pane fills a terminal of its own, which takes over once hc has painted all of it.
 fn App.load_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     a.panes[i].load_owed += data.len()
+    a.panes[i].load_paint.feed(data)
     a.panes[i].load.feed(data)
     let _ = a.panes[i].load.take_replies()
     let said = a.panes[i].load.take_said()
     a.panes[i].twice.loaded(said)
-    let n = data.len()
-    let painted = std.bytes.find(data, 0, n, b"\x1b[?9001l") < n || std.bytes.find(data, 0, n, b"\x1b[?9001h") < n
-    if !painted { return }
-    let (old, old_owed) = (a.panes[i].channel, a.panes[i].owed)
-    if old != 0 {
-        if old_owed > 0 { a.credit(old, old_owed) }
-        a.frame(old, KIND_CLOSE, b"")
-    }
-    a.panes[i].vt.become(std.mem.replace(mut a.panes[i].load, Vt.none()))
-    a.panes[i].channel = a.panes[i].load_channel
-    a.panes[i].serial = a.panes[i].load_serial
-    a.panes[i].owed = a.panes[i].load_owed
-    a.panes[i].load_channel = 0
-    a.panes[i].load_serial = 0
-    a.panes[i].load_owed = 0
-    let late = a.panes[i].twice.swap(now())
-    a.pass_on(a.panes[i].address.clone(), late)
-    a.panes[i].led = 0
-    a.panes[i].focus = 0
-    a.stale = true
-    a.dirty = true
 }
 
 fn App.drop_load(mut a: App, i: u64) needs { Gh } {
     a.panes[i].load.free()
     a.panes[i].twice.reset()
+    a.panes[i].load_paint = Paint {}
     a.panes[i].load_channel = 0
     a.panes[i].load_serial = 0
     a.panes[i].load_owed = 0
@@ -174,15 +160,15 @@ fn App.attach(mut a: App, i: u64, again: bool) needs { Gh, Hooks } {
     if again {
         a.panes[i].partial = false
         a.panes[i].load.become(move fresh)
+        a.panes[i].load_paint = Paint {}
         a.panes[i].load_serial = serial
         a.panes[i].twice.reset()
     } else {
         a.drop_load(i)
-        a.panes[i].vt.become(move fresh)
+        a.panes[i].renew(move fresh)
         a.panes[i].serial = serial
         a.panes[i].link = .Attaching
         a.panes[i].partial = !shown
-        a.panes[i].alternate = false
         a.panes[i].led = 0
         a.panes[i].focus = 0
     }

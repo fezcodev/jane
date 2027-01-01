@@ -47,7 +47,7 @@ fn App.ask(mut a: App, method: str, params: str, move what: Ask) {
 }
 
 /// The line to hc is gone, and all that hung on it.
-fn App.lost(mut a: App) {
+fn App.lost(mut a: App) needs { Gh } {
     a.online = false
     a.out.clear()
     a.terms_ready = false
@@ -61,15 +61,7 @@ fn App.lost(mut a: App) {
     a.slot.reading = false
     a.slot.sent = 0
     a.slot.stale = true
-    for p in mut a.panes {
-        if p.link != Link.Ended { p.link = .Idle }
-        p.channel = 0
-        p.load_channel = 0
-        p.load_serial = 0
-        p.led = 0
-        p.focus = 0
-        p.queued.clear()
-    }
+    for p in mut a.panes { p.go_offline() }
     a.dirty = true
 }
 

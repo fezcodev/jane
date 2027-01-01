@@ -99,6 +99,11 @@ class Screen:
                 else:
                     self.ended = True
 
+    def step(self, seconds=0.5):
+        """Reads the next frame, if one comes in time: all that the program writes in one go."""
+        before = self.bytes
+        self.pump(seconds, lambda: self.bytes > before and self.raw.rfind(b"\x1b[?2026h") <= self.raw.rfind(b"\x1b[?2026l"))
+
     def send(self, data):
         data = data.encode() if isinstance(data, str) else data
         while data and not self.ended:
