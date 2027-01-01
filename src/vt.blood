@@ -20,6 +20,8 @@ struct Vt {
     priv effects: u64 = 0
     cols: u16 = 0
     rows: u16 = 0
+    /// Goes up with everything that may change the text.
+    changes: u64 = 0
 }
 
 @derive(Copy)
@@ -93,11 +95,13 @@ fn Vt.become(mut v: Vt, move next: Vt) needs { Gh } {
 
 fn Vt.feed(mut v: Vt, data: [u8]) needs { Gh } {
     if v.term == 0 { return }
+    v.changes += 1
     Gh.term_write(v.term, data)
 }
 
 fn Vt.resize(mut v: Vt, cols: u16, rows: u16, cell_w: u32, cell_h: u32) needs { Gh } {
     if v.term == 0 { return }
+    v.changes += 1
     v.cols = cols
     v.rows = rows
     let _ = Gh.term_resize(v.term, cols, rows, cell_w, cell_h)
@@ -186,14 +190,20 @@ fn Vt.unselect(v: Vt) needs { Gh } { let _ = Gh.set_raw(v.term, SET_SELECTION, 0
 fn Vt.selected_text(v: Vt) -> Vec<u8> needs { Gh } {
     let what = GridSelection {}
     if Gh.get_selection(v.term, GET_SELECTION, mut what) != 0 { return [] }
+    v.text_of(what, true)
+}
+
+/// The text from one cell to another. `neat` joins the rows of a long line, and leaves out
+/// spaces at the end of lines.
+fn Vt.text_of(v: Vt, what: GridSelection, neat: bool) -> Vec<u8> needs { Gh } {
     let f: u64 = 0
     if Gh.format_new(0, mut f, v.term) != 0 { return [] }
     defer Gh.format_free(f)
-    let on = true
-    let _ = Gh.format_flag(f, FORMAT_UNWRAP, mut on)
-    let _ = Gh.format_flag(f, FORMAT_TRIM, mut on)
+    let (joins, trims) = (neat, neat)
+    let _ = Gh.format_flag(f, FORMAT_UNWRAP, mut joins)
+    let _ = Gh.format_flag(f, FORMAT_TRIM, mut trims)
     if Gh.format_selection(f, FORMAT_SELECTION, what) != 0 { return [] }
-    let size: u64 = 4096
+    let size = if neat { 4096 } else { (v.cols.to_u64() + 1) * v.bar().total }
     loop {
         let buf: Vec<u8> = Vec.zeroed_u8(size)
         let written: u64 = 0

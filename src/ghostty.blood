@@ -35,6 +35,9 @@ const ROW_CELLS: i32 = 3
 const ROW_SELECTION: i32 = 4
 const ROW_CELLS_RAW: i32 = 5
 const CELLS_STYLE: i32 = 2
+// Keys of ghostty_row_get.
+const ROW_WRAP: i32 = 1
+const ROW_CLUSTERS: i32 = 3
 
 // Keys of ghostty_formatter_set.
 const FORMAT_UNWRAP: i32 = 2
@@ -118,6 +121,9 @@ extern service Gh {
     fn set_selection(t: u64, key: i32, value: GridSelection) -> i32 = "ghostty_terminal_set"
     fn grid_ref(t: u64, move at: GridPoint, mut out: GridRef) -> i32 = "ghostty_terminal_grid_ref"
     fn grid_text(at: GridRef, mut out: [u32], mut written: u64) -> i32 = "ghostty_grid_ref_graphemes"
+    fn ref_cell(at: GridRef, mut out: u64) -> i32 = "ghostty_grid_ref_cell"
+    fn ref_row(at: GridRef, mut out: u64) -> i32 = "ghostty_grid_ref_row"
+    fn row_flag(row: u64, key: i32, mut out: bool) -> i32 = "ghostty_row_get"
     fn select_word(t: u64, o: WordOptions, mut out: GridSelection) -> i32 = "ghostty_terminal_select_word"
 
     fn format_new(alloc: u64, mut out: u64, t: u64) -> i32 = "ghostty_formatter_terminal_new"

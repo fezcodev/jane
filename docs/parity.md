@@ -36,7 +36,7 @@ Measured against Herdr's own TUI, version 0.9.5, plus what a client of `hc` can 
 | Prefix | done | Twice sends it. |
 | Navigate | part | Up, down, enter, tab, and the bare key of every prefix binding. Missing: machine rows, own keys. |
 | Resize | done | |
-| Copy | part | Moving, selecting, copying. Missing: search, words, whole lines. |
+| Copy | part | Moving, selecting, copying. Search goes to each match, without marking the others. Missing: words, whole lines. |
 
 ## Key bindings
 

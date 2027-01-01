@@ -84,6 +84,22 @@ def test_a_flood_ends_with_the_right_screen(t):
     t.see(r"^.{26}3000000 *[▐▕]?\n.{26}DONE", 60)
 
 
+def test_search_in_copy_mode(t):
+    t.ready()
+    t.send("echo nee''dle one; seq 500; echo NEE''DLE two\r")
+    t.see(r"^.{26}NEEDLE two")
+    t.act("[")
+    t.see(r" COPY ")
+    t.send("/needlex\x7f\r")
+    t.see(r"needle \(2\)")
+    t.see(r"^.{26}needle one")
+    t.send("n")
+    t.see(r"^.{26}NEEDLE two")
+    t.send("v$y")
+    same(t.copied(), "NEEDLE two")
+    t.gone(r" COPY ")
+
+
 def test_copy_mode(t):
     t.ready()
     t.send("echo copy this\r")

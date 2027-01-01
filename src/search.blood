@@ -1,0 +1,256 @@
+/// Finds text in a terminal and its scrollback.
+///
+/// Ghostty gives the text of all rows in one call, which takes a tenth of the time of asking for each cell. Cells
+/// are only read on lines with a match whose text does not tell which cell a character is in.
+namespace jane
+
+/// No more rows than this count as one line that wraps.
+priv const LINE_ROWS: u64 = 4096
+/// Stands in the cells of an image, and reads as a space.
+priv const IMAGE_CELL: u32 = 0x10_eeee
+priv const IMAGE_TEXT: str = "\u{10eeee}"
+
+/// A match: its first and its last cell. Rows count from the oldest line, like those of a `Picked`.
+@derive(Copy, Eq)
+struct Match { x: u16, y: u64, to_x: u16, to_y: u64 }
+
+/// The matches of the last search, which stay good until the terminal prints something. `typing` is on while the
+/// text is being typed, and `back` says that the search goes towards older lines.
+struct Found { query: str = "", typing: bool = false, back: bool = false, hits: Vec<Match> = [], priv term: u64 = 0, priv changes: u64 = 0 }
+
+/// Searches, or keeps what the last search found.
+fn Found.look(mut f: Found, v: Vt, query: str) needs { Gh } {
+    if f.query == query && f.term == v.term && f.changes == v.changes { return }
+    f.query = query.clone()
+    f.term = v.term
+    f.changes = v.changes
+    f.hits = v.find(query)
+}
+
+/// The number of the next match after a cell, or of the one before it. It goes round at the ends.
+fn Found.next(f: Found, x: u16, y: u64, forward: bool) -> Option<u64> {
+    let n = f.hits.len()
+    if n == 0 { return .None }
+    if forward { return .Some(f.hits.find_index({ h => h.y > y || (h.y == y && h.x > x) }) ?? 0) }
+    for i in 0..n {
+        let h = f.hits[n - 1 - i]
+        if h.to_y < y || (h.to_y == y && h.to_x < x) { return .Some(n - 1 - i) }
+    }
+    .Some(n - 1)
+}
+
+/// A key while the text to search for is typed. True when it is complete.
+fn App.search_key(mut a: App, p: Press) -> bool {
+    a.dirty = true
+    if p.code == terminal.KEY_ENTER {
+        a.found.typing = false
+        return true
+    }
+    if p.code == terminal.KEY_ESCAPE { a.found = Found {} }
+    else { a.found.query = edited(a.found.query, p) }
+    false
+}
+
+/// Moves the cursor of copy mode to the next match, or to the one before.
+fn App.to_match(mut a: App, v: Vt, forward: bool) needs { Gh } {
+    let query = a.found.query.clone()
+    a.found.look(v, query)
+    if a.found.next(a.picked.x, a.picked.y, forward) is .Some(i) {
+        a.picked.x = a.found.hits[i].x
+        a.picked.y = a.found.hits[i].y
+    }
+}
+
+/// What the mode bar says about the search.
+fn Found.label(f: Found) -> str { if f.typing { f.query.clone() } else { "${f.query} (${f.hits.len()})" } }
+
+/// What to look for. Small letters find large ones too, as long as there is no large one in it.
+struct Needle { chars: Vec<u32>, fold: bool, text: Vec<u8>, ascii: bool }
+
+fn Needle.new(query: str) -> Needle {
+    let fold = true
+    for c in query.chars() { if std.text.lower_char(c) != c { fold = false } }
+    let chars: Vec<u32> = []
+    for c in query.chars() { chars.push(scalar(c)) }
+    let text = std.bytes.of_str(query)
+    let ascii = std.bytes.is_ascii(text)
+    Needle { chars, fold, text, ascii }
+}
+
+/// One character of a line, and the cell that it is in. `first` and `last` say where the text of a cell begins and ends.
+@derive(Copy)
+struct Mark { c: u32, x: u16, to_x: u16, y: u64, first: bool, last: bool }
+
+/// Every match in the whole terminal, from the oldest line on. None of them overlap.
+fn Vt.find(v: Vt, query: str) -> Vec<Match> needs { Gh } {
+    let out: Vec<Match> = []
+    let needle = Needle.new(query)
+    if needle.chars.len() == 0 || v.term == 0 { return out }
+    let total = v.bar().total
+    let text = v.all_text(total)
+    // The same with small letters, so that most lines are only compared.
+    let low = if needle.fold { lowered(text) } else { text.clone() }
+    let starts: Vec<u64> = []
+    let joined: Vec<u8> = []
+    let (at, top, gaps): (u64, u64, bool) = (0, 0, false)
+    for y in 0..total {
+        if at > text.len() { break }
+        let end = std.bytes.find_byte(text, at, text.len(), '\n')
+        if starts.len() == 0 { top = y }
+        let wraps = v.wraps(y)
+        if wraps && !v.is_full(y) { gaps = true }
+        let more = wraps && y + 1 - top < LINE_ROWS && end < text.len()
+        if starts.len() == 0 && !more {
+            // A line of one row, as most are.
+            v.find_in(needle, text[at..end], low[at..end], [0], top, gaps, mut out)
+        } else {
+            starts.push(joined.len())
+            joined.push_bytes(text[at..end])
+            if !more {
+                let low = if needle.fold { lowered(joined) } else { joined.clone() }
+                v.find_in(needle, joined, low, starts, top, gaps, mut out)
+                joined.clear()
+                starts.clear()
+            }
+        }
+        if !more { gaps = false }
+        at = end + 1
+    }
+    out
+}
+
+priv fn lowered(text: [u8]) -> Vec<u8> { std.bytes.of_str(std.text.ascii_lower_str(std.text.from_utf8_lossy(text))) }
+
+/// The text of all rows, each on a line of its own, without the empty cells after the last one with text.
+priv fn Vt.all_text(v: Vt, total: u64) -> Vec<u8> needs { Gh } {
+    let s = GridSelection {}
+    if total == 0 || Gh.grid_ref(v.term, move GridPoint { tag: 2, x: 0, y: 0 }, mut s.start) != 0 { return [] }
+    if Gh.grid_ref(v.term, move GridPoint { tag: 2, x: v.cols - 1, y: (total - 1).to_u32() }, mut s.end) != 0 { return [] }
+    v.text_of(s, false)
+}
+
+/// Looks through one line. `low` is its text in small letters if those count, `starts` is where each row begins.
+priv fn Vt.find_in(v: Vt, n: Needle, text: [u8], low: [u8], starts: [u64], top: u64, gaps: bool, mut out: Vec<Match>) needs { Gh } {
+    if gaps || !std.bytes.is_ascii(text) {
+        if !gaps && !may_hold(n, text, low) { return }
+        let marks: Vec<Mark> = []
+        for i in 0..starts.len() {
+            let row = text[starts[i]..if i + 1 < starts.len() { starts[i + 1] } else { text.len() }]
+            if gaps || !v.read_plain_marks(row, top + i, n.fold, mut marks) { v.read_marks(top + i, n.fold, mut marks) }
+        }
+        find_in_marks(n, mut marks, mut out)
+        return
+    }
+    if !n.ascii { return }
+    let end = low.len()
+    while end > 0 && low[end - 1] == ' ' { end -= 1 }
+    let (at, row, size): (u64, u64, u64) = (0, 0, n.text.len())
+    loop {
+        at = std.bytes.find(low, at, end, n.text)
+        if at >= end { return }
+        while row + 1 < starts.len() && starts[row + 1] <= at { row += 1 }
+        let last = row
+        while last + 1 < starts.len() && starts[last + 1] <= at + size - 1 { last += 1 }
+        out.push(Match { x: (at - starts[row]).to_u16(), y: top + row, to_x: (at + size - 1 - starts[last]).to_u16(), to_y: top + last })
+        at += size
+    }
+}
+
+/// Whether a line with other characters than ASCII is worth a closer look.
+priv fn may_hold(n: Needle, text: [u8], low: [u8]) -> bool {
+    // The cells of images read as spaces. Two characters outside ASCII have small letters inside it.
+    if holds(text, IMAGE_TEXT) || (n.fold && (holds(text, "\u{212a}") || holds(text, "\u{130}"))) { return true }
+    if !n.fold || n.ascii { return std.bytes.find(low, 0, low.len(), n.text) < low.len() }
+    let small = std.bytes.of_str(std.text.lower(std.text.from_utf8_lossy(text)))
+    std.bytes.find(small, 0, small.len(), n.text) < small.len()
+}
+
+priv fn holds(text: [u8], part: str) -> bool { std.bytes.find(text, 0, text.len(), std.bytes.of_str(part)) < text.len() }
+
+priv fn small(c: u32) -> u32 { if std.text.Char.check(c) is .Some(x) { scalar(std.text.lower_char(x)) } else { c } }
+
+priv fn is_space(c: u32) -> bool { if std.text.Char.check(c) is .Some(x) { std.text.is_whitespace(x) } else { false } }
+
+/// Looks through a line that was read character by character.
+fn find_in_marks(n: Needle, mut marks: Vec<Mark>, mut out: Vec<Match>) {
+    while marks.len() > 0 && is_space(marks[marks.len() - 1].c) { marks.truncate(marks.len() - 1) }
+    let size = n.chars.len()
+    let i: u64 = 0
+    while i + size <= marks.len() {
+        let same = marks[i].first && marks[i + size - 1].last
+        let k: u64 = 0
+        while same && k < size {
+            same = marks[i + k].c == n.chars[k]
+            k += 1
+        }
+        if same {
+            let (a, b) = (marks[i], marks[i + size - 1])
+            out.push(Match { x: a.x, y: a.y, to_x: b.to_x, to_y: b.y })
+            i += size
+        } else { i += 1 }
+    }
+}
+
+fn Vt.read_marks(v: Vt, y: u64, fold: bool, mut out: Vec<Mark>) needs { Gh } {
+    let text: Vec<u32> = Vec.filled(64, 0)
+    for x in 0..v.cols {
+        let (at, raw): (GridRef, u64) = (GridRef {}, 0)
+        if Gh.grid_ref(v.term, move GridPoint { tag: 2, x, y: y.to_u32() }, mut at) != 0 || Gh.ref_cell(at, mut raw) != 0 { return }
+        let wide = (raw >> RAW_WIDE_SHIFT) & 3
+        // What stands beside a wide character, or at the end of a row in which one did not fit.
+        if wide >= 2 { continue }
+        let n: u64 = 0
+        if Gh.grid_text(at, mut text, mut n) != 0 || n == 0 || text[0] == IMAGE_CELL {
+            text[0] = ' '
+            n = 1
+        }
+        for i in 0..n {
+            out.push(Mark { c: if fold { small(text[i]) } else { text[i] }, x, to_x: if wide == 1 { x + 1 } else { x }, y, first: i == 0, last: i + 1 == n })
+        }
+    }
+}
+
+/// The same from the text of a row in which each character has a cell of its own. False, with nothing added, for others.
+priv fn Vt.read_plain_marks(v: Vt, text: [u8], y: u64, fold: bool, mut out: Vec<Mark>) -> bool needs { Gh } {
+    if v.row_has(y, ROW_CLUSTERS) || holds(text, IMAGE_TEXT) { return false }
+    let (before, x): (u64, u16) = (out.len(), 0)
+    for c in std.text.from_utf8_lossy(text).chars() {
+        let c = scalar(c)
+        let wide: u64 = if c > ' ' && c < 127 { 0 } else { v.width_at(x, y) }
+        if x >= v.cols || wide >= 2 {
+            out.truncate(before)
+            return false
+        }
+        out.push(Mark { c: if !fold { c } else if c < 128 { std.text.ascii_lower(c.to_u8()).to_u32() } else { small(c) }, x, to_x: if wide == 1 { x + 1 } else { x }, y, first: true, last: true })
+        // Edits between margins can take the second cell from a wide character.
+        x += if wide == 1 && v.width_at(x + 1, y) == 2 { 2 } else { 1 }
+    }
+    true
+}
+
+/// 0 for a narrow cell, 1 for a wide one, 2 for the cell after it, and 3 where one did not fit at the end of a row.
+priv fn Vt.width_at(v: Vt, x: u16, y: u64) -> u64 needs { Gh } {
+    let (at, raw): (GridRef, u64) = (GridRef {}, 0)
+    if x >= v.cols || Gh.grid_ref(v.term, move GridPoint { tag: 2, x, y: y.to_u32() }, mut at) != 0 || Gh.ref_cell(at, mut raw) != 0 { return 0 }
+    (raw >> RAW_WIDE_SHIFT) & 3
+}
+
+/// Whether the line goes on in the next row because it did not fit.
+fn Vt.wraps(v: Vt, y: u64) -> bool needs { Gh } { v.row_has(y, ROW_WRAP) }
+
+priv fn Vt.row_has(v: Vt, y: u64, what: i32) -> bool needs { Gh } {
+    let (at, row, on): (GridRef, u64, bool) = (GridRef {}, 0, false)
+    Gh.grid_ref(v.term, move GridPoint { tag: 2, x: 0, y: y.to_u32() }, mut at) == 0 && Gh.ref_row(at, mut row) == 0 && Gh.row_flag(row, what, mut on) == 0 && on
+}
+
+/// Whether the row has text up to its end, or up to the gap in which a wide character did not fit.
+priv fn Vt.is_full(v: Vt, y: u64) -> bool needs { Gh } {
+    for x in [v.cols - 1, if v.cols > 1 { v.cols - 2 } else { 0 }] {
+        let (at, raw): (GridRef, u64) = (GridRef {}, 0)
+        if Gh.grid_ref(v.term, move GridPoint { tag: 2, x, y: y.to_u32() }, mut at) != 0 || Gh.ref_cell(at, mut raw) != 0 { return false }
+        let wide = (raw >> RAW_WIDE_SHIFT) & 3
+        if wide == 3 { continue }
+        return wide == 2 || ((raw & 3) < 2 && ((raw >> 2) & RAW_CODEPOINT) != 0)
+    }
+    false
+}

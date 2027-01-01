@@ -2,7 +2,6 @@
 namespace jane
 
 extern service GhSlow {
-    fn ref_cell(at: GridRef, mut out: u64) -> i32 = "ghostty_grid_ref_cell"
     fn ref_style(at: GridRef, mut out: CellStyle) -> i32 = "ghostty_grid_ref_style"
     fn cell_u32(cell: u64, key: i32, mut out: u32) -> i32 = "ghostty_cell_get"
     fn cell_u16(cell: u64, key: i32, mut out: u16) -> i32 = "ghostty_cell_get"
@@ -58,7 +57,7 @@ priv fn slow(v: Vt, t: Tint, x: u64, y: u64) -> Seen needs { Gh, GhSlow } {
     let none = Seen { text: " ", style: terminal.style_fg_bg(t.fg, t.bg), width: 1 }
     if Gh.grid_ref(v.term, move GridPoint { tag: 1, x: x.to_u16(), y: y.to_u32() }, mut at) != 0 { return none }
     let cell: u64 = 0
-    assert GhSlow.ref_cell(at, mut cell) == 0
+    assert Gh.ref_cell(at, mut cell) == 0
     let (tag, cp, wide, word, id): (u32, u32, u32, u32, u16) = (0, 0, 0, 0, 0)
     let _ = GhSlow.cell_u32(cell, 2, mut tag)
     let _ = GhSlow.cell_u32(cell, 1, mut cp)

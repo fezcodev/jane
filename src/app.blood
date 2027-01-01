@@ -105,6 +105,7 @@ struct App {
 
     // copying.blood
     picked: Picked = Picked {}
+    found: Found = Found {}
 
     // overlays.blood
     overlays: Vec<Overlay> = []

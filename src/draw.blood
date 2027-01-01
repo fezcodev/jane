@@ -33,7 +33,9 @@ fn App.draw_bar(mut a: App, mut g: terminal.Grid) {
         .Prefix => [("", " PREFIX "), ("esc", "cancel"), (a.config.prefix.label(), "send prefix"), (a.config.keys_of(.Navigate), "workspace nav"), (a.config.keys_of(.Help), "keybinds")]
         .Navigate => [("", " NAVIGATE "), ("esc", "back"), ("↑/↓", "workspace"), ("enter", "go"), ("tab", "pane"), (a.config.keys_of(.Help), "keybinds")]
         .Resize => [("", " RESIZE "), ("h/l", "width"), ("j/k", "height"), ("esc", "done")]
-        .Copy => [("", " COPY "), ("h/j/k/l 0 $ g G ^u ^d", "move"), ("v/space", if a.picked.active { "selecting" } else { "select" }), ("y/enter", "copy"), ("q", "exit")]
+        .Copy if a.found.typing => [("", " COPY "), (if a.found.back { "?" } else { "/" }, a.found.label()), ("enter", "search"), ("esc", "cancel")]
+        .Copy if a.found.query != "" => [("", " COPY "), (if a.found.back { "?" } else { "/" }, a.found.label()), ("n/N", "next/previous"), ("y/enter", "copy"), ("q", "exit")]
+        .Copy => [("", " COPY "), ("h/j/k/l 0 $ g G ^u ^d", "move"), ("v/space", if a.picked.active { "selecting" } else { "select" }), ("/ ?", "search"), ("y/enter", "copy"), ("q", "exit")]
     }
     let x = bar.x
     for p in parts {
