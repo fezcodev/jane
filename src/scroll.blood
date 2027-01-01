@@ -1,0 +1,74 @@
+/// Lists with rows of different heights that scroll by whole rows.
+namespace jane
+
+/// A row, and the empty lines after it.
+@derive(Copy, Eq)
+struct Extent { h: u16 = 1, gap: u16 = 0 }
+
+/// The first row that shows, the last one that may be the first, and how many show.
+@derive(Copy, Eq)
+struct Metrics { start: u64 = 0, most: u64 = 0, visible: u64 = 0 }
+
+priv fn Extent.within(e: Extent, room: u16) -> u32 { std.num.min<u16>(std.num.max<u16>(e.h, 1), room).to_u32() }
+
+fn metrics(rows: Vec<Extent>, room: u16, wanted: u64) -> Metrics {
+    let n = rows.len()
+    if n == 0 || room == 0 { return Metrics {} }
+    let all = room.to_u32()
+    let used: u32 = 0
+    let most = n
+    while most > 0 {
+        let next = used + rows[most - 1].within(room) + rows[most - 1].gap.to_u32()
+        if next > all { break }
+        used = next
+        most -= 1
+    }
+    most = std.num.min<u64>(most, n - 1)
+    let start = std.num.min<u64>(wanted, most)
+    let visible: u64 = 0
+    used = 0
+    for i in start..n {
+        if used + rows[i].within(room) > all { break }
+        used += rows[i].within(room)
+        visible += 1
+        if used + rows[i].gap.to_u32() > all { break }
+        used += rows[i].gap.to_u32()
+    }
+    Metrics { start, most, visible }
+}
+
+/// The start nearest to `wanted` that shows the row `target`.
+fn reveal(rows: Vec<Extent>, room: u16, wanted: u64, target: u64) -> u64 {
+    let m = metrics(rows, room, wanted)
+    if target < m.start { return target }
+    while target >= m.start + m.visible && m.start < m.most { m = metrics(rows, room, m.start + 1) }
+    m.start
+}
+
+/// Where the thumb of the scrollbar is on its track, and how long: (top, length). Length 0 is none.
+fn Metrics.thumb(m: Metrics, track: Box4) -> (u16, u16) {
+    if m.most == 0 || track.h == 0 { return (0, 0) }
+    let h = track.h.to_u64()
+    let total = m.most + m.visible
+    let len = std.num.min<u64>(std.num.max<u64>((m.visible * h + total / 2) / total, 1), h)
+    let top = std.num.min<u64>((m.start * (h - len) + m.most / 2) / m.most, h - len)
+    (track.y + top.to_u16(), len.to_u16())
+}
+
+/// The start that puts the thumb there. `grab` is how far below its top it is held; `.None` takes its middle.
+fn Metrics.start_at(m: Metrics, track: Box4, y: u16, grab: Option<u16>) -> u64 {
+    let (_, len) = m.thumb(track)
+    if len == 0 || track.h == len { return 0 }
+    let at = less(std.num.min<u16>(std.num.max<u16>(y, track.y), track.bottom() - 1), track.y)
+    let room = (track.h - len).to_u64()
+    let top = std.num.min<u64>(less(at, grab ?? len / 2).to_u64(), room)
+    (top * m.most + room / 2) / room
+}
+
+/// How far below the top of the thumb this row is, when it is on it.
+fn Metrics.grab(m: Metrics, track: Box4, y: u16) -> Option<u16> {
+    let (top, len) = m.thumb(track)
+    if y >= top && y < top + len { .Some(y - top) } else { .None }
+}
+
+fn Metrics.step(m: Metrics, up: bool) -> u64 { if up { if m.start > 0 { m.start - 1 } else { 0 } } else { std.num.min<u64>(m.start + 1, m.most) } }

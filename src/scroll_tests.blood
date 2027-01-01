@@ -1,0 +1,37 @@
+namespace jane
+
+priv fn same(n: u64, h: u16, gap: u16) -> Vec<Extent> {
+    let out: Vec<Extent> = []
+    for _i in 0..n { out.push(Extent { h, gap }) }
+    out
+}
+
+test "rows of different heights scroll by whole rows" {
+    let mixed: Vec<Extent> = [Extent { h: 1, gap: 1 }, Extent { h: 3, gap: 1 }, Extent { h: 2 }]
+    assert metrics(mixed, 5, 0) == Metrics { start: 0, most: 2, visible: 2 }
+    assert metrics(same(20, 1, 0), 5, 40) == Metrics { start: 15, most: 15, visible: 5 }
+    assert metrics(same(2, 1, 0), 5, 3) == Metrics { start: 0, most: 0, visible: 2 }
+    assert metrics([], 5, 3) == Metrics {} && metrics(mixed, 0, 1) == Metrics {}
+}
+
+test "a row is shown with as little scrolling as it takes" {
+    let rows = same(20, 1, 0)
+    assert reveal(rows, 5, 0, 19) == 15
+    assert reveal(rows, 5, 15, 2) == 2
+    assert reveal(rows, 5, 3, 5) == 3
+    let tall: Vec<Extent> = [Extent { h: 2, gap: 1 }, Extent { h: 2, gap: 1 }, Extent { h: 2 }]
+    assert reveal(tall, 5, 0, 2) == 1
+}
+
+test "the thumb follows the list, and the list the thumb" {
+    let track = Box4 { x: 0, y: 10, w: 1, h: 10 }
+    let m = metrics(same(40, 1, 0), 10, 0)
+    let (top, len) = m.thumb(track)
+    assert top == 10 && len == 3
+    let (last, _) = Metrics { start: 30, ..m }.thumb(track)
+    assert last == 17
+    assert m.start_at(track, 19, .None) == 30 && m.start_at(track, 10, .None) == 0
+    assert m.grab(track, 11) == .Some(1) && m.grab(track, 14) is .None
+    assert m.start_at(track, 14, .Some(1)) == 13
+    assert m.step(true) == 0 && m.step(false) == 1
+}

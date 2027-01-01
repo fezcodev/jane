@@ -147,6 +147,8 @@ fn Config.read_chrome(mut c: Config, v: toml.Value) {
             "sidebar_start_collapsed" => { if c.flag(name, e.value) is .Some(on) { c.chrome.start_collapsed = on } }
             "sidebar_collapsed_mode" => { if c.one_of(name, e.value, ["compact", "hidden"]) is .Some(i) { c.chrome.collapse_hides = i == 1 } }
             "mobile_width_threshold" => { if c.size(name, e.value) is .Some(n) { c.chrome.narrow = n } }
+            // Herdr had true and false here once.
+            "pane_borders" if e.value is .Bool { v: on } => { c.chrome.borders = if on { .Auto } else { .Off } }
             "pane_borders" => { if c.one_of(name, e.value, ["auto", "always", "off"]) is .Some(i) { c.chrome.borders = if i == 0 { .Auto } else if i == 1 { .Always } else { .Off } } }
             "pane_outer_borders" => { if c.flag(name, e.value) is .Some(on) { c.chrome.outer_borders = on } }
             "pane_scrollbars" => { if c.flag(name, e.value) is .Some(on) { c.chrome.scrollbars = on } }

@@ -1,0 +1,112 @@
+/// The time of day for the tab bar, in the words of `strftime`.
+namespace jane
+
+priv const DAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+priv const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+/// A moment on the clock on the wall.
+@derive(Copy)
+struct Moment { year: i64 = 1970, month: i64 = 1, day: i64 = 1, hour: i64 = 0, minute: i64 = 0, second: i64 = 0, unix: i64 = 0, offset: i64 = 0 }
+
+/// The moment `offset` seconds east of Greenwich, from the seconds since 1970.
+fn Moment.of(unix: i64, offset: i64) -> Moment {
+    let local = unix + offset
+    let days = floor_div(local, 86_400)
+    let left = local - days * 86_400
+    // Howard Hinnant's days-to-civil: years begin in March, so that leap days come last.
+    let z = days + 719_468
+    let era = floor_div(z, 146_097)
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    Moment { year: yoe + era * 400 + (if month <= 2 { 1 } else { 0 }), month, day: doy - (153 * mp + 2) / 5 + 1, hour: left / 3600, minute: left / 60 % 60, second: left % 60, unix, offset }
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 { if a >= 0 { a / b } else { (a - b + 1) / b } }
+
+/// 0 is Sunday.
+priv fn Moment.weekday(m: Moment) -> i64 { let d = floor_div(m.unix + m.offset, 86_400) + 4; d - floor_div(d, 7) * 7 }
+
+/// Counts from 1.
+priv fn Moment.year_day(m: Moment) -> i64 {
+    let before: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+    let leap = (m.year % 4 == 0 && m.year % 100 != 0) || m.year % 400 == 0
+    before[(m.month - 1).to_u64()] + m.day + (if leap && m.month > 2 { 1 } else { 0 })
+}
+
+/// A number with at least `width` digits. `flag` is what stands after the percent sign: `-` for no padding, `_` for
+/// spaces, `0` for zeros.
+priv fn padded(n: i64, width: u64, usual: u8, flag: u8) -> str {
+    let digits = "$n"
+    if flag == '-' { return digits }
+    let fill = if flag == '_' { " " } else if flag == '0' { "0" } else if usual == ' ' { " " } else { "0" }
+    if digits.len() >= width { digits } else { "${fill.repeat(width - digits.len())}$digits" }
+}
+
+/// The text for a format, or nothing when a part of it is unknown.
+fn Moment.say(m: Moment, format: str) -> Option<str> {
+    let out = ""
+    let i: u64 = 0
+    while i < format.len() {
+        if format.byte(i) != '%' {
+            let d = std.text.decode_char(format, i)
+            out.push(format[i..i + d.len])
+            i += d.len
+            continue
+        }
+        i += 1
+        let flag: u8 = 0
+        if i < format.len() && (format.byte(i) == '-' || format.byte(i) == '_' || format.byte(i) == '0') {
+            flag = format.byte(i)
+            i += 1
+        }
+        if i >= format.len() { return .None }
+        let twelve = if m.hour % 12 == 0 { 12 } else { m.hour % 12 }
+        let day = DAYS[m.weekday().to_u64()]
+        let month = MONTHS[(m.month - 1).to_u64()]
+        let part = match format.byte(i) {
+            'H' => padded(m.hour, 2, '0', flag)
+            'k' => padded(m.hour, 2, ' ', flag)
+            'I' => padded(twelve, 2, '0', flag)
+            'l' => padded(twelve, 2, ' ', flag)
+            'M' => padded(m.minute, 2, '0', flag)
+            'S' => padded(m.second, 2, '0', flag)
+            'p' => if m.hour < 12 { "AM" } else { "PM" }
+            'P' => if m.hour < 12 { "am" } else { "pm" }
+            'Y' => "${m.year}"
+            'C' => padded(m.year / 100, 2, '0', flag)
+            'y' => padded(m.year % 100, 2, '0', flag)
+            'm' => padded(m.month, 2, '0', flag)
+            'd' => padded(m.day, 2, '0', flag)
+            'e' => padded(m.day, 2, ' ', flag)
+            'j' => padded(m.year_day(), 3, '0', flag)
+            'u' => "${if m.weekday() == 0 { 7 } else { m.weekday() }}"
+            'w' => "${m.weekday()}"
+            'U' => padded((m.year_day() + 6 - m.weekday()) / 7, 2, '0', flag)
+            'W' => padded((m.year_day() + 6 - (m.weekday() + 6) % 7) / 7, 2, '0', flag)
+            'a' => day[0..3].clone()
+            'A' => day.clone()
+            'b' | 'h' => month[0..3].clone()
+            'B' => month.clone()
+            's' => "${m.unix}"
+            'z' => { let o = if m.offset < 0 { -m.offset } else { m.offset }; "${if m.offset < 0 { "-" } else { "+" }}${padded(o / 3600, 2, '0', 0)}${padded(o / 60 % 60, 2, '0', 0)}" }
+            'T' | 'X' => m.say("%H:%M:%S") ?? ""
+            'R' => m.say("%H:%M") ?? ""
+            'r' => m.say("%I:%M:%S %p") ?? ""
+            'D' | 'x' => m.say("%m/%d/%y") ?? ""
+            'F' => m.say("%Y-%m-%d") ?? ""
+            'c' => m.say("%a %b %e %H:%M:%S %Y") ?? ""
+            'n' | 't' => " "
+            '%' => "%"
+            _ => return .None
+        }
+        out.push(part)
+        i += 1
+    }
+    .Some(out)
+}
+
+/// Whether the text can change each second, and not only each minute.
+fn has_seconds(format: str) -> bool { Moment { second: 7, unix: 7 }.say(format) != Moment { second: 8, unix: 8 }.say(format) }

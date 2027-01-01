@@ -1,0 +1,17 @@
+namespace jane
+
+test "moments become dates" {
+    let m = Moment.of(1_709_210_096, 0)
+    assert m.say("%Y-%m-%d %H:%M:%S %a %j") == .Some("2024-02-29 12:34:56 Thu 060")
+    assert Moment.of(0, -3600).say("%F %T %z %A") == .Some("1969-12-31 23:00:00 -0100 Wednesday")
+    assert Moment.of(1_735_689_599, 0).say("%d %B %y, %j") == .Some("31 December 24, 366")
+    assert Moment.of(951_782_400, 19_800).say("%c %z") == .Some("Tue Feb 29 05:30:00 2000 +0530")
+}
+
+test "a clock can read as people like it" {
+    let m = Moment.of(1_709_210_096 - 12 * 3600 + 5 * 60, 0)
+    assert m.say("%-I:%M %p") == .Some("12:39 AM") && m.say("%l%P") == .Some("12am") && m.say("%_H|%k|%-d/%-m") == .Some(" 0| 0|29/2")
+    assert m.say("100%% %R") == .Some("100% 00:39")
+    assert m.say("%Q") is .None && m.say("50%") is .None
+    assert has_seconds("%T") && has_seconds("%s") && !has_seconds("%H:%M")
+}
