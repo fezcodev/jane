@@ -169,7 +169,7 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
         let want = a.panes[i].want_cols.to_u64() * 65536 + a.panes[i].want_rows.to_u64()
         let (cols, rows) = (a.panes[i].want_cols, a.panes[i].want_rows)
         // New columns wrap the whole scrollback again, so a pane that nobody sees waits for them.
-        if a.panes[i].shown && a.panes[i].vt.is_open() && (a.panes[i].vt.cols != cols || a.panes[i].vt.rows != rows) {
+        if a.panes[i].shown && a.panes[i].vt.is_open() && !a.panes[i].vt.fits(cols, rows, a.cell_w, a.cell_h) {
             a.panes[i].vt.resize(cols, rows, a.cell_w, a.cell_h)
             a.panes[i].load.resize(cols, rows, a.cell_w, a.cell_h)
             a.panes[i].next.resize(cols, rows, a.cell_w, a.cell_h)

@@ -77,14 +77,15 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         a.take_screens()
         if a.stale { a.relayout() }
         if a.is_away() { a.look_away(std.sys.Clock.wall().ns.to_u64()) }
-        let held = a.held_until()
+        let held = std.num.max<u64>(a.held_until(), a.images.reads_until(now()))
         if a.dirty && held == 0 && now() >= shown.at + FRAME_NS && !show(mut a, mut h, mut u, mut shown) { break }
         if !a.dirty || held > 0 { a.pay() }
-        if a.images.busy() {
+        if a.images.busy() && a.images.reads_until(now()) == 0 {
             let slice = a.images.next_slice()
             let from = now()
             if !h.write(slice) { break }
             a.images.took(now() - from)
+            a.images.wrote()
             // A whole image can be placed.
             if !a.images.busy() { a.dirty = true }
         }
@@ -98,7 +99,7 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         // Wait for the host, hc, a job, or the next thing that is due.
         let until = a.timers.next(now() + TICK_NS)
         if a.dirty { until = std.num.min<u64>(until, if held > 0 { held } else { shown.at + FRAME_NS }) }
-        if a.images.busy() { until = 0 }
+        if a.images.busy() { until = a.images.reads_until(now()) }
         // A lone Escape byte becomes a key once nothing follows it for 25 ms.
         until = u.wait_deadline(until)
         let t = now()
@@ -140,6 +141,7 @@ priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Sh
     let n = u.present(s.rev)
     if !show_with(mut h, mut u, n, images) { return false }
     s.at = now()
+    a.images.wrote()
     true
 }
 

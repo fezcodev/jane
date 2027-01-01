@@ -21,6 +21,9 @@ const CHUNK: u64 = 3072
 const SLICE_NS: u64 = 4_000_000
 const SLICE_LEAST: u64 = 16 * CHUNK
 const SLICE_MOST: u64 = 340 * CHUNK
+/// While images come from hc, reading goes before drawing: until nothing came for so long, and at most for `READ_MOST`.
+const READ_GAP: u64 = 1_000_000
+const READ_MOST: u64 = 50_000_000
 /// What `packed` tries before it compresses all of an image: this many samples of so many bytes.
 const SAMPLES: u64 = 16
 const SAMPLE: u64 = 16384
@@ -72,6 +75,9 @@ struct Images {
     priv slice: u64 = SLICE_LEAST
     /// What the host may hold.
     most: u64 = HOST_BYTES
+    /// When images began to come from hc since the last frame or slice, and when the last part of one came.
+    priv coming: u64 = 0
+    priv came: u64 = 0
     priv next_id: u32 = 0
     priv frame: u64 = 0
 }
@@ -94,6 +100,21 @@ fn App.images_answered(mut a: App, reply: [u8]) needs { Gh } {
 
 /// Whether output carries a part of an image.
 fn has_image(data: [u8]) -> bool { std.bytes.find(data, 0, data.len(), b"\x1b_G") < data.len() }
+
+fn Images.hears(mut m: Images, at: u64) {
+    if m.coming == 0 { m.coming = at }
+    m.came = at
+}
+
+/// Until when the host has to wait, because more of an image is likely to come from hc. 0 for not at all.
+fn Images.reads_until(m: Images, at: u64) -> u64 {
+    if m.coming == 0 { return 0 }
+    let until = std.num.min<u64>(m.came + READ_GAP, m.coming + READ_MOST)
+    if at < until { until } else { 0 }
+}
+
+/// The host got something.
+fn Images.wrote(mut m: Images) { m.coming = 0 }
 
 /// Only terminals that were tried get compressed images. Ghostty before 1.4.0 crashes on some valid ones.
 fn inflates(name: str) -> bool {

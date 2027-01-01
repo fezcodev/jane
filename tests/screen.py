@@ -56,6 +56,7 @@ class Screen:
         self.name = name
         self.on_reply = WRITE(lambda _t, _u, data, n: self.reply(bytes(data[:n])))
         assert lib.ghostty_terminal_set(self.term, C.c_int(2), self.on_reply) == 0
+        self.slow = False
         self.raw, self.bytes, self.pixels, self.ended, self.status = b"", 0, False, False, None
         ready, go = os.pipe()
         self.pid, self.fd = pty.fork()
@@ -77,8 +78,9 @@ class Screen:
             data = b"\x1bP>|" + self.name.encode() + b"\x1b\\"
         self.send(data)
 
-    def winsize(self):
-        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", self.rows, self.cols, self.cols * CELL_W, self.rows * CELL_H))
+    def winsize(self, scale=1):
+        """Tells the program the size, with cells `scale` times as large as they are here."""
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", self.rows, self.cols, self.cols * CELL_W * scale, self.rows * CELL_H * scale))
 
     def resize(self, cols, rows):
         self.cols, self.rows = cols, rows
@@ -107,8 +109,10 @@ class Screen:
 
     def take(self):
         """Reads the output that is there."""
+        if self.slow:
+            time.sleep(0.0001)
         try:
-            data = os.read(self.fd, 1 << 16)
+            data = os.read(self.fd, 1024 if self.slow else 1 << 16)
         except BlockingIOError:
             return
         except OSError:

@@ -199,6 +199,21 @@ def test_images_follow_a_resize_and_a_split(t):
     check(t, text, pane=(x + 1, y + 1, w, 20))
 
 
+def test_images_keep_their_cells_when_only_the_size_of_a_cell_changes(t):
+    """As on a move to a screen with twice as many pixels."""
+    t.ready()
+    text = noise(200, 200).command("a=T,C=1,c=30,r=10")
+    show(t, text)
+    check(t, text, scaled=True)
+    for scale in (2, 1):
+        t.app.raw = b""
+        t.app.winsize(scale)
+        t.until("a new placement", lambda: b"a=p," in t.app.raw)
+        t.wait(0.3)
+        for cells in re.findall(rb"a=p,[^;]*,c=(\d+),r=(\d+)", t.app.raw)[-1:] or [None]:
+            same(cells, (b"30", b"10"))
+
+
 def test_images_in_placeholder_cells(t):
     t.ready()
     marks = [0x305, 0x30D, 0x30E, 0x310]
@@ -283,18 +298,18 @@ def test_programs_hear_whether_the_host_shows_images(t):
         same("i=31" in t.app.text(), images)
 
 
-def test_images_larger_than_what_hc_keeps_for_a_slow_client(t):
+def test_a_slow_host_gets_all_images_of_a_large_output(t):
+    """hc keeps 4 MiB for jane. When more waits there, it drops the images."""
     t.ready()
-    # 6 MB of output that does not shrink, in one go.
     picture = Picture(500, 400, lambda x, y: (0, 0, 0, 255))
     texts = []
     for i in range(6):
         picture.data = random.Random(i).randbytes(len(picture.data))
         texts.append(f"\x1b[{1 + i // 4 * 12};{1 + i % 4 * 22}H" + picture.command(f"a=T,C=1,i={i + 1},c=20,r=10", "raw"))
-    show(t, "".join(texts) + "\x1b[30;1Hall sent")
-    # Looking at the screen after each piece would make this a slow terminal, and hc gives up on a slow one.
-    t.wait(3)
-    t.see("all sent")
+    t.app.slow, before = True, t.app.bytes
+    show(t, "".join(texts))
+    t.until("the pixels of 6 images", lambda: t.app.bytes - before > 6 * len(picture.data) * 4 / 3, 30)
+    t.wait(0.5)
     image = part(host(t.app), *PANE)
     for i in range(6):
         x, y = i % 4 * 22 * 10 + 50, i // 4 * 12 * 20 + 50
@@ -317,6 +332,8 @@ def test_what_pi_sends(t):
     for up in (0, 1, 2, 7, 13, 20):
         text += frame(up)
         show(t, text)
+        # Reading pixels stops the host for a while, and this is more than hc keeps.
+        t.wait(0.5)
         check(t, text, scaled=True)
         t.send("\x03")
         t.see("ready>")

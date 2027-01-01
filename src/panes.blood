@@ -83,7 +83,8 @@ fn App.kill_again(mut a: App) {
 fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     a.panes[i].owed += data.len()
     if a.images.works && a.panes[i].channel != 0 && has_image(data) {
-        // When hc is far behind, it skips to the last screen, which it paints without images.
+        // When jane is 4 MiB behind, hc skips to the last screen, which it paints without images.
+        a.images.hears(now())
         let (channel, n) = (a.panes[i].channel, a.panes[i].owed)
         a.panes[i].owed = 0
         a.credit(channel, n)
