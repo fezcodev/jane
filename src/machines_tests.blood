@@ -52,3 +52,22 @@ test "an unreadable layout leaves the last one on screen" {
     let _ = s.read("", ONE.clone(), 3)
     assert s.trouble == ""
 }
+
+test "the keys stay with a terminal that another program put into a pane of its own" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        a.online = true
+        let _ = a.machines.list[0].slot.read("", ONE.clone(), 1)
+        a.gather()
+        a.edit(.Split { target: "p1", column: false, pane: "p2", term: "t2", wrap: "w" })
+        a.show_pane("p2")
+        a.relayout()
+        assert a.focused() == "t2"
+        // The write came too late: the terminal is there already, in the pane p9.
+        let theirs = a.doc.write("").replace("\"p2\"", "\"p9\"")
+        let _ = a.machines.list[0].slot.read("", theirs, 2)
+        a.gather()
+        assert a.pane() == "p9"
+        a.free()
+    }
+}

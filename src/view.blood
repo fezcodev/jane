@@ -66,7 +66,10 @@ fn App.fix_view(mut a: App) {
     let pane = a.focus.get_cloned(tab) ?? ""
     let root = a.doc.spaces[a.space_at].tabs[a.tab_at].root.clone()
     if pane == "" || !root.holds(pane) {
-        let next = if a.last_pane != "" && root.holds(a.last_pane) { a.last_pane.clone() } else { root.first_pane() }
+        // Another program can have put the terminal of that pane into another one.
+        let term = if a.tiles.tiles.find_index({ t => t.id == pane }) is .Some(i) { a.tiles.tiles[i].term.clone() } else { "" }
+        let other = if term == "" { "" } else { a.doc.pane_of(term) }
+        let next = if other != "" && root.holds(other) { other } else if a.last_pane != "" && root.holds(a.last_pane) { a.last_pane.clone() } else { root.first_pane() }
         a.focus.insert(tab, next)
     }
 }
@@ -173,7 +176,7 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
             a.panes[i].focus = focus
             a.frame(channel, KIND_FOCUS, [focus - 1])
         }
-        if a.panes[i].partial && a.panes[i].shown && !a.panes[i].alternate && a.panes[i].load_serial == 0 { a.attach(i, true) }
+        if a.panes[i].partial && a.panes[i].shown && !a.panes[i].alternate && a.panes[i].load_serial == 0 && a.is_up(machine_of(a.panes[i].address)) { a.attach(i, true) }
     }
 }
 

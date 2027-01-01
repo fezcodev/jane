@@ -331,10 +331,10 @@ fn Node.split(mut n: Node, target: str, column: bool, fresh: Node, wrap: str) ->
     false
 }
 
-/// Takes out the pane that shows `term`, or without one the node `id`.
+/// Takes out the pane that shows `term`, or without one the pane `id`. A split can have the same id.
 fn Node.remove(mut n: Node, id: str, term: str) -> bool {
     for i in 0..n.kids.len() {
-        if if term != "" { n.kids[i].term == term } else { n.kids[i].id == id } {
+        if if term != "" { n.kids[i].term == term } else { n.kids[i].is_pane() && n.kids[i].id == id } {
             let gone = n.kids.remove(i) catch { NotFound => return false }
             if n.is_line() && n.kids.len() > 0 {
                 let heir = if i > 0 { i - 1 } else { 0 }
@@ -510,7 +510,10 @@ priv fn Doc.close_pane(mut d: Doc, id: str, term: str) {
             }
             if !d.spaces[i].tabs[j].root.remove(id, term) { continue }
             d.spaces[i].tabs[j].root.collapse()
-            if d.spaces[i].tabs[j].root.first_pane() == "" { d.close_tab(i, j) }
+            // A pane without an id counts too.
+            let left: Vec<(str, str)> = []
+            d.spaces[i].tabs[j].root.panes(mut left)
+            if left.len() == 0 { d.close_tab(i, j) }
             return
         }
     }

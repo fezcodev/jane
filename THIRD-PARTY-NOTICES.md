@@ -5,6 +5,28 @@ Whoever passes on a build of jane passes on this file with it.
 
 `tools/setup.sh` downloads Blood, Clang, Zig and herdr-core (`hc`, Apache-2.0) to build and test jane. Nothing of Clang, Zig's own code or `hc` is in this repository, and `hc` is not in the program. The name and sounds of Herdr are not used either.
 
+# The C library of the releases for Linux
+
+A release for Linux contains musl 1.2.6, and parts of GCC's libgcc under the GCC Runtime Library Exception. The program for macOS, and one that you build yourself, use the C library of the system.
+
+## musl (MIT)
+
+Copyright © 2005-2020 Rich Felker, et al.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Parts of musl come from others, under licenses of the same kind:
+
+- Mathematical functions: Copyright © 1993, 2004 Sun Microsystems; © 2003-2011 David Schultz; © 2003-2009 Steven G. Kargl; © 2003-2009 Bruce D. Evans; © 2008 Stephen L. Moshier; © 2017-2018 Arm Limited
+- `memcpy` and `memset` for arm64: Copyright © 1999-2019 Arm Limited (MIT)
+- `qsort`: Copyright © 2011 Lynn Ochs (MIT)
+
+Source, with the full list of its authors: <https://musl.libc.org/>
+
 # libghostty-vt and what it contains
 
 ## Ghostty's libghostty-vt (MIT)
