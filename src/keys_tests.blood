@@ -1,0 +1,62 @@
+namespace jane
+
+priv fn typed(k: Keys, v: Vt, code: u32, mods: u8, key: u32) -> str needs { Gh } { k.encode(v, Press { code, mods, kind: terminal.KEY_PRESS, key }).into_str_lossy() }
+
+test "keys reach programs as terminals send them" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let k = Keys.open()
+        let v = Vt.open(20, 4)
+        assert typed(k, v, 'e', 0, 'e') == "e"
+        assert typed(k, v, 'e', 0, 0) == "e"
+        assert typed(k, v, 'E', 1, 'e') == "E"
+        assert typed(k, v, 'd', 4, 'd') == "\u{4}"
+        assert typed(k, v, terminal.KEY_ENTER, 0, 13) == "\r"
+        assert typed(k, v, terminal.KEY_UP, 0, 0) == "\u{1b}[A"
+        assert typed(k, v, terminal.KEY_BACKSPACE, 0, 0) == "\u{7f}"
+        assert typed(k, v, '?', 1, '/') == "?"
+        assert typed(k, v, 233, 0, 233) == "é"
+        v.feed(b"\x1b[?1h")
+        assert typed(k, v, terminal.KEY_UP, 0, 0) == "\u{1b}OA"
+        v.free()
+        k.free()
+    }
+}
+
+test "the text of a key is never the text of the key before" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let k = Keys.open()
+        let v = Vt.open(20, 4)
+        for i in 0..2000 {
+            let c: u32 = 'a' + (i % 26).to_u32()
+            let want = ""
+            want.push_scalar(c)
+            assert typed(k, v, c, 0, c) == want
+        }
+        v.free()
+        k.free()
+    }
+}
+
+test "the mouse reaches a program that asks for it" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let k = Keys.open()
+        let v = Vt.open(20, 4)
+        assert k.mouse(v, terminal.MOUSE_PRESS, 0, 0, 2, 1, 9, 20).len() == 0
+        v.feed(b"\x1b[?1000h\x1b[?1006h")
+        assert k.mouse(v, terminal.MOUSE_PRESS, 0, 0, 2, 1, 9, 20).into_str_lossy() == "\u{1b}[<0;3;2M"
+        assert k.mouse(v, terminal.MOUSE_RELEASE, 0, 0, 2, 1, 9, 20).into_str_lossy() == "\u{1b}[<0;3;2m"
+        assert k.mouse(v, terminal.MOUSE_SCROLL_UP, 0, 0, 19, 3, 9, 20).into_str_lossy() == "\u{1b}[<64;20;4M"
+        v.free()
+        k.free()
+    }
+}
+
+test "the keys after the prefix" {
+    assert is_prefix(Press { code: 'b', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS, key: 'b' })
+    assert !is_prefix(Press { code: 'b', mods: 0, kind: terminal.KEY_PRESS, key: 'b' })
+    assert find_act(Press { code: 'c', mods: 0, kind: terminal.KEY_PRESS, key: 'c' }) == Act.NewTab
+    assert find_act(Press { code: 'X', mods: 1, kind: terminal.KEY_PRESS, key: 'x' }) == Act.CloseTab
+    assert find_act(Press { code: terminal.KEY_TAB, mods: 1, kind: terminal.KEY_PRESS, key: 0 }) == Act.CyclePrevious
+    assert find_act(Press { code: '3', mods: 0, kind: terminal.KEY_PRESS, key: '3' }) == Act.TabNumber { n: 2 }
+    assert find_act(Press { code: 'y', mods: 0, kind: terminal.KEY_PRESS, key: 'y' }) == Act.None
+}

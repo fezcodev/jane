@@ -1,0 +1,108 @@
+"""A test bed: an hc core of its own, and jane on it in a terminal of its own."""
+import base64, json, os, re, subprocess
+from screen import Screen
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CORE = HERE + "/tools/core.sh"
+PREFIX = "\x02"
+
+
+class Failed(Exception):
+    pass
+
+
+class Bed:
+    def __init__(self):
+        self.root = self.core("start")
+        self.socket = self.root + "/run/herdr-core/t.sock"
+        self.app = None
+
+    def core(self, *args):
+        done = subprocess.run([CORE, *args], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        if done.returncode:
+            raise Failed(f"core.sh {args}: {done.stderr}")
+        return done.stdout.strip()
+
+    def hc(self, *args):
+        """Runs hc against the test core and returns what it prints."""
+        return self.core("hc", self.root, *args)
+
+    def terminals(self):
+        return json.loads(self.hc("ls"))["terminals"]
+
+    def start(self, cols=120, rows=34, args=()):
+        """Starts jane. The one before, if any, is closed."""
+        self.leave()
+        jane = os.environ.get("JANE", HERE + "/jane")
+        self.app = Screen([CORE, "run", self.root, jane, "--socket", self.socket, *args], cols, rows)
+        return self.app
+
+    def ready(self, **size):
+        """Starts jane and waits for a shell with the prompt `ready> `."""
+        self.start(**size)
+        self.see(r"[$#%]$", 15)
+        self.send("PS1='ready> '; clear\r")
+        self.see(r"ready>$")
+
+    def leave(self):
+        if self.app:
+            self.app.close()
+            self.app = None
+
+    def stop(self):
+        self.leave()
+        self.core("stop", self.root)
+
+    def send(self, data):
+        self.app.send(data)
+
+    def act(self, key):
+        """The prefix, then a key."""
+        self.app.send(PREFIX + key)
+
+    def wait(self, seconds):
+        self.app.pump(seconds)
+
+    def see(self, want, seconds=8):
+        """Waits until the screen matches the pattern."""
+        if not self.app.pump(seconds, lambda: re.search(want, self.app.text(), re.M)):
+            raise Failed(f"never saw {want!r}:\n{self.app.text()}")
+
+    def gone(self, want, seconds=8):
+        """Waits until the screen does not match the pattern any more."""
+        if not self.app.pump(seconds, lambda: not re.search(want, self.app.text(), re.M)):
+            raise Failed(f"still there, {want!r}:\n{self.app.text()}")
+
+    def until(self, what, test, seconds=8):
+        if not self.app.pump(seconds, test):
+            raise Failed(f"never: {what}\n{self.app.text()}")
+
+    def find(self, pattern):
+        """Where the first match of the pattern is, as (column, row). All text before it must be one cell wide."""
+        for y, line in enumerate(self.app.lines()):
+            if m := re.search(pattern, line):
+                return m.start(), y
+        raise Failed(f"no {pattern!r} on the screen:\n{self.app.text()}")
+
+    def click(self, x, y, button=0):
+        self.app.mouse(button, x, y)
+        self.app.mouse(button, x, y, True)
+
+    def drag(self, x, y, to_x, to_y):
+        self.app.mouse(0, x, y)
+        self.app.mouse(32, (x + to_x) // 2, (y + to_y) // 2)
+        self.app.mouse(32, to_x, to_y)
+        self.wait(0.2)
+        self.app.mouse(0, to_x, to_y, True)
+
+    def copied(self, seconds=4):
+        """What jane puts on the clipboard of the host terminal from here on."""
+        self.app.raw = b""
+        pattern = rb"\x1b\]52;c?;([A-Za-z0-9+/=]+)"
+        self.until("a clipboard write", lambda: re.search(pattern, self.app.raw), seconds)
+        return base64.b64decode(re.search(pattern, self.app.raw)[1]).decode()
+
+
+def same(got, want):
+    if got != want:
+        raise Failed(f"got {got!r}, want {want!r}")

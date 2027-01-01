@@ -1,0 +1,362 @@
+/// One emulated terminal, and how its cells land in the screen grid.
+///
+/// A `Vt` owns everything it has in Ghostty. It can be moved but not copied, so each handle has one owner,
+/// who calls `free`. An empty one (`Vt.none`) has no terminal: every call on it does nothing.
+namespace jane
+
+const MODE_FOCUS: u16 = 1004
+const MODE_ALT_SCROLL: u16 = 1007
+const MODE_PASTE: u16 = 2004
+const MODE_SYNC: u16 = 2026
+const MODE_GRAPHEMES: u16 = 2027
+
+const SCROLLBACK_BYTES: u64 = 10_000_000
+
+struct Vt {
+    term: u64 = 0
+    priv state: u64 = 0
+    priv rows_it: u64 = 0
+    priv cells_it: u64 = 0
+    priv effects: u64 = 0
+    cols: u16 = 0
+    rows: u16 = 0
+}
+
+@derive(Copy)
+struct VtCursor { x: u16 = 0, y: u16 = 0, shown: bool = false, shape: i32 = 1, blink: bool = false }
+
+fn Vt.none() -> Vt { Vt {} }
+
+fn Vt.is_open(v: Vt) -> bool { v.term != 0 }
+
+fn Vt.open(cols: u16, rows: u16) -> Vt needs { Gh, Hooks } {
+    let v = Vt { cols, rows }
+    if Gh.term_new(0, mut v.term, cols, rows) != 0 { return Vt.none() }
+    v.effects = std.hot.box_new<Effects>(move Effects {})
+    let limit = SCROLLBACK_BYTES
+    let _ = Gh.set_u64(v.term, SET_SCROLLBACK_BYTES, mut limit)
+    // Programs that ask must not hear that images work, as nothing draws them yet.
+    let images: u64 = 0
+    let _ = Gh.set_u64(v.term, SET_IMAGE_LIMIT, mut images)
+    let _ = Gh.set_mode(v.term, SET_MODE_DEFAULT, ModeValue { mode: MODE_GRAPHEMES, on: true })
+    let _ = Gh.set_raw(v.term, SET_USERDATA, v.effects)
+    let _ = Gh.set_pty(v.term, SET_WRITE_PTY, Hooks.on_reply())
+    let _ = Gh.set_bell(v.term, SET_BELL, Hooks.on_bell())
+    v
+}
+
+/// The render state is made on first draw, so hidden terminals stay small.
+fn Vt.ready(mut v: Vt) needs { Gh } {
+    if v.state == 0 && v.term != 0 {
+        let _ = Gh.state_new(0, mut v.state)
+        let _ = Gh.rows_new(0, mut v.rows_it)
+        let _ = Gh.cells_new(0, mut v.cells_it)
+    }
+}
+
+/// Drops the render state: the next draw reads every row anew.
+fn Vt.forget(mut v: Vt) needs { Gh } {
+    if v.state != 0 {
+        Gh.cells_free(v.cells_it)
+        Gh.rows_free(v.rows_it)
+        Gh.state_free(v.state)
+        v.cells_it = 0
+        v.rows_it = 0
+        v.state = 0
+    }
+}
+
+/// Releases everything and leaves an empty `Vt`. Once more does nothing.
+fn Vt.free(mut v: Vt) needs { Gh } {
+    v.forget()
+    if v.term != 0 {
+        Gh.term_free(v.term)
+        std.hot.box_drop<Effects>(v.effects)
+        v.term = 0
+        v.effects = 0
+    }
+}
+
+/// Puts `next` in the place of this terminal, which ends.
+fn Vt.become(mut v: Vt, move next: Vt) needs { Gh } {
+    v.free()
+    v = move next
+}
+
+fn Vt.feed(mut v: Vt, data: [u8]) needs { Gh } {
+    if v.term == 0 { return }
+    Gh.term_write(v.term, data)
+    // Ghostty does not mark the rows that move when the scrollback is erased.
+    if erases_scrollback(data) { v.forget() }
+}
+
+fn erases_scrollback(data: [u8]) -> bool { std.bytes.find(data, 0, data.len(), b"\x1b[3J") < data.len() }
+
+fn Vt.resize(mut v: Vt, cols: u16, rows: u16, cell_w: u32, cell_h: u32) needs { Gh } {
+    if v.term == 0 { return }
+    v.cols = cols
+    v.rows = rows
+    v.forget()
+    let _ = Gh.term_resize(v.term, cols, rows, cell_w, cell_h)
+}
+
+fn Vt.take_replies(v: Vt) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let _ = std.hot.try_with_box_mut<Effects, ()>(v.effects) { mut e =>
+        if e.replies.len() > 0 { std.mem.swap(mut out, mut e.replies) }
+    }
+    out
+}
+
+fn Vt.take_bell(v: Vt) -> bool {
+    let rang = false
+    let _ = std.hot.try_with_box_mut<Effects, ()>(v.effects) { mut e =>
+        rang = e.bell
+        e.bell = false
+    }
+    rang
+}
+
+fn Vt.mode(v: Vt, mode: u16) -> bool needs { Gh } {
+    let value = ModeValue { mode, on: false }
+    let _ = Gh.get_mode(v.term, GET_MODE, mut value)
+    value.on
+}
+
+fn Vt.set_mode(v: Vt, mode: u16, on: bool) needs { Gh } { let _ = Gh.set_mode(v.term, SET_MODE, ModeValue { mode, on }) }
+
+fn Vt.alternate(v: Vt) -> bool needs { Gh } {
+    let screen: i32 = 0
+    let _ = Gh.get_i32(v.term, GET_SCREEN, mut screen)
+    screen == 1
+}
+
+fn Vt.wants_mouse(v: Vt) -> bool needs { Gh } {
+    let on = false
+    let _ = Gh.get_bool(v.term, GET_MOUSE_TRACKING, mut on)
+    on
+}
+
+fn Vt.bar(v: Vt) -> Scrollbar needs { Gh } {
+    let bar = Scrollbar {}
+    let _ = Gh.get_bar(v.term, GET_SCROLLBAR, mut bar)
+    bar
+}
+
+fn Scrollbar.most(b: Scrollbar) -> u64 { if b.total > b.len { b.total - b.len } else { 0 } }
+
+fn Vt.scrolled_back(v: Vt) -> bool needs { Gh } {
+    let bar = v.bar()
+    bar.offset < bar.most()
+}
+
+fn Vt.scroll(v: Vt, lines: i64) needs { Gh } { let _ = Gh.term_scroll(v.term, move ScrollTo { tag: 2, value: lines }) }
+
+fn Vt.to_bottom(v: Vt) needs { Gh } { let _ = Gh.term_scroll(v.term, move ScrollTo { tag: 1 }) }
+
+fn Vt.to_row(v: Vt, row: u64) needs { Gh } { let _ = Gh.term_scroll(v.term, move ScrollTo { tag: 3, value: row.to_i64() }) }
+
+/// Packs some scrollback that nobody looks at. True while there is more to do.
+fn Vt.compress(v: Vt) -> bool needs { Gh } {
+    let result: i32 = 0
+    Gh.term_compress(v.term, 0, mut result) == 0 && result == 1
+}
+
+/// Selects from one cell to another, both in rows of the whole screen with its scrollback.
+fn Vt.select(v: Vt, ax: u16, ay: u64, bx: u16, by: u64) -> bool needs { Gh } {
+    let s = GridSelection {}
+    let r1 = Gh.grid_ref(v.term, move GridPoint { tag: 2, x: ax, y: ay.to_u32() }, mut s.start)
+    let r2 = Gh.grid_ref(v.term, move GridPoint { tag: 2, x: bx, y: by.to_u32() }, mut s.end)
+    r1 == 0 && r2 == 0 && Gh.set_selection(v.term, SET_SELECTION, s) == 0
+}
+
+/// Selects the word at a cell of the whole screen.
+fn Vt.select_word(v: Vt, x: u16, y: u64) -> bool needs { Gh } {
+    let at = GridRef {}
+    if Gh.grid_ref(v.term, move GridPoint { tag: 2, x, y: y.to_u32() }, mut at) != 0 { return false }
+    let word = GridSelection {}
+    Gh.select_word(v.term, WordOptions { at }, mut word) == 0 && Gh.set_selection(v.term, SET_SELECTION, word) == 0
+}
+
+fn Vt.unselect(v: Vt) needs { Gh } { let _ = Gh.set_raw(v.term, SET_SELECTION, 0) }
+
+fn Vt.selected_text(v: Vt) -> Vec<u8> needs { Gh } {
+    let what = GridSelection {}
+    if Gh.get_selection(v.term, GET_SELECTION, mut what) != 0 { return [] }
+    let f: u64 = 0
+    if Gh.format_new(0, mut f, v.term) != 0 { return [] }
+    defer Gh.format_free(f)
+    let on = true
+    let _ = Gh.format_flag(f, FORMAT_UNWRAP, mut on)
+    let _ = Gh.format_flag(f, FORMAT_TRIM, mut on)
+    if Gh.format_selection(f, FORMAT_SELECTION, what) != 0 { return [] }
+    let size: u64 = 4096
+    loop {
+        let buf: Vec<u8> = Vec.zeroed_u8(size)
+        let written: u64 = 0
+        let r = Gh.format_text(f, mut buf, mut written)
+        if r == 0 {
+            buf.truncate(written)
+            return buf
+        }
+        if r != OUT_OF_SPACE || written <= size { return [] }
+        size = written
+    }
+}
+
+/// The bytes that paste this text, as the program in the terminal wants them.
+fn Vt.paste(v: Vt, text: [u8]) -> Vec<u8> needs { Gh } {
+    let data: Vec<u8> = text.to_vec()
+    let out: Vec<u8> = Vec.zeroed_u8(data.len() + 32)
+    let written: u64 = 0
+    let r = Gh.paste(mut data, v.mode(MODE_PASTE), mut out, mut written)
+    if r == 0 { out.truncate(written) } else { out.clear() }
+    out
+}
+
+/// The two packed lanes of one row, reused between rows.
+struct Lanes { a: Vec<u64> = [], b: Vec<u64> = [], text: Vec<u32> = [] }
+
+fn style_bits(s: CellStyle) -> u16 {
+    let f = s.flags
+    let bits: u16 = 0
+    if (f & 1) != 0 { bits |= terminal.ATTR_BOLD.bits }
+    if (f & 2) != 0 { bits |= terminal.ATTR_ITALIC.bits }
+    if (f & 4) != 0 { bits |= terminal.ATTR_DIM.bits }
+    if (f & 8) != 0 { bits |= terminal.ATTR_BLINK.bits }
+    if (f & 16) != 0 { bits |= terminal.ATTR_REVERSE.bits }
+    if (f & 32) != 0 { bits |= terminal.ATTR_HIDDEN.bits }
+    if (f & 64) != 0 { bits |= terminal.ATTR_STRIKE.bits }
+    if (f & 128) != 0 { bits |= terminal.ATTR_OVERLINE.bits }
+    let line = (f >> 8) & 7
+    if line == 3 { bits |= terminal.ATTR_UNDERCURL.bits } else if line != 0 { bits |= terminal.ATTR_UNDERLINE.bits }
+    bits
+}
+
+fn slot_color(i: u8) -> terminal.Color { if i < 16 { terminal.ansi(i) } else { terminal.palette(i) } }
+
+fn style_color(c: StyleColor) -> terminal.Color {
+    if c.tag == 1 { slot_color(c.r) } else if c.tag == 2 { terminal.rgb(c.r, c.g, c.b) } else { terminal.Color.Default }
+}
+
+/// Draws the visible rows into `r` of the grid, from row `skip` on. Selected cells get the colors of `marked`.
+fn Vt.draw(mut v: Vt, mut g: terminal.Grid, r: ui.tokens.Area, mut l: Lanes, marked: terminal.Style, skip: u16) -> VtCursor needs { Gh } {
+    v.ready()
+    let _ = Gh.state_update(v.state, v.term)
+    let _ = Gh.state_u64(v.state, STATE_ROWS, mut v.rows_it)
+    let y: u64 = 0
+    for _i in 0..skip { let _ = Gh.rows_next(v.rows_it) }
+    let width = r.w.to_u64()
+    let marked_lane = terminal.pack_cell_b(marked.fg, marked.bg)
+    while y < r.h.to_u64() && Gh.rows_next(v.rows_it) {
+        l.a.clear()
+        l.b.clear()
+        let _ = Gh.row_cells(v.rows_it, ROW_CELLS, mut v.cells_it)
+        let chosen = RowSelection {}
+        let has_selection = Gh.row_selection(v.rows_it, ROW_SELECTION, mut chosen) == 0
+        let seen_style: u16 = 0
+        let bits: u16 = 0
+        let lane_b: u64 = terminal.BLANK_B
+        while l.a.len() < width && Gh.cells_next(v.cells_it) {
+            let raw: u64 = 0
+            let _ = Gh.cells_raw(v.cells_it, CELLS_RAW, mut raw)
+            let a: u64 = terminal.BLANK_A
+            let b: u64 = terminal.BLANK_B
+            if raw != 0 {
+                let tag: u32 = 0
+                let _ = Gh.cell_u32(raw, CELL_CONTENT, mut tag)
+                if tag >= 2 {
+                    let word: u32 = 0
+                    let bg = if tag == 2 {
+                        let _ = Gh.cell_u32(raw, CELL_PALETTE, mut word)
+                        slot_color((word & 255).to_u8())
+                    } else {
+                        let _ = Gh.cell_u32(raw, CELL_RGB, mut word)
+                        terminal.rgb((word & 255).to_u8(), ((word >> 8) & 255).to_u8(), ((word >> 16) & 255).to_u8())
+                    }
+                    b = terminal.pack_cell_b(terminal.Color.Default, bg)
+                } else {
+                    let style: u16 = 0
+                    let _ = Gh.cell_u16(raw, CELL_STYLE_ID, mut style)
+                    if style != seen_style {
+                        seen_style = style
+                        if style == 0 {
+                            bits = 0
+                            lane_b = terminal.BLANK_B
+                        } else {
+                            let s = CellStyle {}
+                            let _ = Gh.cells_style(v.cells_it, CELLS_STYLE, mut s)
+                            bits = style_bits(s)
+                            lane_b = terminal.pack_cell_b(style_color(s.fg), style_color(s.bg))
+                        }
+                    }
+                    let attr = terminal.Attr { bits }
+                    b = lane_b
+                    let cp: u32 = 0
+                    let _ = Gh.cell_u32(raw, CELL_CODEPOINT, mut cp)
+                    let wide: u32 = 0
+                    let _ = Gh.cell_u32(raw, CELL_WIDE, mut wide)
+                    if wide == 2 {
+                        a = terminal.pack_cell_a(0, attr, 0)
+                    } else if cp == 0 || wide == 3 {
+                        a = terminal.pack_cell_a(' ', attr, 1)
+                    } else {
+                        let glyph = if tag == 1 { v.cluster(l.a.len().to_u16(), (y + skip.to_u64()).to_u32(), mut g, mut l.text, cp) } else { cp }
+                        a = terminal.pack_cell_a(glyph, attr, if wide == 1 { 2u8 } else { 1u8 })
+                    }
+                }
+            }
+            if has_selection && l.a.len() >= chosen.from.to_u64() && l.a.len() <= chosen.to.to_u64() { b = marked_lane }
+            l.a.push(a)
+            l.b.push(b)
+        }
+        while l.a.len() < width {
+            l.a.push(terminal.BLANK_A)
+            l.b.push(terminal.BLANK_B)
+        }
+        let _ = terminal.put_lanes(mut g, r.y.to_u64() + y, r.x.to_u64(), l.a, l.b)
+        y += 1
+    }
+    while y < r.h.to_u64() {
+        terminal.clear_rect(mut g, ui.tokens.Area.new(r.x, r.y + y.to_u16(), r.w, 1), terminal.default_style())
+        y += 1
+    }
+    v.cursor()
+}
+
+fn Vt.cursor_now(mut v: Vt) -> VtCursor needs { Gh } {
+    v.ready()
+    let _ = Gh.state_update(v.state, v.term)
+    v.cursor()
+}
+
+/// The glyph of a cell of several code points, such as a flag. The render state was just updated, so the
+/// terminal still has the same cell there.
+fn Vt.cluster(v: Vt, x: u16, y: u32, mut g: terminal.Grid, mut text: Vec<u32>, first: u32) -> u32 needs { Gh } {
+    let at = GridRef {}
+    if Gh.grid_ref(v.term, move GridPoint { tag: 1, x, y }, mut at) != 0 { return first }
+    text.clear()
+    for _i in 0..64 { text.push(0) }
+    let n: u64 = 0
+    if Gh.grid_text(at, mut text, mut n) != 0 || n < 2 { return first }
+    let s = ""
+    for i in 0..n { s.push_scalar(text[i]) }
+    terminal.pool_intern(mut g.pool, s)
+}
+
+/// The cursor as the last draw saw it.
+fn Vt.cursor(v: Vt) -> VtCursor needs { Gh } {
+    let c = VtCursor {}
+    let visible = false
+    let inside = false
+    let _ = Gh.state_bool(v.state, STATE_CURSOR_VISIBLE, mut visible)
+    let _ = Gh.state_bool(v.state, STATE_CURSOR_INSIDE, mut inside)
+    if visible && inside {
+        c.shown = true
+        let _ = Gh.state_u16(v.state, STATE_CURSOR_X, mut c.x)
+        let _ = Gh.state_u16(v.state, STATE_CURSOR_Y, mut c.y)
+        let _ = Gh.state_i32(v.state, STATE_CURSOR_SHAPE, mut c.shape)
+        let _ = Gh.state_bool(v.state, STATE_CURSOR_BLINKS, mut c.blink)
+    }
+    c
+}

@@ -1,0 +1,155 @@
+/// Every call to Ghostty at least once. A struct or a key that does not fit the library shows here.
+namespace jane
+
+priv fn shown(mut v: Vt, w: u16, h: u16) -> terminal.Grid needs { Gh } {
+    let g = terminal.new_grid(w.to_u64(), h.to_u64())
+    let lanes = Lanes {}
+    let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, w, h), mut lanes, terminal.style_fg_bg(terminal.ansi(0), terminal.ansi(7)), 0)
+    g
+}
+
+priv fn line(g: terminal.Grid, y: u64) -> str {
+    let out = ""
+    for x in 0..g.cols { if terminal.cell_width(g, x, y) > 0 { out.push(terminal.cell_text(g, x, y)) } }
+    out.trim_end()
+}
+
+test "text, colors and wide characters reach the grid" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = Vt.open(20, 4)
+        assert v.is_open()
+        v.feed(b"\x1b[1;4;31mred\x1b[0m plain\r\n\x1b[38;2;1;2;3;48;5;200mx\x1b[0m")
+        v.feed(std.bytes.of_str("漢é\r\n👩‍🚀!"))
+        v.feed(b"\x1b[4;1H\x1b[44m\x1b[K")
+        let g = shown(mut v, 20, 4)
+        assert line(g, 0) == "red plain"
+        let s = terminal.cell_style(g, 0, 0)
+        assert s.fg == terminal.ansi(1)
+        assert terminal.attr_has(s.attr, terminal.ATTR_BOLD)
+        assert terminal.attr_has(s.attr, terminal.ATTR_UNDERLINE)
+        assert terminal.cell_style(g, 4, 0) == terminal.default_style()
+        assert line(g, 1) == "x漢é"
+        assert terminal.cell_style(g, 0, 1).fg == terminal.rgb(1, 2, 3)
+        assert terminal.cell_style(g, 0, 1).bg == terminal.palette(200)
+        assert terminal.cell_width(g, 1, 1) == 2
+        assert line(g, 2) == "👩‍🚀!"
+        assert terminal.cell_style(g, 19, 3).bg == terminal.ansi(4)
+        v.free()
+    }
+}
+
+test "the scrollback scrolls, and erasing it leaves no old rows" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = Vt.open(10, 3)
+        for i in 0..50 { v.feed(std.bytes.of_str("line $i\r\n")) }
+        assert v.bar().total == 51
+        assert !v.scrolled_back()
+        v.scroll(-3)
+        assert v.scrolled_back()
+        assert line(shown(mut v, 10, 3), 0) == "line 45"
+        v.to_row(0)
+        assert line(shown(mut v, 10, 3), 0) == "line 0"
+        v.to_bottom()
+        assert line(shown(mut v, 10, 3), 0) == "line 48"
+        v.to_row(7)
+        v.feed(b"\x1b[3J")
+        assert v.bar().total == 3
+        assert line(shown(mut v, 10, 3), 0) == "line 48"
+        v.resize(6, 2, 9, 20)
+        assert v.cols == 6
+        v.free()
+    }
+}
+
+test "the scrollback keeps far more than Ghostty's default" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = Vt.open(80, 24)
+        for i in 0..5000 { v.feed(std.bytes.of_str("a line of some length, number $i\r\n")) }
+        assert v.bar().total == 5001
+        while v.compress() {}
+        v.to_row(0)
+        assert line(shown(mut v, 80, 24), 0) == "a line of some length, number 0"
+        v.free()
+    }
+}
+
+test "a selection is drawn and copied" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = Vt.open(10, 3)
+        v.feed(b"one two-three\r\nfour")
+        assert v.selected_text().len() == 0
+        assert v.select(4, 0, 2, 1)
+        assert v.selected_text().into_str_lossy() == "two-three"
+        let g = shown(mut v, 10, 3)
+        assert terminal.cell_style(g, 3, 0).bg == terminal.Color.Default
+        assert terminal.cell_style(g, 4, 0).bg == terminal.ansi(7)
+        assert terminal.cell_style(g, 2, 1).bg == terminal.ansi(7)
+        assert terminal.cell_style(g, 3, 1).bg == terminal.Color.Default
+        assert v.select_word(1, 2)
+        assert v.selected_text().into_str_lossy() == "four"
+        v.unselect()
+        assert v.selected_text().len() == 0
+        v.free()
+    }
+}
+
+test "modes, replies and the bell" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = Vt.open(10, 3)
+        assert v.mode(MODE_GRAPHEMES)
+        assert !v.mode(MODE_SYNC)
+        v.feed(b"\x1b[?2026h\x1b[?1000h\x1b[?1049h\x07\x1b[6n")
+        assert v.mode(MODE_SYNC)
+        v.set_mode(MODE_SYNC, false)
+        assert !v.mode(MODE_SYNC)
+        assert v.wants_mouse()
+        assert v.alternate()
+        assert v.take_bell()
+        assert !v.take_bell()
+        assert v.take_replies().into_str_lossy() == "\u{1b}[1;1R"
+        assert v.take_replies().len() == 0
+        v.free()
+    }
+}
+
+test "a paste is framed when the program asks for it" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = Vt.open(10, 3)
+        assert v.paste(b"a\nb").into_str_lossy() == "a\rb"
+        v.feed(b"\x1b[?2004h")
+        assert v.paste(b"a\nb").into_str_lossy() == "\u{1b}[200~a\nb\u{1b}[201~"
+        v.free()
+    }
+}
+
+test "the cursor follows the program" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = Vt.open(10, 3)
+        v.feed(b"ab\r\nc\x1b[5 q")
+        let c = v.cursor_now()
+        assert c.shown && c.x == 1 && c.y == 1 && c.shape == 0 && c.blink
+        v.feed(b"\x1b[?25l")
+        assert !v.cursor_now().shown
+        v.free()
+    }
+}
+
+test "an empty or a freed terminal does nothing" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = Vt.none()
+        v.feed(b"x")
+        v.resize(5, 5, 1, 1)
+        assert !v.select(0, 0, 1, 0)
+        assert v.selected_text().len() == 0
+        assert line(shown(mut v, 4, 2), 0) == ""
+        v.free()
+        let w = Vt.open(4, 2)
+        w.feed(b"old")
+        w.become(Vt.open(4, 2))
+        w.feed(b"new")
+        assert line(shown(mut w, 4, 2), 0) == "new"
+        w.free()
+        w.free()
+        assert !w.is_open()
+    }
+}

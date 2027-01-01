@@ -1,0 +1,49 @@
+# jane
+
+The missing TUI for [herdr-core](https://herdr.dev) (`hc`): all your terminals and coding agents in one window of text, with workspaces, tabs, splits, the mouse, and every terminal at once in a live view.
+
+> [!WARNING]
+> This is early. jane is written in [Blood](https://github.com/anomalyco/blood), a pre-alpha language, and many things are still missing. There are no releases yet: you build it yourself. Do not trust it with work that you cannot lose.
+
+jane is unofficial and not affiliated with Herdr.
+
+## What works
+
+- Terminals in workspaces, tabs and split panes, drawn with Ghostty's terminal library
+- The mouse: select and copy, scroll back, move borders, click tabs and agents
+- Copy mode, a finder for panes, and a list of agents with what each is doing
+- `ctrl+b a`: all terminals at once, live, with those that wait for you marked
+- hc goes away and comes back: jane connects again
+
+**Not yet:** settings, themes and your own keys, other machines (`--remote`), images, notifications and sounds, worktrees, updates.
+
+## Build and try it
+
+You need Linux (x86_64 or arm64) or a Mac with Apple Silicon and Apple's command line tools. You also need `bash`, `curl`, `tar` and Python 3, and on Linux `zstd` and `xz`.
+
+```sh
+git clone https://github.com/fezcodev/jane
+cd jane
+./dev try
+```
+
+This downloads the pinned compiler, libraries and `hc` into `~/.cache/jane-tools` (about 1 GB, a few minutes, only once) and checks each download. Then it opens jane on a throwaway `hc` of its own. Your real terminals are not involved, and everything ends when you leave with `ctrl+b q`. `ctrl+b ?` shows the keys.
+
+For your real session, build with `./dev build` and name the socket of your `hc`:
+
+```sh
+./jane --socket PATH
+```
+
+The layout is shared with every other program on that `hc`. Closing a pane ends the program in it.
+
+`./dev` lists everything else: tests, the random-action test, the speed test.
+
+## Credits
+
+- [Herdr](https://herdr.dev) made herdr-core, and jane follows the keys and the ways of its own interface.
+- jane descends from [rodeo](https://github.com/lukeed/rodeo) by Luke Edwards.
+- [Ghostty](https://ghostty.org)'s `libghostty-vt` emulates the terminals.
+- [Blood](https://github.com/anomalyco/blood) is the language, and brings the library that draws on your terminal.
+
+MIT, see [LICENSE](LICENSE). The notices of everything inside a build are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

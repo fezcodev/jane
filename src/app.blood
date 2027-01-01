@@ -1,0 +1,1021 @@
+/// The state of the program, and its side of the talk with hc.
+namespace jane
+
+const HISTORY: u64 = 2000
+const ADOPT_AFTER_MS: u64 = 2000
+const SYNC_LIMIT_NS: u64 = 1_000_000_000
+const ERROR_NS: u64 = 5_000_000_000
+
+const KIND_DATA: u8 = 0
+const KIND_CREDIT: u8 = 1
+const KIND_CLOSE: u8 = 2
+const KIND_RESIZE: u8 = 3
+const KIND_FOCUS: u8 = 4
+const KIND_FACTS: u8 = 5
+const KIND_AUTOMATIC: u8 = 6
+
+@derive(Copy, Eq)
+enum Link { Idle, Attaching, Attached, Ended }
+
+/// One terminal of the layout, attached to hc for as long as the program runs.
+struct Pane {
+    address: str
+    vt: Vt
+    link: Link = .Idle
+    why: str = ""
+    /// The attach this pane listens to: its number here, and its channel once hc answered.
+    serial: u64 = 0
+    channel: u32 = 0
+    /// Bytes read since the last credit went to hc.
+    owed: u64 = 0
+    want_cols: u16 = 80
+    want_rows: u16 = 24
+    shown: bool = false
+    /// The size hc last heard, as cols * 65536 + rows. 0 for none.
+    led: u64 = 0
+    /// 0 hc was not told, 1 without focus, 2 with focus.
+    focus: u8 = 0
+    /// Attached without its history, which loads when the pane is first shown.
+    partial: bool = false
+    load: Vt = Vt {}
+    load_serial: u64 = 0
+    load_channel: u32 = 0
+    load_owed: u64 = 0
+    queued: Vec<u8> = []
+    synced_ns: u64 = 0
+    alternate: bool = false
+}
+
+enum Plan { Space { folder: str, kill: Vec<str> }, Tab, Split { target: str, column: bool } }
+
+struct Launch { space: str, tab: str, pane: str, plan: Plan }
+
+/// What a request was for, so that its answer finds its way.
+enum Ask {
+    Events
+    DocGet
+    DocSet
+    Attach { address: str, serial: u64 }
+    Run { launch: Launch }
+    Check { address: str }
+    Quiet
+}
+
+@derive(Copy, Eq)
+enum Mode { Terminal, Prefix, Navigate, Resize, Copy }
+
+enum Naming { Tab { id: str }, Space { id: str }, Pane { id: str } }
+
+enum Overlay { None, Help { top: u64 }, Rename { what: Naming, text: str }, Goto { query: str, at: u64 }, Confirm { space: str, name: str }, Wall { at: u64 } }
+
+enum Drag {
+    None
+    Seam { node: str, index: u64, column: bool, start: u16, len: u16, first: f64, second: f64 }
+    Select { address: str, x: u16, y: u64 }
+    Program { address: str }
+    Word { address: str }
+}
+
+/// A selection by mouse, or the cursor and the anchor of copy mode. Rows count from the oldest line.
+struct Picked { address: str = "", ax: u16 = 0, ay: u64 = 0, x: u16 = 0, y: u64 = 0, active: bool = false }
+
+struct Early { channel: u32, kind: u8, data: Vec<u8> }
+
+/// Something on the screen that a click does.
+enum Click { Tab { id: str }, Space { id: str }, Pane { id: str }, NewTab, NewSpace, Help, Sidebar }
+
+struct Hit { area: Box4, click: Click }
+
+struct App {
+    /// Bytes for hc and for the host terminal, which the main loop sends.
+    out: std.bytes.Bytes
+    host_out: Vec<u8> = []
+    next_id: u64 = 1
+    next_serial: u64 = 1
+    asks: Map<u64, Ask> = Map.new()
+    early: Vec<Early> = []
+    online: bool = false
+    core: str = ""
+    automatic: bool = false
+    events_channel: u32 = 0
+    events_owed: u64 = 0
+    event_text: std.bytes.Bytes
+    seq: u64 = 0
+    terms_ready: bool = false
+    terms: Vec<Term> = []
+    slot: Slot = Slot {}
+    panes: Vec<Pane> = []
+    checking: Vec<str> = []
+    killing: Vec<str> = []
+    places: Map<str, str> = Map.new()
+    seen: Map<str, u64> = Map.new()
+    home: str = ""
+    ids: u64 = 0
+
+    cols: u16 = 80
+    rows: u16 = 24
+    cell_w: u32 = 0
+    cell_h: u32 = 0
+    fg: str = ""
+    bg: str = ""
+
+    space: str = ""
+    space_at: u64 = 0
+    tabs: Map<str, str> = Map.new()
+    tab_at: u64 = 0
+    focus: Map<str, str> = Map.new()
+    last_pane: str = ""
+    zoomed: Vec<str> = []
+    mode: Mode = .Terminal
+    nav: str = ""
+    overlay: Overlay = .None
+    drag: Drag = .None
+    picked: Picked = Picked {}
+    pressed_ns: u64 = 0
+    pressed_x: u16 = 0
+    pressed_y: u16 = 0
+    wall_columns: u64 = 1
+    host_focused: bool = true
+    collapsed: bool = false
+    error: str = ""
+    error_until: u64 = 0
+    regions: Regions = Regions {}
+    tiles: Tiles = Tiles {}
+    hits: Vec<Hit> = []
+    /// The layout must be worked out again before the next frame.
+    stale: bool = true
+    dirty: bool = true
+    quit: bool = false
+    keys: Keys
+}
+
+fn now() -> u64 { std.perf.now_ns() }
+
+fn App.fail_with(mut a: App, why: str) {
+    a.error = why.clone()
+    a.error_until = now() + ERROR_NS
+    a.dirty = true
+}
+
+fn App.fresh(a: App, prefix: str) -> str needs { std.sys.Random } {
+    let _ = a.ids
+    let bytes = std.sys.Random.bytes(16) catch { std.os.Errno { .. } => [] }
+    "$prefix${std.text.to_hex(bytes)}"
+}
+
+// --- To hc ---
+
+fn App.frame(mut a: App, channel: u32, kind: u8, data: [u8]) {
+    if !a.online { return }
+    a.out.push_u32_le(channel)
+    a.out.push_byte(kind)
+    a.out.push_u32_le(data.len().to_u32())
+    a.out.push_bytes(data)
+}
+
+fn App.ask(mut a: App, method: str, params: str, move what: Ask) {
+    let id = a.next_id
+    a.next_id += 1
+    a.asks.insert(id, move what)
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}"
+    a.frame(0, KIND_DATA, std.bytes.of_str(body))
+}
+
+fn App.input(mut a: App, address: str, data: [u8]) {
+    if data.len() == 0 { return }
+    let .Some(i) = a.pane_at(address) else { return }
+    match a.panes[i].link {
+        .Attached => {
+            let channel = a.panes[i].channel
+            a.frame(channel, KIND_DATA, data)
+        }
+        .Idle | .Attaching => a.panes[i].queued.push_bytes(data)
+        .Ended => ()
+    }
+}
+
+fn App.kill(mut a: App, address: str) {
+    if address == "" { return }
+    a.killing.push(address.clone())
+    a.ask("terminal.kill", "{\"terminal\":${quote(address)}}", .Quiet)
+}
+
+/// Starts the talk on a new connection.
+fn App.hello(mut a: App) {
+    a.out.clear()
+    a.out.push_str("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{\"generation\":1,\"framed\":true}}\n")
+}
+
+fn App.lost(mut a: App) {
+    a.online = false
+    a.terms_ready = false
+    a.events_channel = 0
+    a.asks.clear()
+    a.early.clear()
+    a.checking.clear()
+    a.event_text.clear()
+    a.slot.reading = false
+    a.slot.sent = 0
+    a.slot.stale = true
+    for p in mut a.panes {
+        if p.link != Link.Ended { p.link = .Idle }
+        p.channel = 0
+        p.load_channel = 0
+        p.load_serial = 0
+        p.led = 0
+        p.focus = 0
+    }
+    a.dirty = true
+}
+
+// --- From hc ---
+
+/// Takes hc's answer to the hello, one line of JSON. Returns why this core will not do, or nothing.
+fn App.greeted(mut a: App, line: [u8]) -> str {
+    let v = std.json.Value.parse_bytes(line) catch { std.json.Bad { .. } => return "hc answered the hello with something else than JSON" }
+    let .Some(r) = v.get_view("result") else {
+        if v.get_view("error") is .Some(e) { return "hc refused the hello: ${text_of(e, "message")}" }
+        return "hc gave no answer to the hello"
+    }
+    if num_of(r, "generation") != 1 || !flag_of(r, "framed") { return "this hc speaks another protocol generation" }
+    if r.get_view("core") is .Some(core) { a.core = text_of(core, "name") }
+    if r.get_view("features") is .Some(f) && f is .List { items } {
+        for i in 0..items.len() { if items[i].as_str_view() is .Some(s) && s == "automatic_input" { a.automatic = true } }
+    }
+    a.online = true
+    a.ask("events.subscribe", "{}", .Events)
+    a.dirty = true
+    ""
+}
+
+/// Takes every whole frame out of `inbox`. False when the stream makes no sense.
+fn App.receive(mut a: App, mut inbox: std.bytes.Bytes) -> bool needs { Gh, Hooks, std.sys.Random } {
+    let at: u64 = 0
+    while inbox.len() - at >= 9 {
+        let head = inbox.view_range(at, at + 9)
+        let channel = std.bytes.load_u32_le(head, 0)
+        let kind = head[4]
+        let len = std.bytes.load_u32_le(head, 5).to_u64()
+        if len > 16 << 20 { return false }
+        if inbox.len() - at - 9 < len { break }
+        let data = inbox.view_range(at + 9, at + 9 + len)
+        if channel == 0 {
+            if kind == KIND_DATA { a.answer(data) }
+        } else {
+            a.deliver(channel, kind, data)
+        }
+        at += 9 + len
+    }
+    inbox.consume(at)
+    true
+}
+
+/// Tells hc how much was read, so that it sends more. Paying once per frame lets hc skip what a flood would
+/// have scrolled past unseen.
+fn App.pay(mut a: App) {
+    if a.events_owed > 0 {
+        let n = a.events_owed
+        a.events_owed = 0
+        a.credit(a.events_channel, n)
+    }
+    for i in 0..a.panes.len() {
+        if a.panes[i].owed > 0 && a.panes[i].channel != 0 {
+            let (channel, n) = (a.panes[i].channel, a.panes[i].owed)
+            a.panes[i].owed = 0
+            a.credit(channel, n)
+        }
+        if a.panes[i].load_owed > 0 && a.panes[i].load_channel != 0 {
+            let (channel, n) = (a.panes[i].load_channel, a.panes[i].load_owed)
+            a.panes[i].load_owed = 0
+            a.credit(channel, n)
+        }
+    }
+}
+
+fn App.credit(mut a: App, channel: u32, n: u64) {
+    let b: Vec<u8> = []
+    b.push_u32_le(n.to_u32())
+    a.frame(channel, KIND_CREDIT, b)
+}
+
+fn App.deliver(mut a: App, channel: u32, kind: u8, data: [u8]) needs { Gh, Hooks } {
+    if channel == a.events_channel {
+        if kind == KIND_DATA {
+            a.events_owed += data.len()
+            a.event_text.push_bytes(data)
+            a.read_events()
+        }
+        return
+    }
+    for i in 0..a.panes.len() {
+        if a.panes[i].channel == channel {
+            if kind == KIND_DATA { a.output(i, data) } else if kind == KIND_CLOSE { a.closed(i, data) }
+            return
+        }
+        if a.panes[i].load_channel == channel {
+            if kind == KIND_DATA { a.load_output(i, data) } else if kind == KIND_CLOSE { a.drop_load(i) }
+            return
+        }
+    }
+    // hc may send on a channel before the answer that names it.
+    if kind != KIND_CLOSE || data.len() > 0 { a.early.push(Early { channel, kind, data: data.to_vec() }) }
+    if a.early.len() > 4096 { a.early.clear() }
+}
+
+fn App.replay(mut a: App, channel: u32) needs { Gh, Hooks } {
+    if !a.early.any({ e => e.channel == channel }) { return }
+    let all = std.mem.take(mut a.early)
+    for e in all {
+        if e.channel == channel { a.deliver(channel, e.kind, e.data) } else { a.early.push(e.clone()) }
+    }
+}
+
+fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
+    a.panes[i].owed += data.len()
+    a.panes[i].vt.feed(data)
+    let replies = a.panes[i].vt.take_replies()
+    if replies.len() > 0 && a.panes[i].link == Link.Attached {
+        let channel = a.panes[i].channel
+        a.frame(channel, if a.automatic { KIND_AUTOMATIC } else { KIND_DATA }, replies)
+    }
+    if a.panes[i].vt.take_bell() { a.host_out.push(7) }
+    if a.overlay is .Wall { .. } { a.dirty = true }
+    if a.panes[i].shown {
+        a.dirty = true
+        if a.panes[i].vt.mode(MODE_SYNC) {
+            if a.panes[i].synced_ns == 0 { a.panes[i].synced_ns = now() }
+        } else {
+            a.panes[i].synced_ns = 0
+        }
+        let alternate = a.panes[i].vt.alternate()
+        if alternate != a.panes[i].alternate {
+            a.panes[i].alternate = alternate
+            a.stale = true
+        }
+    }
+}
+
+/// When the next frame may be drawn: 0 for now. A program that changes a lot asks to wait.
+fn App.held_until(mut a: App) -> u64 needs { Gh } {
+    let until: u64 = 0
+    for p in mut a.panes {
+        if !p.shown || p.synced_ns == 0 { continue }
+        let end = p.synced_ns + SYNC_LIMIT_NS
+        if end <= now() {
+            p.vt.set_mode(MODE_SYNC, false)
+            p.synced_ns = 0
+        } else if until == 0 || end < until {
+            until = end
+        }
+    }
+    until
+}
+
+/// The second attach of a pane fills a terminal of its own, which takes over once hc has painted all of it.
+fn App.load_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
+    a.panes[i].load_owed += data.len()
+    a.panes[i].load.feed(data)
+    let _ = a.panes[i].load.take_replies()
+    let _ = a.panes[i].load.take_bell()
+    let n = data.len()
+    let painted = std.bytes.find(data, 0, n, b"\x1b[?9001l") < n || std.bytes.find(data, 0, n, b"\x1b[?9001h") < n
+    if !painted { return }
+    let (old, old_owed) = (a.panes[i].channel, a.panes[i].owed)
+    if old != 0 {
+        if old_owed > 0 { a.credit(old, old_owed) }
+        a.frame(old, KIND_CLOSE, b"")
+    }
+    a.panes[i].vt.become(std.mem.replace(mut a.panes[i].load, Vt.none()))
+    a.panes[i].channel = a.panes[i].load_channel
+    a.panes[i].serial = a.panes[i].load_serial
+    a.panes[i].owed = a.panes[i].load_owed
+    a.panes[i].load_channel = 0
+    a.panes[i].load_serial = 0
+    a.panes[i].load_owed = 0
+    a.panes[i].led = 0
+    a.panes[i].focus = 0
+    a.stale = true
+    a.dirty = true
+}
+
+fn App.drop_load(mut a: App, i: u64) needs { Gh } {
+    a.panes[i].load.free()
+    a.panes[i].load_channel = 0
+    a.panes[i].load_serial = 0
+    a.panes[i].load_owed = 0
+}
+
+fn App.closed(mut a: App, i: u64, data: [u8]) needs { Gh, Hooks } {
+    a.panes[i].channel = 0
+    a.panes[i].led = 0
+    a.panes[i].focus = 0
+    a.panes[i].owed = 0
+    let v = std.json.Value.parse_bytes(data) ?? std.json.Value.Null
+    let reason = text_of(v, "reason")
+    if reason == "" {
+        a.panes[i].link = .Idle
+    } else {
+        a.panes[i].link = .Ended
+        a.panes[i].why = reason.clone()
+        if reason is "exited" | "killed" | "finished" {
+            let term = a.panes[i].address.clone()
+            a.edit(.Gone { term })
+        }
+    }
+    a.stale = true
+    a.dirty = true
+}
+
+fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
+    let v = std.json.Value.parse_bytes(data) catch { std.json.Bad { .. } => return }
+    let .Some(id) = v.get_view("id") else { return }
+    let .Some(what) = a.asks.remove(id.as_u64() ?? 0) else { return }
+    let failed = v.get_view("error")
+    let why = if failed is .Some(e) { if text_of(e, "message") != "" { text_of(e, "message") } else { "hc said no" } } else { "" }
+    let kind = if failed is .Some(e) && e.get_view("data") is .Some(d) { text_of(d, "kind") } else { "" }
+    let r = if v.get_view("result") is .Some(x) { x.to_owned() } else { std.json.Value.Null }
+    match what {
+        .Quiet => ()
+        .Events => {
+            if why != "" { a.fail_with(why); return }
+            a.events_channel = num_of(r, "channel").to_u32()
+            a.snapshot(r)
+            a.replay(a.events_channel)
+        }
+        .DocGet => {
+            a.slot.reading = false
+            if why != "" { a.fail_with("cannot read the layout: $why"); return }
+            let version = num_of(r, "version")
+            if version != a.slot.version || !a.slot.ready {
+                a.slot.base = if r.get_view("value") is .Some(value) { value.encode() } else { "null" }
+                a.slot.version = version
+                a.slot.rebase()
+            }
+            let first = !a.slot.ready
+            a.slot.ready = true
+            a.slot.stale = a.slot.known > a.slot.version
+            a.laid_out()
+            if first && a.slot.doc.spaces.len() == 0 { a.new_space(a.home.clone(), []) }
+        }
+        .DocSet => {
+            if why == "" {
+                a.slot.took(num_of(r, "version"))
+            } else if kind == "conflict" {
+                a.slot.sent = 0
+                a.slot.stale = true
+            } else {
+                a.slot.queue.drop_front(std.num.min<u64>(a.slot.sent, a.slot.queue.len()))
+                a.slot.sent = 0
+                a.slot.stale = true
+                a.slot.rebase()
+                a.fail_with("cannot save the layout: $why")
+            }
+            a.laid_out()
+        }
+        .Attach { address, serial } => a.attached(address, serial, why, num_of(r, "channel").to_u32())
+        .Run { launch } => {
+            if why != "" { a.fail_with("cannot start a shell: $why"); return }
+            a.launched(launch, r)
+        }
+        .Check { address } => {
+            a.checking.retain { c => c != address }
+            let reason = text_of(r, "reason")
+            if kind == "not_found" || reason == "exited" || reason == "killed" { a.edit(.Gone { term: address }) }
+        }
+    }
+}
+
+fn App.snapshot(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
+    a.seq = num_of(v, "seq")
+    a.terms.clear()
+    if v.get_view("terminals") is .Some(list) && list is .List { items } {
+        for i in 0..items.len() { a.terms.push(Term.read(items[i])) }
+    }
+    a.terms_ready = true
+    a.slot.stale = true
+    a.laid_out()
+}
+
+fn App.read_events(mut a: App) needs { Gh, Hooks } {
+    loop {
+        let end = std.bytes.find_byte(a.event_text.view_of(), 0, a.event_text.len(), '\n')
+        if end >= a.event_text.len() { break }
+        let line = a.event_text.view_range(0, end).to_vec()
+        a.event_text.consume(end + 1)
+        let v = std.json.Value.parse_bytes(line) catch { std.json.Bad { .. } => continue }
+        let .Some(params) = v.get_view("params") else { continue }
+        let method = text_of(v, "method")
+        if method == "missed" { a.snapshot(params) } else if method == "event" { a.event(params) }
+    }
+}
+
+fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
+    let seq = num_of(v, "seq")
+    if seq <= a.seq { return }
+    a.seq = seq
+    let kind = text_of(v, "type")
+    let address = text_of(v, "terminal")
+    let data = if v.get_view("data") is .Some(d) { d.to_owned() } else { std.json.Value.Null }
+    if kind == "doc" {
+        if text_of(data, "name") == "herdr-app" && !(v.get_view("machine") is .Some(m) && !m.is_null()) {
+            let version = num_of(data, "version")
+            a.slot.known = std.num.max<u64>(a.slot.known, version)
+            if version != a.slot.version { a.slot.stale = true }
+        }
+        return
+    }
+    if address == "" { return }
+    let at = a.terms.find_index { t => t.address == address }
+    if kind == "created" || kind == "restarted" {
+        if at is .Some(i) { let _ = a.terms.try_remove(i) }
+        a.terms.push(Term.read(data))
+        if kind == "restarted" && a.pane_at(address) is .Some(p) && a.panes[p].link == Link.Ended { a.panes[p].link = .Idle }
+        a.stale = true
+    } else if kind == "removed" {
+        if at is .Some(i) { let _ = a.terms.try_remove(i) }
+    } else if at is .Some(i) {
+        if kind == "status" { a.terms[i].set_status(data) }
+        else if kind == "turn" { a.terms[i].turn = num_of(data, "turn") }
+        else if kind == "title" { a.terms[i].title = text_of(data, "title") }
+        else if kind == "labels" { if data.get_view("labels") is .Some(l) { a.terms[i].labels(l) } }
+        else if kind == "foreground" { a.terms[i].foreground(data) }
+        else if kind == "keep" { a.terms[i].keep = flag_of(data, "keep") }
+        else if kind == "finished" || kind == "lost" {
+            a.terms[i].reason = text_of(data, "reason")
+            if kind == "finished" { a.terms[i].state = "finished" }
+        }
+    }
+    a.dirty = true
+}
+
+// --- The layout and its panes ---
+
+fn App.edit(mut a: App, move e: Edit) needs { Gh } {
+    a.slot.edit(move e)
+    a.laid_out()
+}
+
+/// Sends the next step of the layout's sync, one at a time.
+fn App.sync(mut a: App) {
+    if !a.online || a.slot.reading || a.slot.sent > 0 { return }
+    if a.slot.stale {
+        a.slot.stale = false
+        a.slot.reading = true
+        a.ask("doc.get", "{\"name\":\"herdr-app\"}", .DocGet)
+        return
+    }
+    if a.slot.queue.len() == 0 || !a.slot.ready { return }
+    let text = a.slot.doc.write()
+    a.slot.sent = a.slot.queue.len()
+    a.slot.sent_text = text.clone()
+    a.ask("doc.set", "{\"name\":\"herdr-app\",\"value\":$text,\"version\":${a.slot.version}}", .DocSet)
+}
+
+fn App.pane_at(a: App, address: str) -> Option<u64> { a.panes.find_index { p => p.address == address } }
+
+fn App.term_at(a: App, address: str) -> Option<u64> { a.terms.find_index { t => t.address == address } }
+
+/// Brings the panes in line with a changed layout.
+fn App.laid_out(mut a: App) needs { Gh } {
+    let wanted = a.slot.doc.panes()
+    let i: u64 = 0
+    while i < a.panes.len() {
+        let address = a.panes[i].address.clone()
+        if wanted.any({ w => w.1 == address }) {
+            i += 1
+            continue
+        }
+        if a.panes[i].channel != 0 {
+            let channel = a.panes[i].channel
+            a.frame(channel, KIND_CLOSE, b"")
+        }
+        if a.panes[i].load_channel != 0 {
+            let channel = a.panes[i].load_channel
+            a.frame(channel, KIND_CLOSE, b"")
+        }
+        a.drop_load(i)
+        a.panes[i].vt.free()
+        let _ = a.panes.try_remove(i)
+        if a.picked.address == address {
+            a.picked = Picked {}
+            if a.mode == Mode.Copy { a.mode = .Terminal }
+        }
+    }
+    for w in wanted {
+        if a.pane_at(w.1) is .Some(_) { continue }
+        let p = Pane { address: w.1.clone(), vt: Vt.none() }
+        if a.term_at(w.1) is .Some(t) && a.terms[t].cols > 0 && a.terms[t].rows > 0 {
+            p.want_cols = a.terms[t].cols
+            p.want_rows = a.terms[t].rows
+        }
+        a.panes.push(move p)
+    }
+    a.fix_view()
+    a.stale = true
+    a.dirty = true
+}
+
+/// Keeps the shown space, tab and pane among those that exist.
+fn App.fix_view(mut a: App) {
+    let n = a.slot.doc.spaces.len()
+    if n == 0 {
+        a.space = ""
+        return
+    }
+    if a.slot.doc.space_index(a.space) is .Some(i) { a.space_at = i } else {
+        a.space_at = std.num.min<u64>(a.space_at, n - 1)
+        a.space = a.slot.doc.spaces[a.space_at].id.clone()
+    }
+    let tabs = a.slot.doc.spaces[a.space_at].tabs.len()
+    if tabs == 0 { return }
+    let chosen = a.tabs.get_cloned(a.space) ?? ""
+    if a.slot.doc.spaces[a.space_at].tabs.find_index({ t => t.id == chosen }) is .Some(j) { a.tab_at = j } else {
+        a.tab_at = std.num.min<u64>(a.tab_at, tabs - 1)
+        a.tabs.insert(a.space.clone(), a.slot.doc.spaces[a.space_at].tabs[a.tab_at].id.clone())
+    }
+    let tab = a.tabs.get_cloned(a.space) ?? ""
+    let pane = a.focus.get_cloned(tab) ?? ""
+    let root = a.slot.doc.spaces[a.space_at].tabs[a.tab_at].root.clone()
+    if pane == "" || !root.holds(pane) {
+        let next = if a.last_pane != "" && root.holds(a.last_pane) { a.last_pane.clone() } else { root.first_pane() }
+        a.focus.insert(tab, next)
+    }
+}
+
+fn App.tab(a: App) -> str { a.tabs.get_cloned(a.space) ?? "" }
+
+fn App.pane(a: App) -> str { a.focus.get_cloned(a.tab()) ?? "" }
+
+/// The terminal in the focused pane, or empty.
+fn App.focused(a: App) -> str {
+    let id = a.pane()
+    if a.tiles.tiles.find_index({ t => t.id == id }) is .Some(i) { a.tiles.tiles[i].term.clone() } else { "" }
+}
+
+fn App.show_pane(mut a: App, id: str) {
+    let .Some(at) = a.slot.doc.place(id) else { return }
+    let tab = a.slot.doc.spaces[at.0].tabs[at.1].id.clone()
+    let before = a.pane()
+    a.space = a.slot.doc.spaces[at.0].id.clone()
+    a.tabs.insert(a.space.clone(), tab.clone())
+    if before != id && before != "" { a.last_pane = before }
+    let old = a.focus.get_cloned(tab) ?? ""
+    if old != id { a.zoomed.retain { z => z != old } }
+    a.focus.insert(tab, id.clone())
+    a.fix_view()
+    a.stale = true
+    a.dirty = true
+}
+
+fn App.show_tab(mut a: App, id: str) {
+    let .Some(at) = a.slot.doc.place(id) else { return }
+    a.space = a.slot.doc.spaces[at.0].id.clone()
+    a.tabs.insert(a.space.clone(), id.clone())
+    a.fix_view()
+    a.stale = true
+    a.dirty = true
+}
+
+fn App.show_space(mut a: App, id: str) {
+    a.space = id.clone()
+    a.fix_view()
+    a.stale = true
+    a.dirty = true
+}
+
+fn App.sidebar_width(a: App) -> u16 { if a.collapsed { COMPACT } else if a.cols <= 64 { 0 } else { SIDEBAR } }
+
+/// Works out where everything goes, tells hc the new sizes, and attaches what is not attached yet.
+fn App.relayout(mut a: App) needs { Gh, Hooks } {
+    a.stale = false
+    a.regions = regions(a.cols, a.rows, a.sidebar_width())
+    let alternate: Vec<str> = []
+    for p in a.panes { if p.alternate { alternate.push(p.address.clone()) } }
+    for p in mut a.panes { p.shown = false }
+    a.tiles = Tiles {}
+    let tab = a.tab()
+    let sizes: Vec<(str, u16, u16)> = []
+    for s in a.slot.doc.spaces {
+        for t in s.tabs {
+            let focus = a.focus.get_cloned(t.id) ?? ""
+            let zoom = if focus != "" && a.zoomed.contains(focus) { focus } else { "" }
+            let laid = lay_out(t, a.regions.surface, zoom, alternate)
+            for x in laid.tiles { sizes.push((x.term.clone(), x.content.w, x.content.h)) }
+            if s.id == a.space && t.id == tab { a.tiles = move laid }
+        }
+    }
+    for z in sizes {
+        if z.1 == 0 || z.2 == 0 { continue }
+        if a.pane_at(z.0) is .Some(i) {
+            a.panes[i].want_cols = z.1
+            a.panes[i].want_rows = z.2
+        }
+    }
+    for x in a.tiles.tiles { if a.pane_at(x.term) is .Some(i) { a.panes[i].shown = true } }
+    let focused = if a.host_focused { a.focused() } else { "" }
+    for i in 0..a.panes.len() {
+        let want = a.panes[i].want_cols.to_u64() * 65536 + a.panes[i].want_rows.to_u64()
+        let (cols, rows) = (a.panes[i].want_cols, a.panes[i].want_rows)
+        // New columns wrap the whole scrollback again, so a pane that nobody sees waits for them.
+        if a.panes[i].shown && a.panes[i].vt.is_open() && (a.panes[i].vt.cols != cols || a.panes[i].vt.rows != rows) {
+            a.panes[i].vt.resize(cols, rows, a.cell_w, a.cell_h)
+            a.panes[i].load.resize(cols, rows, a.cell_w, a.cell_h)
+        }
+        if !a.online || !a.terms_ready { continue }
+        if a.panes[i].link == Link.Idle { a.attach(i, false) }
+        if a.panes[i].link != Link.Attached { continue }
+        let channel = a.panes[i].channel
+        if a.panes[i].shown {
+            if a.panes[i].led != want {
+                a.panes[i].led = want
+                a.frame(channel, KIND_RESIZE, size_bytes(cols, rows))
+            }
+        } else {
+            a.panes[i].led = 0
+        }
+        let focus: u8 = if a.panes[i].address == focused { 2 } else { 1 }
+        if a.panes[i].focus != focus {
+            a.panes[i].focus = focus
+            a.frame(channel, KIND_FOCUS, [focus - 1])
+        }
+        if a.panes[i].partial && a.panes[i].shown && !a.panes[i].alternate && a.panes[i].load_serial == 0 { a.attach(i, true) }
+    }
+}
+
+fn size_bytes(cols: u16, rows: u16) -> Vec<u8> {
+    let b: Vec<u8> = []
+    b.push_u16_le(cols)
+    b.push_u16_le(rows)
+    b
+}
+
+fn App.display(a: App) -> str {
+    let parts: Vec<str> = []
+    if a.fg != "" { parts.push("\"fg\":\"${a.fg}\"") }
+    if a.bg != "" { parts.push("\"bg\":\"${a.bg}\"") }
+    if a.cell_w > 0 && a.cell_h > 0 { parts.push("\"cell\":[${a.cell_w},${a.cell_h}]") }
+    let out = "{"
+    for i in 0..parts.len() {
+        if i > 0 { out.push(",") }
+        out.push(parts[i])
+    }
+    out.push("}")
+    out
+}
+
+/// Attaches a pane. `again` loads the history of a pane that came without it.
+fn App.attach(mut a: App, i: u64, again: bool) needs { Gh, Hooks } {
+    let serial = a.next_serial
+    a.next_serial += 1
+    let (cols, rows, shown, address) = (std.num.max<u16>(a.panes[i].want_cols, 2), std.num.max<u16>(a.panes[i].want_rows, 1), a.panes[i].shown, a.panes[i].address.clone())
+    let fresh = Vt.open(cols, rows)
+    fresh.resize(cols, rows, a.cell_w, a.cell_h)
+    if again {
+        a.panes[i].partial = false
+        a.panes[i].load.become(move fresh)
+        a.panes[i].load_serial = serial
+    } else {
+        a.drop_load(i)
+        a.panes[i].vt.become(move fresh)
+        a.panes[i].serial = serial
+        a.panes[i].link = .Attaching
+        a.panes[i].partial = !shown
+        a.panes[i].alternate = false
+        a.panes[i].led = 0
+        a.panes[i].focus = 0
+    }
+    let extra = if again || shown { "\"history\":$HISTORY" } else { "\"resumed\":true" }
+    let params = "{\"terminal\":${quote(address)},\"cols\":$cols,\"rows\":$rows,$extra,\"display\":${a.display()}}"
+    a.ask("terminal.attach", params, .Attach { address, serial })
+}
+
+fn App.attached(mut a: App, address: str, serial: u64, why: str, channel: u32) needs { Gh, Hooks } {
+    let .Some(i) = a.pane_at(address) else {
+        if channel != 0 { a.frame(channel, KIND_CLOSE, b"") }
+        return
+    }
+    if a.panes[i].load_serial == serial {
+        if why != "" { a.drop_load(i) } else {
+            a.panes[i].load_channel = channel
+            a.replay(channel)
+        }
+        return
+    }
+    if a.panes[i].serial != serial {
+        if channel != 0 { a.frame(channel, KIND_CLOSE, b"") }
+        return
+    }
+    if why != "" {
+        a.panes[i].link = .Ended
+        a.panes[i].why = why.clone()
+        a.checking.retain { c => c != address }
+        a.dirty = true
+        return
+    }
+    a.panes[i].channel = channel
+    a.panes[i].link = .Attached
+    let queued = std.mem.take(mut a.panes[i].queued)
+    if queued.len() > 0 { a.frame(channel, KIND_DATA, queued) }
+    a.replay(channel)
+    a.stale = true
+    a.dirty = true
+}
+
+// --- New terminals ---
+
+fn App.launch(mut a: App, folder: str, move what: Launch) {
+    let s = a.regions.surface
+    let labels = "{\"herdr.space\":${quote(what.space)},\"herdr.tab\":${quote(what.tab)},\"herdr.seen\":\"0\"}"
+    let cwd = if folder == "" { "" } else { ",\"cwd\":${quote(folder)}" }
+    let params = "{\"size\":{\"cols\":${std.num.max<u16>(s.w, 3) - 1},\"rows\":${std.num.max<u16>(s.h, 1)}},\"display\":${a.display()},\"labels\":$labels,\"keep\":true$cwd}"
+    a.ask("terminal.run", params, .Run { launch: move what })
+}
+
+fn App.launched(mut a: App, l: Launch, r: std.json.Value) needs { Gh, std.sys.Random } {
+    let term = text_of(r, "address")
+    if term == "" { return }
+    let (space, tab, pane) = (l.space.clone(), l.tab.clone(), l.pane.clone())
+    match l.plan {
+        .Space { folder, kill } => {
+            a.edit(.NewSpace { space, folder: folder.clone(), tab, pane, term })
+            for k in kill { a.kill(k) }
+        }
+        .Tab => a.edit(.NewTab { space, tab, pane, term, after: a.tab() })
+        .Split { target, column } => {
+            let wrap = a.fresh("s")
+            a.edit(.Split { target: target.clone(), column, pane, term, wrap })
+        }
+    }
+    a.mode = .Terminal
+    a.show_pane(l.pane)
+}
+
+/// The folder a new terminal starts in: the one the focused program is in, then the space's.
+fn App.new_folder(a: App) -> str {
+    if a.term_at(a.focused()) is .Some(i) && a.terms[i].live_cwd != "" { return a.terms[i].live_cwd.clone() }
+    if a.slot.doc.space_index(a.space) is .Some(s) && a.slot.doc.spaces[s].folder != "" { return a.slot.doc.spaces[s].folder.clone() }
+    a.home.clone()
+}
+
+fn App.new_space(mut a: App, folder: str, move kill: Vec<str>) needs { std.sys.Random } {
+    let l = Launch { space: a.fresh("sp"), tab: a.fresh("tb"), pane: a.fresh("p"), plan: .Space { folder: folder.clone(), kill: move kill } }
+    a.launch(folder, move l)
+}
+
+fn App.new_tab(mut a: App) needs { std.sys.Random } {
+    if a.space == "" { a.new_space(a.home.clone(), []); return }
+    let l = Launch { space: a.space.clone(), tab: a.fresh("tb"), pane: a.fresh("p"), plan: .Tab }
+    a.launch(a.new_folder(), move l)
+}
+
+fn App.split(mut a: App, column: bool) needs { std.sys.Random } {
+    let target = a.pane()
+    if target == "" { a.new_space(a.home.clone(), []); return }
+    let l = Launch { space: a.space.clone(), tab: a.tab(), pane: a.fresh("p"), plan: .Split { target, column } }
+    a.launch(a.new_folder(), move l)
+}
+
+/// Takes terminals out of the layout and ends them. The last space makes room for a new one.
+fn App.close(mut a: App, move e: Edit, terms: Vec<str>) needs { Gh, std.sys.Random } {
+    let after = a.slot.doc.clone()
+    after.apply(e)
+    let last = after.spaces.len() == 0
+    a.edit(move e)
+    for t in terms { a.kill(t) }
+    if last { a.new_space(a.home.clone(), []) }
+}
+
+fn terms_in(n: Node) -> Vec<str> {
+    let panes: Vec<(str, str)> = []
+    n.panes(mut panes)
+    let out: Vec<str> = []
+    for p in panes { if p.1 != "" { out.push(p.1.clone()) } }
+    out
+}
+
+// --- What happens by itself ---
+
+fn App.space_name(a: App, i: u64) -> str {
+    let s = a.slot.doc.spaces[i]
+    if s.name != "" { return s.name.clone() }
+    for t in s.tabs {
+        let terms = terms_in(t.root)
+        if terms.len() > 0 && a.term_at(terms[0]) is .Some(k) && a.terms[k].folder() != "" { return folder_name(a.terms[k].folder(), a.home) }
+    }
+    folder_name(s.folder, a.home)
+}
+
+fn App.tab_name(a: App, i: u64, j: u64) -> str {
+    let name = a.slot.doc.spaces[i].tabs[j].name
+    if name != "" { name.clone() } else { "${j + 1}" }
+}
+
+/// Four times a second: terminals that came or went without this program, and labels for others.
+fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
+    if a.error != "" && now() >= a.error_until {
+        a.error = ""
+        a.dirty = true
+    }
+    // Scrollback that nobody reads takes less room.
+    for p in a.panes { let _ = p.vt.compress() }
+    if !a.online || !a.terms_ready || !a.slot.ready { return }
+    let wall = std.sys.Clock.wall().ns.to_u64() / 1_000_000
+    let orphans: Vec<u64> = []
+    for i in 0..a.terms.len() {
+        let t = a.terms[i]
+        if t.is_live() && t.space != "" && wall > t.created_ms + ADOPT_AFTER_MS && a.pane_at(t.address) is .None && !a.killing.contains(t.address) { orphans.push(i) }
+    }
+    for i in orphans {
+        let t = a.terms[i].clone()
+        if !t.keep { a.ask("terminal.keep", "{\"terminal\":${quote(t.address)},\"keep\":true}", .Quiet) }
+        let tab = if t.tab != "" { t.tab.clone() } else { a.fresh("tb") }
+        let (pane, wrap, after) = (a.fresh("p"), a.fresh("s"), a.tab())
+        a.edit(.Adopt { space: t.space.clone(), tab, term: t.address.clone(), folder: t.folder(), pane, wrap, after })
+    }
+    for p in 0..a.panes.len() {
+        let address = a.panes[p].address.clone()
+        let known = a.term_at(address)
+        let gone = known is .None || (known is .Some(i) && a.terms[i].state == "finished")
+        if gone && !a.checking.contains(address) && a.panes[p].link != Link.Attached {
+            a.checking.push(address.clone())
+            a.ask("terminal.get", "{\"terminal\":${quote(address)}}", .Check { address })
+        }
+    }
+    a.tell_places()
+    a.tell_seen()
+}
+
+fn App.tell_places(mut a: App) {
+    let notes: Vec<(str, str)> = []
+    for i in 0..a.slot.doc.spaces.len() {
+        let name = a.space_name(i)
+        for j in 0..a.slot.doc.spaces[i].tabs.len() {
+            let place = "$name / ${a.tab_name(i, j)}"
+            for term in terms_in(a.slot.doc.spaces[i].tabs[j].root) {
+                if a.term_at(term) is .Some(k) && a.terms[k].is_live() && a.terms[k].place != place && (a.places.get_cloned(term) ?? "") != place {
+                    notes.push((term.clone(), place.clone()))
+                }
+            }
+        }
+    }
+    for n in notes {
+        a.places.insert(n.0.clone(), n.1.clone())
+        a.ask("terminal.label", "{\"terminal\":${quote(n.0)},\"labels\":{\"where\":${quote(n.1)}}}", .Quiet)
+    }
+}
+
+/// A finished agent in the focused pane counts as seen.
+fn App.tell_seen(mut a: App) {
+    if !a.host_focused || !(a.overlay is .None) { return }
+    let address = a.focused()
+    let .Some(i) = a.term_at(address) else { return }
+    let (turn, seen) = (a.terms[i].turn, a.terms[i].seen)
+    if !a.terms[i].has_status || !a.terms[i].is_live() || seen > turn || (a.seen.get_cloned(address) ?? 0) == turn + 1 { return }
+    a.seen.insert(address.clone(), turn + 1)
+    a.terms[i].seen = turn + 1
+    a.dirty = true
+    a.ask("terminal.label", "{\"terminal\":${quote(address)},\"labels\":{\"herdr.seen\":\"$turn\"}}", .Quiet)
+}
+
+struct Agent { term: str, pane: str, mood: Mood, name: str, space: str, tab: str, since: u64, focused: bool }
+
+/// Every pane with a terminal, in the order of the sidebar.
+fn App.everything(a: App) -> Vec<Agent> {
+    let out: Vec<Agent> = []
+    for i in 0..a.slot.doc.spaces.len() {
+        for j in 0..a.slot.doc.spaces[i].tabs.len() {
+            let panes: Vec<(str, str)> = []
+            a.slot.doc.spaces[i].tabs[j].root.panes(mut panes)
+            for p in panes {
+                let .Some(k) = a.term_at(p.1) else { continue }
+                let t = a.terms[k]
+                out.push(Agent { term: p.1.clone(), pane: p.0.clone(), mood: t.mood(), name: t.agent(), space: a.space_name(i), tab: a.tab_name(i, j), since: t.status_ms, focused: p.0 == a.pane() })
+            }
+        }
+    }
+    out
+}
+
+/// The agents in the layout, those that wait for somebody first.
+fn App.agents(a: App) -> Vec<Agent> {
+    let out: Vec<Agent> = []
+    let focused = a.pane()
+    for i in 0..a.slot.doc.spaces.len() {
+        for j in 0..a.slot.doc.spaces[i].tabs.len() {
+            let panes: Vec<(str, str)> = []
+            a.slot.doc.spaces[i].tabs[j].root.panes(mut panes)
+            for p in panes {
+                let .Some(k) = a.term_at(p.1) else { continue }
+                let t = a.terms[k]
+                if !t.has_status { continue }
+                let lone = a.slot.doc.spaces[i].tabs.len() == 1 && a.slot.doc.spaces[i].tabs[j].name == ""
+                out.push(Agent {
+                    term: p.1.clone(), pane: p.0.clone(), mood: t.mood(), name: t.agent(), space: a.space_name(i)
+                    tab: if lone { "" } else { a.tab_name(i, j) }, since: t.status_ms, focused: p.0 == focused
+                })
+            }
+        }
+    }
+    out.sort_by { (x: Agent, y: Agent) -> Ordering => if x.mood.rank() != y.mood.rank() { y.mood.rank().cmp(x.mood.rank()) } else { y.since.cmp(x.since) } }
+    out
+}

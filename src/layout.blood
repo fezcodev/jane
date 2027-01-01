@@ -1,0 +1,160 @@
+/// Where the sidebar, the tab bar and each pane of a tab go on the screen.
+namespace jane
+
+const SIDEBAR: u16 = 26
+const COMPACT: u16 = 4
+
+@derive(Copy)
+struct Box4 { x: u16 = 0, y: u16 = 0, w: u16 = 0, h: u16 = 0 }
+
+fn Box4.right(b: Box4) -> u16 { b.x + b.w }
+
+fn Box4.bottom(b: Box4) -> u16 { b.y + b.h }
+
+fn Box4.has(b: Box4, x: u16, y: u16) -> bool { x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h }
+
+fn Box4.area(b: Box4) -> ui.tokens.Area { ui.tokens.Area.new(b.x, b.y, b.w, b.h) }
+
+fn less(a: u16, b: u16) -> u16 { if a > b { a - b } else { 0 } }
+
+@derive(Copy)
+struct Regions { sidebar: Box4 = Box4 {}, tabs: Box4 = Box4 {}, surface: Box4 = Box4 {} }
+
+/// One pane on the screen. `gutter` is the column for the scrollbar, in `inner` but not in `content`.
+struct Tile { id: str, term: str, title: str, rect: Box4, inner: Box4, content: Box4, gutter: bool }
+
+/// The line between two neighbours, which the mouse can drag.
+struct Seam { node: str, index: u64, column: bool, hit: Box4, start: u16, len: u16, first: f64, second: f64 }
+
+struct Tiles { tiles: Vec<Tile> = [], seams: Vec<Seam> = [], zoomed: bool = false }
+
+fn regions(cols: u16, rows: u16, sidebar: u16) -> Regions {
+    let w = std.num.min<u16>(sidebar, less(cols, 1))
+    let main = less(cols, w)
+    if rows < 2 { return Regions { sidebar: Box4 { x: 0, y: 0, w, h: rows }, surface: Box4 { x: w, y: 0, w: main, h: rows } } }
+    Regions {
+        sidebar: Box4 { x: 0, y: 0, w, h: rows }
+        tabs: Box4 { x: w, y: 0, w: main, h: 1 }
+        surface: Box4 { x: w, y: 1, w: main, h: rows - 1 }
+    }
+}
+
+fn weight_of(n: Node) -> f64 { if n.weight > 0.0 { n.weight } else { 1.0 } }
+
+/// Shares `total` cells by weight. The cells left over go to the largest remainders.
+fn share(total: u16, weights: Vec<f64>) -> Vec<u16> {
+    let sum: f64 = 0.0
+    for w in weights { sum += w }
+    let out: Vec<u16> = []
+    let rest: Vec<f64> = []
+    let given: u16 = 0
+    for w in weights {
+        let exact = total.to_f64() * w / sum
+        let whole = exact.to_u16()
+        out.push(whole)
+        rest.push(exact - whole.to_f64())
+        given += whole
+    }
+    while given < total {
+        let best: u64 = 0
+        for i in 0..rest.len() { if rest[i] > rest[best] { best = i } }
+        out[best] += 1
+        rest[best] = -1.0
+        given += 1
+    }
+    out
+}
+
+@derive(Copy)
+struct TileLook { border: bool, alternate: bool }
+
+fn tile(id: str, term: str, title: str, rect: Box4, look: TileLook) -> Tile {
+    let inner = if look.border { Box4 { x: rect.x + 1, y: rect.y + 1, w: less(rect.w, 2), h: less(rect.h, 2) } } else { rect }
+    let gutter = !look.alternate && inner.w > 4
+    let content = if gutter { Box4 { w: inner.w - 1, ..inner } } else { inner }
+    Tile { id: id.clone(), term: term.clone(), title: title.clone(), rect, inner, content, gutter }
+}
+
+fn place(n: Node, area: Box4, mut frames: Vec<(str, str, str, Box4)>, mut seams: Vec<Seam>) {
+    if n.hidden { return }
+    match n.shape {
+        .Block => frames.push((n.id.clone(), n.term.clone(), n.title.clone(), area))
+        .Stack => { if n.shown_child() is .Some(i) { place(n.kids[i], area, mut frames, mut seams) } }
+        .Row | .Column => {
+            let column = n.shape == Shape.Column
+            let shown: Vec<u64> = []
+            let weights: Vec<f64> = []
+            for i in 0..n.kids.len() {
+                if !n.kids[i].hidden {
+                    shown.push(i)
+                    weights.push(weight_of(n.kids[i]))
+                }
+            }
+            if shown.len() == 0 { return }
+            let sizes = share(if column { area.h } else { area.w }, weights)
+            let at = if column { area.y } else { area.x }
+            for k in 0..shown.len() {
+                let len = sizes[k]
+                let rect = if column { Box4 { x: area.x, y: at, w: area.w, h: len } } else { Box4 { x: at, y: area.y, w: len, h: area.h } }
+                place(n.kids[shown[k]], rect, mut frames, mut seams)
+                if k + 1 < shown.len() && at + len > 0 {
+                    let line = at + len - 1
+                    let hit = if column { Box4 { x: area.x, y: line, w: area.w, h: 2 } } else { Box4 { x: line, y: area.y, w: 2, h: area.h } }
+                    seams.push(Seam { node: n.id.clone(), index: shown[k], column, hit, start: at, len: len + sizes[k + 1], first: weights[k], second: weights[k + 1] })
+                }
+                at += len
+            }
+        }
+    }
+}
+
+/// Lays a tab out. `zoom` is the pane that fills it, or empty. `alternate` lists the terminals
+/// on the alternate screen, which have no scrollbar.
+fn lay_out(tab: Tab, area: Box4, zoom: str, alternate: Vec<str>) -> Tiles {
+    let out = Tiles {}
+    let frames: Vec<(str, str, str, Box4)> = []
+    let seams: Vec<Seam> = []
+    place(tab.root, area, mut frames, mut seams)
+    let many = frames.len() > 1
+    for f in frames {
+        if zoom != "" && f.0 == zoom {
+            out.tiles.push(tile(f.0, f.1, f.2, area, TileLook { border: many, alternate: alternate.contains(f.1) }))
+            out.zoomed = true
+            return out
+        }
+    }
+    for f in frames { out.tiles.push(tile(f.0, f.1, f.2, f.3, TileLook { border: many, alternate: alternate.contains(f.1) })) }
+    out.seams = move seams
+    out
+}
+
+fn overlap(a: u16, al: u16, b: u16, bl: u16) -> i64 {
+    std.num.min<i64>((a + al).to_i64(), (b + bl).to_i64()) - std.num.max<i64>(a.to_i64(), b.to_i64())
+}
+
+/// The nearest pane on that side, the one that shares the longest edge first.
+fn Tiles.neighbor(t: Tiles, from: str, side: Side) -> str {
+    let .Some(at) = t.tiles.find_index({ x => x.id == from }) else { return "" }
+    let o = t.tiles[at].rect
+    let best = ""
+    let best_gap: i64 = 0
+    let best_edge: i64 = 0
+    for x in t.tiles {
+        if x.id == from { continue }
+        let r = x.rect
+        let gap = match side {
+            .Left => o.x.to_i64() - r.right().to_i64()
+            .Right => r.x.to_i64() - o.right().to_i64()
+            .Up => o.y.to_i64() - r.bottom().to_i64()
+            .Down => r.y.to_i64() - o.bottom().to_i64()
+        }
+        let edge = if side is .Left | .Right { overlap(o.y, o.h, r.y, r.h) } else { overlap(o.x, o.w, r.x, r.w) }
+        if gap < 0 || edge <= 0 { continue }
+        if best == "" || gap < best_gap || (gap == best_gap && edge > best_edge) {
+            best = x.id.clone()
+            best_gap = gap
+            best_edge = edge
+        }
+    }
+    best
+}

@@ -1,0 +1,348 @@
+/// Draws a frame: the sidebar, the tabs, the panes, and what lies over them.
+namespace jane
+
+@derive(Copy)
+struct HostCursor { x: u16 = 0, y: u16 = 0, shown: bool = false, shape: terminal.CursorShape = .Default }
+
+fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs { Gh } {
+    terminal.clear(mut g)
+    terminal.hide_cursor(mut g)
+    a.hits.clear()
+    if a.regions.sidebar.w > 0 { if a.collapsed { a.draw_compact(mut g) } else { a.draw_sidebar(mut g) } }
+    if a.regions.tabs.h > 0 { a.draw_tabs(mut g) }
+    let cursor = a.draw_panes(mut g, mut l)
+    a.draw_bar(mut g)
+    let over = if a.overlay is .Wall { at } { a.draw_wall(mut g, mut l, at) } else { a.draw_overlay(mut g) }
+    if a.overlay is .None { cursor } else { over }
+}
+
+fn App.hit(mut a: App, area: Box4, move click: Click) { a.hits.push(Hit { area, click: move click }) }
+
+// --- Sidebar ---
+
+fn App.space_mood(a: App, i: u64) -> Mood {
+    let best = Mood.None
+    for t in a.slot.doc.spaces[i].tabs {
+        for term in terms_in(t.root) {
+            if a.term_at(term) is .Some(k) {
+                let m = a.terms[k].mood()
+                if m.rank() > best.rank() { best = m }
+            }
+        }
+    }
+    best
+}
+
+fn App.draw_sidebar(mut a: App, mut g: terminal.Grid) {
+    let s = a.regions.sidebar
+    let w = s.w - 1
+    let split = std.num.max<u16>(s.h / 2, 3)
+    let _ = put(mut g, 1, 0, w - 1, "jane", bold(ACCENT))
+    // The spaces.
+    let room = less(split, 3)
+    let n = a.slot.doc.spaces.len()
+    let first = if a.space_at >= room.to_u64() { a.space_at + 1 - room.to_u64() } else { 0 }
+    let y: u16 = 2
+    for i in first..n {
+        if y >= 2 + room { break }
+        let id = a.slot.doc.spaces[i].id.clone()
+        let row = Box4 { x: 0, y, w, h: 1 }
+        let picked = a.mode == Mode.Navigate && a.nav == id
+        let here = id == a.space
+        let bg = if picked || (here && a.mode != Mode.Navigate) { ACTIVE_ROW } else { NONE }
+        fill(mut g, row, bg)
+        let mood = a.space_mood(i)
+        let at = put(mut g, 1, y, w, mood.icon(), on(ink(mood.color()), bg))
+        let _ = put(mut g, at + 1, y, less(w, at + 2), a.space_name(i), on(bold(if here { TEXT } else { SUBTEXT0 }), bg))
+        a.hit(row, .Space { id })
+        y += 1
+    }
+    let foot = split - 1
+    let _ = put(mut g, 1, foot, 3, "new", ink(OVERLAY0))
+    a.hit(Box4 { x: 0, y: foot, w: 5, h: 1 }, .NewSpace)
+    put_right(mut g, Box4 { x: 0, y: 0, w, h: s.h }, foot, "help", ink(OVERLAY0))
+    a.hit(Box4 { x: less(w, 5), y: foot, w: 5, h: 1 }, .Help)
+    // The agents.
+    let _ = put(mut g, 1, split + 1, 6, "agents", bold(OVERLAY0))
+    put_right(mut g, Box4 { x: 0, y: 0, w, h: s.h }, split + 1, "priority", bold(OVERLAY0))
+    y = split + 3
+    for m in a.agents() {
+        if y + 1 >= s.h { break }
+        let bg = if m.focused { ACTIVE_ROW } else { NONE }
+        let row = Box4 { x: 0, y, w, h: 1 }
+        fill(mut g, row, bg)
+        let tail = if m.tab == "" { "" } else { " · ${m.tab}" }
+        let word = m.mood.word()
+        let used = width_of(word) + width_of(tail) + 6
+        let at = put(mut g, 1, y, w, m.mood.icon(), on(ink(m.mood.color()), bg)) + 1
+        at = put(mut g, at, y, less(w, used), m.space, on(bold(if m.focused { TEXT } else { SUBTEXT0 }), bg))
+        at = put(mut g, at, y, 3, " · ", on(ink(OVERLAY0), bg))
+        at = put(mut g, at, y, less(w, at), word, on(faint(m.mood.color()), bg))
+        let _ = put(mut g, at, y, less(w, at), tail, on(ink(OVERLAY0), bg))
+        a.hit(row, .Pane { id: m.pane.clone() })
+        y += 1
+    }
+    let _ = put(mut g, w - 1, s.h - 1, 1, "«", ink(OVERLAY0))
+    a.hit(Box4 { x: w - 1, y: s.h - 1, w: 2, h: 1 }, .Sidebar)
+}
+
+fn App.draw_compact(mut a: App, mut g: terminal.Grid) {
+    let s = a.regions.sidebar
+    let y: u16 = 0
+    for i in 0..a.slot.doc.spaces.len() {
+        if y + 1 >= s.h { break }
+        let id = a.slot.doc.spaces[i].id.clone()
+        let bg = if id == a.space { ACTIVE_ROW } else { NONE }
+        let row = Box4 { x: 0, y, w: s.w - 1, h: 1 }
+        fill(mut g, row, bg)
+        let mood = a.space_mood(i)
+        let _ = put(mut g, 0, y, 1, "${(i + 1) % 10}", on(ink(if id == a.space { TEXT } else { OVERLAY0 }), bg))
+        let _ = put(mut g, 1, y, 1, mood.icon(), on(ink(mood.color()), bg))
+        a.hit(row, .Space { id })
+        y += 1
+    }
+    let _ = put(mut g, 1, s.h - 1, 1, "»", ink(OVERLAY0))
+    a.hit(Box4 { x: 0, y: s.h - 1, w: s.w - 1, h: 1 }, .Sidebar)
+}
+
+// --- Tabs ---
+
+fn App.draw_tabs(mut a: App, mut g: terminal.Grid) {
+    if a.space == "" { return }
+    let bar = a.regions.tabs
+    let names: Vec<str> = []
+    let widths: Vec<u16> = []
+    let tabs = a.slot.doc.spaces[a.space_at].tabs.len()
+    for j in 0..tabs {
+        let pane = a.focus.get_cloned(a.slot.doc.spaces[a.space_at].tabs[j].id) ?? ""
+        let name = a.tab_name(a.space_at, j)
+        if a.zoomed.contains(pane) { name.push(" Z") }
+        widths.push(std.num.max<u16>(width_of(name) + 4, 8))
+        names.push(move name)
+    }
+    // When the tabs do not fit, start where the current one is the last that does.
+    let first: u64 = 0
+    loop {
+        let used: u16 = 0
+        for j in first..a.tab_at + 1 { used += widths[j] + 1 }
+        if used <= less(bar.w, 3) || first >= a.tab_at { break }
+        first += 1
+    }
+    let x = bar.x
+    for j in first..tabs {
+        let w = std.num.min<u16>(widths[j], less(bar.right(), x))
+        if w == 0 { break }
+        let area = Box4 { x, y: bar.y, w, h: 1 }
+        let named = a.slot.doc.spaces[a.space_at].tabs[j].name != ""
+        let style = if j == a.tab_at { if named { badge(ACCENT) } else { terminal.style_fg_bg(SURFACE_DIM, ACCENT) } }
+            else { terminal.style_fg_bg(if named { OVERLAY1 } else { OVERLAY0 }, SURFACE0) }
+        fill(mut g, area, style.bg)
+        let pad = less(w, width_of(names[j])) / 2
+        let _ = put(mut g, x + pad, bar.y, less(w, pad), names[j], style)
+        a.hit(area, .Tab { id: a.slot.doc.spaces[a.space_at].tabs[j].id.clone() })
+        x += w + 1
+    }
+    if x + 3 <= bar.right() + 1 {
+        let at = std.num.min<u16>(x, less(bar.right(), 3))
+        let _ = put(mut g, at + 1, bar.y, 1, "+", ink(OVERLAY1))
+        a.hit(Box4 { x: at, y: bar.y, w: 3, h: 1 }, .NewTab)
+    }
+}
+
+// --- Panes ---
+
+fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs { Gh } {
+    let cursor = HostCursor {}
+    let s = a.regions.surface
+    if a.tiles.tiles.len() == 0 {
+        let note = if !a.online { "no connection to hc; trying again" } else if !a.slot.ready { "loading the layout" } else { "ctrl+b shift+n  new workspace" }
+        let _ = put(mut g, s.x + less(s.w, width_of(note)) / 2, s.y + s.h / 2, s.w, note, ink(OVERLAY0))
+        return cursor
+    }
+    let focused = a.pane()
+    let many = a.tiles.tiles.len() > 1 || a.tiles.zoomed
+    for t in 0..a.tiles.tiles.len() {
+        let x = a.tiles.tiles[t].clone()
+        let here = x.id == focused
+        if many && x.rect.w > 1 && x.rect.h > 1 {
+            let _ = frame(mut g, x.rect, ink(if here { ACCENT } else { OVERLAY0 }))
+            let label = if x.title != "" { x.title.clone() } else if a.term_at(x.term) is .Some(k) { a.terms[k].agent() } else { "" }
+            if label != "" && x.rect.w > 4 {
+                let _ = put(mut g, x.rect.x + 1, x.rect.y, x.rect.w - 2, " $label ", if here { bold(ACCENT) } else { ink(OVERLAY0) })
+            }
+        }
+        let .Some(i) = a.pane_at(x.term) else {
+            let _ = put(mut g, x.content.x, x.content.y, x.content.w, if x.term == "" { "layout block" } else { "waiting for the terminal" }, ink(OVERLAY0))
+            continue
+        }
+        if !a.panes[i].vt.is_open() || x.content.w == 0 || x.content.h == 0 { continue }
+        let c = a.panes[i].vt.draw(mut g, x.content.area(), mut l, badge(ACCENT), 0)
+        if a.panes[i].link == Link.Ended {
+            let _ = put(mut g, x.content.x, x.content.bottom() - 1, x.content.w, "[${if a.panes[i].why == "" { "ended" } else { a.panes[i].why.clone() }}]", ink(RED))
+        }
+        let bar = a.panes[i].vt.bar()
+        if x.gutter { draw_scrollbar(mut g, Box4 { x: x.content.right(), y: x.content.y, w: 1, h: x.content.h }, bar, here) }
+        if a.mode == Mode.Copy && a.picked.address == x.term {
+            if a.picked.y >= bar.offset && a.picked.y < bar.offset + x.content.h.to_u64() {
+                recolor(mut g, x.content.x + a.picked.x, x.content.y + (a.picked.y - bar.offset).to_u16(), badge(ACCENT))
+            }
+        } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() {
+            cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }
+        }
+    }
+    cursor
+}
+
+fn cursor_shape(c: VtCursor) -> terminal.CursorShape {
+    if c.shape == 0 { if c.blink { .BarBlink } else { .Bar } }
+    else if c.shape == 2 { if c.blink { .UnderlineBlink } else { .Underline } }
+    else { if c.blink { .BlockBlink } else { .Block } }
+}
+
+fn draw_scrollbar(mut g: terminal.Grid, track: Box4, bar: Scrollbar, focused: bool) {
+    let most = bar.most()
+    if most == 0 || track.h == 0 { return }
+    let h = track.h.to_u64()
+    let total = most + bar.len
+    let len = std.num.min<u64>(std.num.max<u64>((bar.len * h + total / 2) / total, 1), h)
+    let top = (bar.offset * (h - len) + most / 2) / most
+    for i in 0..h {
+        let in_thumb = i >= top && i < top + len
+        let _ = put(mut g, track.x, track.y + i.to_u16(), 1, if in_thumb && focused { "▐" } else { "▕" }, ink(if in_thumb { if focused { OVERLAY1 } else { OVERLAY0 } } else if focused { OVERLAY0 } else { SURFACE_DIM }))
+    }
+}
+
+// --- The line at the bottom ---
+
+fn App.draw_bar(mut a: App, mut g: terminal.Grid) {
+    let error = if a.online { a.error.clone() } else { "the connection to hc is gone; trying again" }
+    if a.mode == Mode.Terminal && error == "" { return }
+    let s = a.regions.surface
+    if s.h == 0 { return }
+    let bar = Box4 { x: s.x, y: s.bottom() - 1, w: s.w, h: 1 }
+    fill(mut g, bar, NONE)
+    if error != "" {
+        let x = put(mut g, bar.x, bar.y, bar.w, " ERROR ", badge(ACCENT))
+        let _ = put(mut g, x + 1, bar.y, less(bar.right(), x + 1), error, ink(OVERLAY0))
+        return
+    }
+    let parts: Vec<(str, str)> = match a.mode {
+        .Terminal => []
+        .Prefix => [("", " PREFIX "), ("esc", "cancel"), ("ctrl+b", "send prefix"), ("w", "workspace nav"), ("?", "keybinds")]
+        .Navigate => [("", " NAVIGATE "), ("esc", "back"), ("↑/↓", "workspace"), ("enter", "go"), ("tab", "pane"), ("?", "keybinds")]
+        .Resize => [("", " RESIZE "), ("h/l", "width"), ("j/k", "height"), ("esc", "done")]
+        .Copy => [("", " COPY "), ("h/j/k/l 0 $ g G ^u ^d", "move"), ("v/space", if a.picked.active { "selecting" } else { "select" }), ("y/enter", "copy"), ("q", "exit")]
+    }
+    let x = bar.x
+    for p in parts {
+        if p.0 == "" { x = put(mut g, x, bar.y, less(bar.right(), x), p.1, badge(if a.mode == Mode.Resize { MAUVE } else { ACCENT })) + 1 } else {
+            x = put(mut g, x, bar.y, less(bar.right(), x), p.0, bold(ACCENT)) + 1
+            x = put(mut g, x, bar.y, less(bar.right(), x), p.1, ink(OVERLAY0)) + 2
+        }
+    }
+}
+
+// --- Windows over the screen ---
+
+fn App.window(a: App, mut g: terminal.Grid, w: u16, h: u16, title: str) -> Box4 {
+    let area = popup(a.cols, a.rows, w, h)
+    fill(mut g, area, NONE)
+    let inner = frame(mut g, area, ink(ACCENT))
+    let _ = put(mut g, inner.x, inner.y, inner.w, title, bold(TEXT))
+    let close = " esc close "
+    put_right(mut g, inner, inner.y, close, badge(ACCENT))
+    inner
+}
+
+/// Every terminal at once, live, each as large as fits. The border says how its agent is doing.
+fn App.draw_wall(mut a: App, mut g: terminal.Grid, mut l: Lanes, at: u64) -> HostCursor needs { Gh } {
+    let s = a.regions.surface
+    let s2 = Box4 { x: s.x, y: a.regions.tabs.y, w: s.w, h: s.bottom() - a.regions.tabs.y }
+    fill(mut g, s2, NONE)
+    a.hits.clear()
+    let all = a.everything()
+    let n = all.len()
+    if n == 0 || s2.w < 8 || s2.h < 3 { return HostCursor {} }
+    // As many columns as rows, but none so small that nothing can be read.
+    let columns: u64 = 1
+    while columns * columns < n && s2.w.to_u64() / (columns + 1) >= 24 { columns += 1 }
+    a.wall_columns = columns
+    let fit = std.num.max<u64>(s2.h.to_u64() / 6, 1)
+    let lines = std.num.min<u64>((n + columns - 1) / columns, fit)
+    let first = if at / columns >= lines { (at / columns + 1 - lines) * columns } else { 0 }
+    let (w, h) = (s2.w.to_u64() / columns, s2.h.to_u64() / lines)
+    for i in first..n {
+        let (column, line) = ((i - first) % columns, (i - first) / columns)
+        if line >= lines { break }
+        let area = Box4 {
+            x: s2.x + (column * w).to_u16(), y: s2.y + (line * h).to_u16()
+            w: (if column + 1 == columns { s2.w.to_u64() - column * w } else { w }).to_u16()
+            h: (if line + 1 == lines { s2.h.to_u64() - line * h } else { h }).to_u16()
+        }
+        let m = all[i]
+        let color = if i == at { ACCENT } else if m.mood.rank() > Mood.Idle.rank() { m.mood.color() } else { OVERLAY0 }
+        let inner = frame(mut g, area, ink(color))
+        let x = put(mut g, area.x + 1, area.y, less(area.w, 2), " ${m.mood.icon()} ", ink(m.mood.color()))
+        let _ = put(mut g, x, area.y, less(area.right(), x + 1), if m.name == "" { "${m.space} / ${m.tab} " } else { "${m.space} / ${m.tab}  ${m.name} " }, if i == at { bold(ACCENT) } else { ink(SUBTEXT0) })
+        a.hit(area, .Pane { id: m.pane.clone() })
+        if a.pane_at(m.term) is .Some(p) && a.panes[p].vt.is_open() && inner.h > 0 {
+            // The part with the cursor says the most.
+            let c = a.panes[p].vt.cursor_now()
+            let skip = if c.y >= inner.h { c.y + 1 - inner.h } else { 0 }
+            let _ = a.panes[p].vt.draw(mut g, inner.area(), mut l, badge(ACCENT), skip)
+        }
+    }
+    HostCursor {}
+}
+
+fn App.draw_overlay(mut a: App, mut g: terminal.Grid) -> HostCursor {
+    let none = HostCursor {}
+    match a.overlay {
+        .None | .Wall { .. } => none
+        .Help { top } => {
+            let inner = a.window(mut g, 76, 26, "keybinds")
+            let lines = help_lines()
+            let room = less(inner.h, 2).to_u64()
+            let start = std.num.min<u64>(top, if lines.len() > room { lines.len() - room } else { 0 })
+            for i in 0..room {
+                if start + i >= lines.len() { break }
+                let y = inner.y + 2 + i.to_u16()
+                let line = lines[start + i]
+                if line.0 == "" { let _ = put(mut g, inner.x + 1, y, inner.w, line.1, bold(ACCENT)) } else {
+                    let _ = put(mut g, inner.x + 1, y, 20, line.0, bold(MAUVE))
+                    let _ = put(mut g, inner.x + 22, y, less(inner.w, 22), line.1, ink(TEXT))
+                }
+            }
+            none
+        }
+        .Confirm { space: _, name } => {
+            let inner = a.window(mut g, 52, 6, "close workspace $name?")
+            let _ = put(mut g, inner.x, inner.y + 2, inner.w, "Its terminals end, with what runs in them.", ink(OVERLAY1))
+            let x = put(mut g, inner.x, inner.y + 3, inner.w, "enter", bold(ACCENT))
+            let _ = put(mut g, x + 1, inner.y + 3, inner.w, "close it", ink(OVERLAY0))
+            none
+        }
+        .Rename { what, text } => {
+            let title = match what { .Tab { .. } => "rename tab", .Space { .. } => "rename workspace", .Pane { .. } => "rename pane" }
+            let inner = a.window(mut g, 52, 5, title)
+            let x = put(mut g, inner.x, inner.y + 2, less(inner.w, 1), text, ink(TEXT))
+            HostCursor { x, y: inner.y + 2, shown: true, shape: .BarBlink }
+        }
+        .Goto { query, at } => {
+            let inner = a.window(mut g, 80, 20, "go to")
+            let lead = put(mut g, inner.x, inner.y + 1, 2, "> ", bold(ACCENT))
+            let x = put(mut g, lead, inner.y + 1, less(inner.w, 3), query, ink(TEXT))
+            let rows = a.goto_rows(query)
+            let room = less(inner.h, 3).to_u64()
+            let start = if at >= room { at + 1 - room } else { 0 }
+            for i in 0..room {
+                if start + i >= rows.len() { break }
+                let y = inner.y + 3 + i.to_u16()
+                let bg = if start + i == at { ACTIVE_ROW } else { NONE }
+                fill(mut g, Box4 { x: inner.x, y, w: inner.w, h: 1 }, bg)
+                let _ = put(mut g, inner.x + 1, y, less(inner.w, 1), rows[start + i].1, on(ink(if start + i == at { TEXT } else { SUBTEXT0 }), bg))
+            }
+            HostCursor { x, y: inner.y + 1, shown: true, shape: .BarBlink }
+        }
+    }
+}

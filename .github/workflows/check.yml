@@ -1,0 +1,52 @@
+name: check
+
+# GitHub's own runners only. Anybody can open a pull request here, so nothing in this file may ask for a secret,
+# for more than read access, or for a self-hosted runner.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x86_64, os: ubuntu-24.04 }
+          - { name: Linux arm64, os: ubuntu-24.04-arm }
+          - { name: macOS Apple Silicon, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      JANE_TOOLS: ${{ github.workspace }}/.tools
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            !.tools/blood-cache-*
+          key: tools-${{ matrix.os }}-${{ hashFiles('tools/pins.sh', 'tools/setup.sh') }}
+      - name: Tools
+        run: ./dev setup
+      - name: Types and lint
+        run: ./dev check
+      - name: Unit tests
+        run: ./dev unit
+      - name: Build
+        run: ./dev build
+      - name: The program in a terminal, against a real hc
+        run: ./dev e2e
+      - name: Random keys, clicks and sizes
+        run: ./dev fuzz 30

@@ -1,0 +1,27 @@
+namespace jane
+
+test "a split halves, a close gives back" {
+    let d = Doc {}
+    d.apply(.NewSpace { space: "sp", folder: "/", tab: "tb", pane: "p1", term: "t1" })
+    d.apply(.Split { target: "p1", column: false, pane: "p2", term: "t2", wrap: "s1" })
+    assert d.spaces[0].tabs[0].root.kids[1].weight == 0.5
+    d.apply(.Split { target: "p2", column: true, pane: "p3", term: "t3", wrap: "s2" })
+    assert d.spaces[0].tabs[0].root.kids[1].id == "s2"
+    d.apply(.Swap { tab: "tb", a: "p1", b: "p3" })
+    assert d.spaces[0].tabs[0].root.kids[0].id == "p3"
+    d.apply(.ClosePane { pane: "p1" })
+    assert d.spaces[0].tabs[0].root.kids[1].id == "p2"
+    d.apply(.Gone { term: "t2" })
+    d.apply(.Gone { term: "t3" })
+    assert d.spaces.len() == 0
+}
+
+test "unknown members survive" {
+    let text = "{\"spaces\":[{\"id\":\"a\",\"name\":\"\",\"folder\":\"\",\"tabs\":[{\"id\":\"b\",\"name\":\"\",\"root\":{\"id\":\"b\",\"type\":\"row\",\"children\":[{\"id\":\"c\",\"type\":\"block\",\"content\":{\"mod\":\"clock\"},\"size\":{\"px\":12}}],\"gap\":2}}],\"new\":1}]}"
+    let d = Doc.read(std.json.Value.parse(text)?)
+    let again = d.write()
+    assert again.contains("\"content\":{\"mod\":\"clock\"}")
+    assert again.contains("\"size\":{\"px\":12}")
+    assert again.contains("\"gap\":2")
+    assert again.contains("\"new\":1")
+}

@@ -1,0 +1,7 @@
+namespace jane
+
+test "shares add up" {
+    let s = share(10, [1.0, 1.0, 1.0])
+    assert s[0] + s[1] + s[2] == 10
+    assert s[0] == 4
+}

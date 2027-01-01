@@ -1,0 +1,121 @@
+/// What hc says about a terminal, and the state of the agent in it.
+namespace jane
+
+struct Term {
+    address: str
+    state: str = ""
+    reason: str = ""
+    cwd: str = ""
+    program: str = ""
+    live_cwd: str = ""
+    live_name: str = ""
+    title: str = ""
+    turn: u64 = 0
+    keep: bool = false
+    cols: u16 = 0
+    rows: u16 = 0
+    created_ms: u64 = 0
+    has_status: bool = false
+    status: str = ""
+    app: str = ""
+    status_ms: u64 = 0
+    space: str = ""
+    tab: str = ""
+    place: str = ""
+    /// The last turn that somebody saw, plus one. 0 when hc has no such label.
+    seen: u64 = 0
+}
+
+fn Term.labels(mut t: Term, v: std.json.Value) {
+    t.space = text_of(v, "herdr.space")
+    t.tab = text_of(v, "herdr.tab")
+    t.place = text_of(v, "where")
+    let seen = text_of(v, "herdr.seen")
+    t.seen = if seen == "" { 0 } else { (seen.trim().parse_u64() ?? 0) + 1 }
+}
+
+fn Term.foreground(mut t: Term, v: std.json.Value) {
+    t.live_cwd = text_of(v, "cwd")
+    t.live_name = text_of(v, "name")
+}
+
+fn Term.set_status(mut t: Term, v: std.json.Value) {
+    let s = v.get_view("status")
+    if s is .Some(x) && !x.is_null() {
+        t.has_status = true
+        if x.as_str_view() is .Some(word) {
+            t.status = word.to_owned()
+            t.app = ""
+        } else {
+            t.status = text_of(x, "state")
+            t.app = text_of(x, "app")
+        }
+    } else {
+        t.has_status = false
+    }
+    if v.get_view("status_ms") is .Some(_) { t.status_ms = num_of(v, "status_ms") }
+}
+
+fn Term.read(v: std.json.Value) -> Term {
+    let t = Term {
+        address: text_of(v, "address"), state: text_of(v, "state"), reason: text_of(v, "reason"), cwd: text_of(v, "cwd")
+        title: text_of(v, "title"), turn: num_of(v, "turn"), keep: flag_of(v, "keep"), created_ms: num_of(v, "created_ms")
+        cols: std.num.min<u64>(num_of(v, "cols"), 65535).to_u16(), rows: std.num.min<u64>(num_of(v, "rows"), 65535).to_u16()
+    }
+    if v.get_view("argv") is .Some(argv) && argv.at_view(0) is .Some(first) && first.as_str_view() is .Some(s) { t.program = s.to_owned() }
+    if v.get_view("labels") is .Some(l) { t.labels(l) }
+    if v.get_view("foreground") is .Some(f) { t.foreground(f) }
+    t.set_status(v)
+    t
+}
+
+fn Term.is_live(t: Term) -> bool { t.state == "live" }
+
+fn Term.folder(t: Term) -> str { if t.live_cwd != "" { t.live_cwd.clone() } else { t.cwd.clone() } }
+
+@derive(Copy, Eq)
+enum Mood { None, Unknown, Idle, Working, Done, Blocked }
+
+fn Mood.rank(m: Mood) -> u64 {
+    match m { .None => 0, .Unknown => 1, .Idle => 2, .Working => 3, .Done => 4, .Blocked => 5 }
+}
+
+fn Mood.icon(m: Mood) -> str {
+    match m { .Blocked => "×", .Done => "✓", .Working => "◐", .Idle => "○", _ => "·" }
+}
+
+fn Mood.word(m: Mood) -> str {
+    match m { .Blocked => "blocked", .Done => "done", .Working => "working", _ => "idle" }
+}
+
+fn Mood.color(m: Mood) -> terminal.Color {
+    match m { .Blocked => RED, .Done => TEAL, .Working => YELLOW, .Idle => GREEN, _ => OVERLAY0 }
+}
+
+fn Term.mood(t: Term) -> Mood {
+    if !t.has_status { return .None }
+    if t.status == "working" { return .Working }
+    if t.status == "blocked" || t.status == "error" { return .Blocked }
+    let done = if t.seen > 0 { t.turn + 1 > t.seen } else { t.turn > 0 }
+    if done { .Done } else { .Idle }
+}
+
+fn base_name(path: str) -> str {
+    let at = path.rfind("/") catch { NotFound => return path.clone() }
+    path[at + 1..path.len()].clone()
+}
+
+fn Term.agent(t: Term) -> str {
+    if !t.has_status { return "" }
+    if t.app != "" { return if t.app == "claude-code" { "claude" } else { t.app.clone() } }
+    if t.live_name != "" { t.live_name.clone() } else { base_name(t.program) }
+}
+
+fn folder_name(path: str, home: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    let short = path[0..end].clone()
+    if short == "" || short == home { return "~" }
+    let last = base_name(short)
+    if last == "" { "/" } else { last }
+}
