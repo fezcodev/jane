@@ -159,7 +159,7 @@ priv fn read_key(text: str) -> Option<(u32, u8)> {
 /// A key as the config writes it, with its place: `prefix+shift+n`, or `ctrl+b` for one that works at any time.
 fn Bind.read(text: str, act: Act) -> Option<Bind> {
     let rest = text.trim()
-    let prefixed = rest.starts_with("prefix+")
+    let prefixed = std.text.ascii_lower_str(rest).starts_with("prefix+")
     let .Some(key) = read_key(if prefixed { rest[7..rest.len()].clone() } else { rest.clone() }) else { return .None }
     let (code, mods) = settle(key.0, key.1)
     .Some(Bind { chord: Chord { code, mods, prefixed }, act, says: key_label(key.0, key.1) })

@@ -121,13 +121,15 @@ fn App.nav_hint(a: App) -> (str, str) {
 }
 
 fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
-    a.dirty = true
-    if (p.code == terminal.KEY_LEFT || p.code == terminal.KEY_RIGHT) && p.mods == 0 && a.nav_arrow(p.code == terminal.KEY_RIGHT) { return }
+    if (p.code == terminal.KEY_LEFT || p.code == terminal.KEY_RIGHT) && p.mods == 0 && a.nav_arrow(p.code == terminal.KEY_RIGHT) { a.dirty = true; return }
     match a.config.step(p) {
         .None => ()
         .Leave => a.leave_navigate()
         .Open => a.open_nav()
-        .Stay { act } => a.run(act)
+        .Stay { act } => {
+            a.run(act)
+            a.dirty = true
+        }
         .Run { act } => {
             // A number without its workspace, tab or agent is a slip, and the mode stays.
             let there = match act {

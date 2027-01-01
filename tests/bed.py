@@ -6,6 +6,8 @@ from screen import Screen
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CORE = HERE + "/tools/core.sh"
 PREFIX = "\x02"
+# What the emulated terminal can do, whatever terminal or runner the tests themselves run in.
+TERMINAL = ("TERM=xterm-256color", "COLORTERM=truecolor")
 
 
 class Failed(Exception):
@@ -91,13 +93,13 @@ class Bed:
         """Starts jane, with `env` as `NAME=value`. The one before, if any, is closed."""
         self.leave()
         jane = os.environ.get("JANE", HERE + "/jane")
-        self.app = Screen([CORE, "run", self.root, "env", f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args], cols, rows)
+        self.app = Screen([CORE, "run", self.root, "env", *TERMINAL, f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args], cols, rows)
         return self.app
 
     def another(self, cols=120, rows=34):
         """One more jane on the same core, beside `app`. The caller closes it."""
         jane = os.environ.get("JANE", HERE + "/jane")
-        return Screen([CORE, "run", self.root, jane, "--socket", self.socket], cols, rows)
+        return Screen([CORE, "run", self.root, "env", *TERMINAL, jane, "--socket", self.socket], cols, rows)
 
     def ready(self, **size):
         """Starts jane and waits for a shell with the prompt `ready> `."""
