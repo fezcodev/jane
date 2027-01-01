@@ -225,6 +225,14 @@ fn Vt.cursor_now(mut v: Vt) -> VtCursor needs { Gh } {
     v.cursor()
 }
 
+/// Where the program left the cursor on its screen, also when it is hidden or the view is scrolled back.
+fn Vt.cursor_at(v: Vt) -> (u16, u16) needs { Gh } {
+    let (x, y) = (0u16, 0u16)
+    let _ = Gh.get_u16(v.term, GET_CURSOR_X, mut x)
+    let _ = Gh.get_u16(v.term, GET_CURSOR_Y, mut y)
+    (x, y)
+}
+
 /// The cursor as the last draw saw it.
 fn Vt.cursor(v: Vt) -> VtCursor needs { Gh } {
     let c = VtCursor {}

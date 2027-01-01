@@ -38,7 +38,7 @@ fn App.laid_out(mut a: App) needs { Gh } {
     }
     a.fix_view()
     for z in std.mem.take(mut a.zoomed_for) { if a.doc.place(z.1) is .Some(_) { a.zoomed_for.push(z.clone()) } else { a.zoomed.retain { t => t != z.0 } } }
-    if a.zoomed.len() > 0 { a.zoomed.retain { z => a.doc.tab_place(z) is .Some(_) } }
+    for z in std.mem.take(mut a.zoomed) { if a.doc.tab_place(z) is .Some(_) || a.is_to_come(machine_of(z)) { a.zoomed.push(z.clone()) } }
     a.rows_old()
     a.stale = true
     a.dirty = true

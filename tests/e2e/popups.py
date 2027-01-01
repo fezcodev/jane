@@ -1,5 +1,5 @@
 """Terminals over the panes: commands of the config, the scrollback in an editor, and looking into child agents."""
-import os, re
+import os, re, time
 from bed import Failed, same
 
 CONFIG = r'''
@@ -131,7 +131,7 @@ def test_the_scrollback_in_an_editor(t):
     t.send("clear; for i in $(seq 100); do echo line-$i; done\r")
     t.see("line-100")
     t.act("e")
-    t.see(r"FILE .*jane-scrollback\.")
+    t.see(r"FILE .*/scrollback\.txt")
     t.see(r"│1\d\d")
     path = re.search(r"FILE (\S+)", t.app.text())[1]
     t.send("\r")
@@ -166,3 +166,59 @@ def test_looking_into_a_child_agent(t):
     t.click(2, 30)
     t.gone("I-AM-THE-CHILD")
     same(len([x for x in t.terminals() if x["state"] == "live"]), 2)
+
+
+def test_what_is_typed_while_a_popup_starts_reaches_it(t):
+    t.config(CONFIG)
+    t.ready()
+    t.app.send("\x02yearly\r")
+    t.see(r"^.*│early\b.*\n.*│early\b")
+    t.send("\x04")
+    t.gone("my popup")
+    t.see("ready> *(│|$)")
+
+
+def test_popups_of_a_killed_jane_end_and_those_of_a_running_one_stay(t):
+    def popup(pid):
+        return t.call("terminal.run", argv=["cat"], rm=True, no_parent=True, size={"cols": 20, "rows": 5}, labels={"jane.owner": f"{os.uname().nodename}:{pid}"})["address"]
+    t.ready()
+    gone, kept = popup(99999999), popup(os.getpid())
+    t.start()
+    t.see("ready>")
+    live = lambda: [x["address"] for x in t.terminals() if x["state"] == "live"]
+    t.until("the left one is gone", lambda: gone not in live())
+    time.sleep(0.5)
+    same(kept in live(), True)
+
+
+def test_clearing_a_pane_that_is_scrolled_back_with_a_hidden_cursor(t):
+    t.config('[keys]\nclear_pane = "prefix+y"\n')
+    t.ready()
+    t.send("seq 200; printf '\\033[?25l'\r")
+    t.see(r"^.{26}200")
+    t.see(r"^.{26}ready>")
+    for _ in range(5):
+        t.app.mouse(64, 40, 10)
+    t.gone(r"^.{26}200")
+    t.act("y")
+    t.gone(r"^.{26}1\d\d")
+    same(t.find("ready>")[1], 1)
+    t.send("echo ne''xt\r")
+    t.see(r"^.{26}next")
+    same(t.find("^.{26}next")[1], 2)
+
+
+def test_the_scrollback_of_another_machine_opens_in_its_editor(t):
+    with open(t.root + "/bin/ed-it", "w") as f:
+        f.write('#!/bin/sh\necho "FILE $1"; grep -c line- "$1"; read x\n')
+    os.chmod(t.root + "/bin/ed-it", 0o755)
+    with open(t.root + "/.profile", "w") as f:
+        f.write(f"export EDITOR={t.root}/bin/ed-it\n")
+    t.remote(env=["EDITOR=/nowhere/ed"])
+    t.see(r"[$#%]$", 15)
+    # Long enough to go in pieces.
+    t.send("clear; for i in $(seq 1900); do echo line-$i-$(printf %0100d 7); done\r")
+    t.see("line-1900")
+    t.act("e")
+    t.see(r"FILE .*/scrollback\.txt")
+    t.see(r"│(19\d\d|\d{3,4}) ")

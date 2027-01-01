@@ -150,6 +150,9 @@ fn App.home_of(a: App, id: str) -> str {
 /// Whether the layout of the machine where hc is was read at least once.
 fn App.is_loaded(a: App) -> bool { a.machines.list[0].slot.ready }
 
+/// Whether the layout of a linked machine was not read yet.
+fn App.is_to_come(a: App, name: str) -> bool { name != "" && !(a.machine_at(name) is .Some(i) && a.machines.list[i].slot.ready) }
+
 fn App.edited(a: App, e: Edit) -> str {
     if e is .Gone { term } {
         let pane = a.doc.pane_of(term)

@@ -21,7 +21,6 @@ enum Ask {
     Check { address: str }
     Popup { number: u64 }
     Exec { command: str }
-    KeptText { machine: str }
     Status
     Kill { address: str }
     /// A command of the tab bar.
@@ -235,6 +234,5 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
         }
         .Popup { number } => a.popup_started(number, text_of(r, "address"), why)
         .Exec { command } => a.ran_command(command, r, why)
-        .KeptText { machine } => a.kept_text(machine, r, why)
     }
 }

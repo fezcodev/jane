@@ -42,6 +42,7 @@ struct Hit { area: Box4, click: Click }
 fn App.hit(mut a: App, area: Box4, move click: Click) { a.hits.push(Hit { area, click: move click }) }
 
 fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {
+    if kind != terminal.MOUSE_MOVE { a.homing = "" }
     a.hover_link(kind == terminal.MOUSE_MOVE && !a.away.paused, mods, x, y)
     if a.overlays.len() > 0 || (a.has_popup() && !a.away.paused) {
         if a.overlays.len() > 0 { a.overlay_mouse(kind, button, x, y) } else { a.popup_mouse(kind, button, mods, x, y) }

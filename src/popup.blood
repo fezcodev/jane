@@ -27,7 +27,7 @@ struct Popup {
 
     /// 0 without a popup.
     priv number: u64 = 0
-    /// The terminal, once hc has started it.
+    /// The terminal. Until hc has started it, a name in its place, whose pane keeps what is typed.
     term: str = ""
     /// Where it is, when there is room for it.
     tile: Option<Tile> = .None
@@ -81,6 +81,8 @@ priv fn App.show_popup(mut a: App, move p: Popup) needs { Gh } {
     a.next_serial += 1
     a.popup = move p
     a.popup.number = a.next_serial
+    if a.popup.term == "" { a.popup.term = "pending:popup${a.next_serial}" }
+    a.laid_out()
     a.stale = true
     a.dirty = true
 }
@@ -121,6 +123,7 @@ fn App.popup_started(mut a: App, number: u64, term: str, why: str) needs { Gh } 
         a.fail_with("cannot start the popup: $why")
         return
     }
+    if a.pane_at(a.popup.term) is .Some(i) { a.panes[i].address = term.clone() }
     a.popup.term = term.clone()
     a.laid_out()
 }
@@ -135,7 +138,6 @@ fn App.peek(mut a: App, address: str) needs { Gh } {
         title: "$name · ${a.config.keys.prefix.label()} ${if keys == "" { "q" } else { keys }} close", width: .Some(.Percent { n: 80 }), height: .Some(.Percent { n: 80 })
         peek: true, term: address.clone()
     })
-    a.laid_out()
 }
 
 /// The popup is gone. `code` is how its program ended, when that is known.
@@ -155,10 +157,10 @@ fn App.term_gone(mut a: App, term: str, code: Option<i64>) needs { Gh } {
 }
 
 /// The connection is gone. A popup whose start hc never answered goes with it. Others come back with the connection.
-fn App.popup_lost(mut a: App) { if a.popup.term == "" { a.popup = Popup {} } }
+fn App.popup_lost(mut a: App) { if is_pending(a.popup.term) { a.popup = Popup {} } }
 
 /// Ends the program of the popup, because jane ends.
-fn App.end_popup(mut a: App) { if !a.popup.peek { a.kill(a.popup.term.clone()) } }
+fn App.end_popup(mut a: App) { if !a.popup.peek && !is_pending(a.popup.term) { a.kill(a.popup.term.clone()) } }
 
 /// Ends popups that a jane on this machine left behind when it was killed.
 fn App.sweep_popups(mut a: App) {
@@ -168,7 +170,8 @@ fn App.sweep_popups(mut a: App) {
         let owner = t.tag(OWNER_LABEL)
         if t.is_live() && owner != a.popup_owner && owner.starts_with("$host:") { left.push((t.address.clone(), owner[host.len() + 1..owner.len()].clone())) }
     }
-    for x in left { a.start(.Owner { popup: x.0.clone() }, "ps", ["-p", x.1.clone()], 5) }
+    // Only the word `gone` counts: a check that could not run says nothing about the other jane.
+    for x in left { a.start(.Owner { popup: x.0.clone() }, "/bin/sh", ["-c", "kill -0 \"$$1\" 2>/dev/null || echo gone", "sh", x.1.clone()], 5) }
 }
 
 /// A key while a popup is open. False when it is not for the popup.
@@ -223,8 +226,8 @@ fn App.clear_pane(mut a: App) needs { Gh } {
     let .Some(i) = a.pane_at(a.focused()) else { return }
     if !a.panes[i].vt.is_open() || a.panes[i].vt.alternate() { return }
     a.unpick()
-    let c = a.panes[i].vt.cursor_now()
-    a.panes[i].vt.feed(std.bytes.of_str("${if c.y > 0 { "\u{1b}[${c.y}S" } else { "" }}\u{1b}[3J\u{1b}[1;${c.x + 1}H"))
+    let (x, y) = a.panes[i].vt.cursor_at()
+    a.panes[i].vt.feed(std.bytes.of_str("${if y > 0 { "\u{1b}[${y}S" } else { "" }}\u{1b}[3J\u{1b}[1;${x + 1}H"))
     a.panes[i].vt.to_bottom()
     a.dirty = true
 }
@@ -253,36 +256,21 @@ fn App.ran_command(mut a: App, command: str, r: std.json.Value, why: str) {
 
 // --- The scrollback in an editor ---
 
-/// Writes what comes in to a file of its own and prints where that is.
-priv const KEEP_TEXT: str = "umask 077
-f=$$(mktemp \"$${TMPDIR:-/tmp}/jane-scrollback.XXXXXX\") || exit 1
-cat > \"$$f\" || exit 1
-printf %s \"$$f\""
-
 priv const EDIT_TEXT: str = "f=$$1; eval \"$${EDITOR:-vi} \\\"\\$$f\\\"\"; s=$$?; rm -f \"$$f\"; exit $$s"
 
-fn App.edit_scrollback(mut a: App) needs { Gh } {
-    let .Some(i) = a.pane_at(a.focused()) else { return }
+fn App.edit_scrollback(mut a: App) needs { Gh, std.sys.Random } {
+    let address = a.focused()
+    let .Some(i) = a.pane_at(address) else { return }
     let text = a.panes[i].vt.whole_text()
-    let machine = a.active_machine()
     if text.len() == 0 || text[text.len() - 1] != '\n' { text.push('\n') }
-    let params = "{\"argv\":${json_list(["/bin/sh", "-c", KEEP_TEXT.clone()])},\"input\":\"${std.enc.base64_str(text, .Standard)}\",\"timeout\":30${on_machine(machine)}}"
-    a.ask("machine.exec", params, .KeptText { machine })
+    a.put(Put { address, name: "scrollback.txt", data: move text, edit: true })
 }
 
-fn App.kept_text(mut a: App, machine: str, r: std.json.Value, why: str) needs { Gh } {
-    let path = decoded(text_of(r, "stdout"))
-    let wrong = if why != "" { why.clone() } else if path == "" { decoded(text_of(r, "stderr")).trim() } else { "" }
-    if path == "" || wrong != "" {
-        a.fail_with("cannot save the scrollback: $wrong")
-        return
-    }
+/// The scrollback is a file on the machine of its terminal now.
+fn App.edit_file(mut a: App, machine: str, path: str) needs { Gh } {
     let env = a.active_env()
-    if a.editor != "" { env.push(("EDITOR", a.editor.clone())) }
-    a.start_popup(Popup { argv: ["/bin/sh", "-c", EDIT_TEXT.clone(), "sh", path], env, machine: machine.clone(), title: "scrollback", width: .Some(.Percent { n: 100 }), height: .Some(.Percent { n: 100 }) })
-}
-
-priv fn decoded(text: str) -> str {
-    let raw = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { std.Malformed { .. } => return "" }
-    std.text.from_utf8_lossy(raw)
+    // Another machine has an editor of its own, which its profile may name.
+    let here = machine == "" && !a.away.remote
+    if here && a.editor != "" { env.push(("EDITOR", a.editor.clone())) }
+    a.start_popup(Popup { argv: ["/bin/sh", if here { "-c" } else { "-lc" }, EDIT_TEXT.clone(), "sh", path.clone()], env, machine: machine.clone(), title: "scrollback", width: .Some(.Percent { n: 100 }), height: .Some(.Percent { n: 100 }) })
 }

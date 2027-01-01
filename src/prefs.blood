@@ -38,10 +38,15 @@ fn App.remembered(mut a: App) needs { std.sys.Fs } {
     a.left = kept<View>(a.files.view)
 }
 
-/// Goes back to what was on the screen, once the layout is there.
+/// Goes back to what was on the screen, once the layout is there. That of a linked machine comes later, and then this
+/// goes there too, unless the user has done something meanwhile.
 fn App.go_back(mut a: App) {
-    let .Some(v) = std.mem.take(mut a.left) else { return }
+    let .Some(v) = std.mem.take(mut a.left) else {
+        if a.homing != "" && a.doc.space_index(a.homing) is .Some(_) { a.space = std.mem.take(mut a.homing) }
+        return
+    }
     a.space = v.space ?? ""
+    if machine_of(a.space) != "" && a.doc.space_index(a.space) is .None { a.homing = a.space.clone() }
     a.zoomed = v.zoomed.clone()
     a.tabs = v.tabs.clone()
     a.focus = v.focus.clone()
@@ -61,6 +66,6 @@ fn App.save_view(a: App) needs { std.sys.Fs, std.os.Libc } {
     if a.files.view == "" || a.space == "" { return }
     let zoomed: Vec<str> = []
     for tab in a.zoomed { if !a.zoomed_for.any({ z => z.0 == tab }) { zoomed.push(tab.clone()) } }
-    let v = View { space: .Some(a.space.clone()), tabs: a.tabs.clone(), focus: a.focus.clone(), zoomed }
+    let v = View { space: .Some(if a.homing != "" { a.homing.clone() } else { a.space.clone() }), tabs: a.tabs.clone(), focus: a.focus.clone(), zoomed }
     let _ = write_whole(a.files.view, std.json.encode(v), false)
 }

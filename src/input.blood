@@ -34,6 +34,7 @@ fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
     }
     // Shift, ctrl and such on their own.
     if p.code >= 57441 && p.code <= 57454 { return }
+    a.homing = ""
     if a.away.paused && a.mode == Mode.Terminal && a.overlays.len() == 0 && (p.code == 'r' || p.code == terminal.KEY_ENTER) && p.mods == 0 {
         a.away.again = true
         return
@@ -91,6 +92,7 @@ fn App.forward_to(mut a: App, address: str, p: Press) needs { Gh } {
 }
 
 fn App.paste(mut a: App, text: [u8]) needs { Gh } {
+    a.homing = ""
     if a.overlays.len() > 0 {
         a.overlay_paste(std.text.from_utf8_lossy(text))
         return

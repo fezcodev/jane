@@ -72,7 +72,7 @@ def test_jane_opens_where_it_was_left(t):
     t.act("v")
     t.see("┐┌")
     t.wait(.3)
-    t.send("clear; echo right\r")
+    t.send("PS1=; clear; echo right\r")
     t.see("│right ")
     t.act("h")
     t.act("z")

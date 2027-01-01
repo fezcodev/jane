@@ -1,7 +1,7 @@
 /// Large things go to hc in pieces. All that jane sends shares one connection, so one message with a whole image
 /// would hold up every key typed after it until the line has carried it.
 ///
-/// `put_file` is for files, such as an image that is pasted. Long text needs no call of its own: `App.input` brings
+/// `put_file` is for files, such as an image that is pasted, and `App.put` for the scrollback on its way to an editor. Long text needs no call of its own: `App.input` brings
 /// it here. Each piece waits for the answer to an earlier one.
 namespace jane
 
@@ -53,6 +53,8 @@ struct Put {
     address: str
     name: str
     data: Vec<u8>
+    /// It is the scrollback, and opens in an editor. Any other file is an image, and its path is pasted.
+    edit: bool = false
     /// Its name at hc while it goes in pieces.
     priv id: str = ""
     priv sent: u64 = 0
@@ -76,16 +78,19 @@ struct Uploads { priv puts: Vec<Put> = [], priv texts: Vec<Text> = [] }
 
 /// Sends a file, and pastes its path into the terminal once it is there.
 priv fn put_file(mut a: App, address: str, name: str, move data: Vec<u8>) needs { std.sys.Random } {
+    a.put(Put { address: address.clone(), name: name.clone(), data: move data })
+}
+
+fn App.put(mut a: App, move p: Put) needs { std.sys.Random } {
     if !a.online {
-        a.fail_with("cannot paste the image: ${a.place()} is not connected")
+        a.fail_with("${p.fails()}: ${a.place()} is not connected")
         return
     }
-    a.uploads.puts.push(Put { address: address.clone(), name: name.clone(), data: move data })
-    if a.uploads.puts.len() == 1 {
-        a.busy("uploading the image")
-        a.start_put()
-    }
+    a.uploads.puts.push(move p)
+    if a.uploads.puts.len() == 1 { a.start_put() }
 }
+
+priv fn Put.fails(p: Put) -> str { if p.edit { "cannot open the scrollback" } else { "cannot paste the image" } }
 
 priv fn App.start_put(mut a: App) needs { std.sys.Random } {
     if a.uploads.puts.len() == 0 {
@@ -94,6 +99,7 @@ priv fn App.start_put(mut a: App) needs { std.sys.Random } {
         return
     }
     let (address, name, n) = (a.uploads.puts[0].address.clone(), a.uploads.puts[0].name.clone(), a.uploads.puts[0].data.len())
+    a.busy(if a.uploads.puts[0].edit { "sending the scrollback" } else { "uploading the image" })
     a.pulse.loading(now())
     let head = "{\"terminal\":${quote(address)},\"name\":${quote(name)}"
     // For a terminal on a linked machine the local hc makes the pieces.
@@ -178,8 +184,8 @@ priv fn App.end_put(mut a: App, path: str, why: str) needs { Gh, std.sys.Random 
     if why != "" {
         // Leaves no part of the file behind.
         if p.id != "" { a.ask("terminal.put_abort", "{\"transfer\":\"${p.id}\"}", .Quiet) }
-        a.fail_with("cannot paste the image: $why")
-    } else { a.paste_into(p.address, std.bytes.of_str("$path ")) }
+        a.fail_with("${p.fails()}: $why")
+    } else if p.edit { a.edit_file(machine_of(p.address), path) } else { a.paste_into(p.address, std.bytes.of_str("$path ")) }
     a.start_put()
 }
 
@@ -232,7 +238,8 @@ fn App.uploads_lost(mut a: App) {
     if a.uploads.texts.len() > 0 { a.pulse.typed = now() }
     a.uploads.texts.clear()
     if a.uploads.puts.len() == 0 { return }
+    let what = a.uploads.puts[0].fails()
     a.uploads.puts.clear()
     a.busy("")
-    a.fail_with("cannot paste the image: the connection was lost")
+    a.fail_with("$what: the connection was lost")
 }

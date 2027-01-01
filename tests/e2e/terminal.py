@@ -172,8 +172,10 @@ def test_a_selection_waits_for_ctrl_c(t):
     t.send("\x03")
     same(t.copied(), "two")
     t.until("the mark goes", lambda: set(colored(t, "two")) == {None})
+    prompts = lambda: t.app.text().count("ready>")
+    same(prompts(), 1)
     t.send("\x03")
-    t.see(r"\^C")
+    t.until("a new prompt", lambda: prompts() == 2)
 
 
 def test_shift_selects_where_the_program_has_the_mouse(t):
