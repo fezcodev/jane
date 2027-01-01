@@ -28,7 +28,7 @@ step() {
 }
 
 echo "From Blood $old to $new"
-./dev build >"$out/before.txt" 2>&1
+./dev build >"$out/before.txt" 2>&1 || { cat "$out/before.txt" >&2; echo "jane does not build before the move" >&2; exit 1; }
 cp jane "$out/jane-before"
 
 # The checksums that Blood publishes for this release.
