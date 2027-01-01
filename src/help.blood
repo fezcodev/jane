@@ -82,7 +82,7 @@ fn App.draw_help(mut a: App, mut g: terminal.Grid, mut w: Help) -> HostCursor {
     let look = a.config.theme
     let bg = look.panel_bg
     let inner = a.draw_panel(mut g, 76, 26, look.accent)
-    let _ = put(mut g, inner.x, inner.y, inner.w, "keybinds", on(bold(look.text), bg))
+    let _ = put(mut g, inner.x, inner.y, inner.w, " keybinds", on(bold(look.text), bg))
     a.draw_close(mut g, inner, if w.searching { " esc back " } else { " esc close " })
     let cursor = HostCursor {}
     // A small window gives its rows to the list first.
