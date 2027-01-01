@@ -3,9 +3,15 @@ namespace jane
 
 /// The shortest time between two frames.
 const FRAME_NS: u64 = 8_000_000
+/// The same after a frame that changed nothing.
+const EMPTY_NS: u64 = 1_000_000
+
+/// What to draw: nothing now, only the text of panes, or everything.
+@derive(Copy, Eq)
+enum Draw { Nothing, Text, Whole }
 
 /// What the host terminal shows now.
-priv struct Shown { rev: u64 = 0, at: u64 = 0, shape: terminal.CursorShape = .Default, lanes: Lanes = Lanes {} }
+priv struct Shown { rev: u64 = 0, next: u64 = 0, shape: terminal.CursorShape = .Default, lanes: Lanes = Lanes {}, moves: Moves = Moves {} }
 
 /// Runs until the user leaves. Returns the exit code.
 fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
@@ -52,23 +58,33 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
     a.play(.Write { step: 0 })
     let keys: [u8; 65536] = [0; 65536]
     let shown = Shown {}
+    let sink = Sink.new()
+    a.host_out.push_str("\x1b[?$MODE_MARGINS$$p")
+    defer sink.finish(mut h)
     while !a.quit {
         a.sync()
         if a.stale { a.relayout() }
         a.freshen()
         let held = a.held_until()
-        if a.dirty && held == 0 && now() >= shown.at + FRAME_NS && !show(mut a, mut h, mut u, mut shown) { break }
-        if !a.dirty || held > 0 { a.pay() }
+        let what = a.to_draw(held > 0)
+        let due = if a.answered { 0 } else { shown.next }
+        if what != Draw.Nothing && sink.is_empty() && now() >= due {
+            if !show(mut a, mut h, mut u, mut shown, mut sink, what) { break }
+            what = .Nothing
+        }
+        if what == Draw.Nothing || !sink.is_empty() { a.pay() }
         if a.host_out.len() > 0 {
-            let _ = h.write(a.host_out)
+            sink.add(a.host_out)
             a.host_out.clear()
         }
+        if !sink.push(mut h) { break }
         for j in std.mem.take(mut a.jobs.todo) { let _ = todo.send(j.clone()) }
         let ok = w.send(mut a.out)
         // Wait for the host, hc, a job, or the next thing that is due.
-        let until = a.timers.next(now() + TICK_NS)
-        if a.dirty { until = std.num.min<u64>(until, if held > 0 { held } else { shown.at + FRAME_NS }) }
-        if a.out.len() > 0 { until = std.num.min<u64>(until, now() + 2_000_000) }
+        let until = a.timers.next(now() + LONG_TICK_NS)
+        if held > 0 { until = std.num.min<u64>(until, held) }
+        if !sink.is_empty() { until = std.num.min<u64>(until, sink.again(now())) } else if what != Draw.Nothing { until = std.num.min<u64>(until, due) }
+        if a.out.len() > 0 { until = std.num.min<u64>(until, now() + 300_000) }
         // A lone Escape byte becomes a key once nothing follows it for 25 ms.
         until = u.wait_deadline(until)
         let t = now()
@@ -95,11 +111,20 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
     ""
 }
 
+/// What the next frame has to draw. `held` says that a program is in the middle of a synchronized update.
+fn App.to_draw(a: App, held: bool) -> Draw {
+    if a.dirty || (a.wet && !a.only_text()) { return if held { .Nothing } else { .Whole } }
+    if a.wet && (!held || a.panes.any({ p => p.shown && p.wet && p.synced_ns == 0 })) { .Text } else { .Nothing }
+}
+
 /// Draws a frame. False when the host is gone.
-priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Shown) -> bool needs { Gh, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
-    a.dirty = false
+priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Shown, mut sink: Sink, what: Draw) -> bool needs { Gh, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    a.answered = false
     s.rev += 1
-    let c = a.draw(mut u.grid, mut s.lanes)
+    let c = if what == Draw.Text { a.draw_text(mut u.grid, mut s.lanes) } else {
+        a.dirty = false
+        a.draw(mut u.grid, mut s.lanes)
+    }
     if c.shown {
         terminal.set_cursor(mut u.grid, c.x.to_u64(), c.y.to_u64(), true)
         if c.shape != s.shape {
@@ -107,9 +132,13 @@ priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Sh
             let _ = h.set_cursor_shape(c.shape)
         }
     }
+    let moved = a.move_text(mut u.grid, mut u.enc, mut s.moves)
     let n = u.present(s.rev)
-    if !h.show(mut u, n) { return false }
-    s.at = now()
+    // This writes the modes that the host turned out to have. The cells take the way that does not wait.
+    if !h.show(mut u, 0) { return false }
+    sink.add_frame(moved, u.out.view_of()[0..n], a.frame_out.view_of(), u.enc.sync)
+    a.frame_out.clear()
+    s.next = now() + if n > 0 { FRAME_NS } else { EMPTY_NS }
     true
 }
 

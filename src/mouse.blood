@@ -59,7 +59,10 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
         return
     }
     if kind != terminal.MOUSE_PRESS { return }
-    if a.error != "" { a.error = "" }
+    if a.error != "" {
+        a.error = ""
+        a.dirty = true
+    }
     if button == 0 && a.on_card(x, y) {
         a.open_card()
         return
@@ -146,7 +149,10 @@ priv fn App.press_in(mut a: App, t: Tile, button: u8, mods: u8, x: u16, y: u16) 
     if button != 0 { return }
     let .Some(i) = a.pane_at(address) else { return }
     if !a.panes[i].vt.is_open() { return }
-    a.mode = .Terminal
+    if a.mode != Mode.Terminal {
+        a.mode = .Terminal
+        a.dirty = true
+    }
     let c = t.content
     let again = a.pressed_x == x && a.pressed_y == y && now() < a.pressed_ns + 400_000_000
     a.pressed_ns = now()
@@ -235,7 +241,8 @@ fn App.wheel(mut a: App, t: Tile, kind: u8, mods: u8, x: u16, y: u16) needs { Gh
     }
     let lines = a.config.ui.mouse_scroll_lines.to_i64()
     a.panes[i].vt.scroll(if up { -lines } else { lines })
-    a.dirty = true
+    a.loosen(i)
+    a.soak(i)
 }
 
 fn App.dragged(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {

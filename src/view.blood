@@ -120,6 +120,7 @@ fn App.show_space(mut a: App, id: str) {
 /// Works out where everything goes, tells hc the new sizes, and attaches what is not attached yet.
 fn App.relayout(mut a: App) needs { Gh, Hooks } {
     a.stale = false
+    a.stirred()
     a.pictures_old()
     a.regions = regions(a.cols, a.rows, a.sidebar_width(), if a.space == "" { 0 } else { a.doc.spaces[a.space_at].tabs.len() }, a.config.chrome)
     let alternate: Vec<str> = []
@@ -160,6 +161,7 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
         if a.panes[i].shown && a.panes[i].vt.is_open() && (a.panes[i].vt.cols != cols || a.panes[i].vt.rows != rows) {
             a.panes[i].vt.resize(cols, rows, a.cell_w, a.cell_h)
             a.panes[i].load.resize(cols, rows, a.cell_w, a.cell_h)
+            a.loosen(i)
         }
         if !a.online || !a.terms_ready { continue }
         if a.panes[i].link == Link.Idle { a.attach(i, false) }

@@ -18,6 +18,7 @@ fn App.host_event(mut a: App, ev: terminal.Event) needs { Gh, std.sys.Random } {
             a.recolor()
         }
         .Foreground { rgb } => a.colored(hex(rgb), a.bg.clone())
+        .Mode { mode, value } => { if mode == MODE_MARGINS { a.margins = value >= 1 && value <= 3 } }
         _ => ()
     }
 }
@@ -73,8 +74,9 @@ fn App.forward_to(mut a: App, address: str, p: Press) needs { Gh } {
         if a.picked.address != "" { a.unpick() }
         if a.panes[i].vt.scrolled_back() {
             a.panes[i].vt.to_bottom()
-            a.dirty = true
+            a.soak(i)
         }
+        a.panes[i].asked = true
     }
     a.input(address, bytes)
 }
@@ -90,7 +92,7 @@ fn App.paste(mut a: App, text: [u8]) needs { Gh } {
     if !a.panes[i].vt.is_open() { return }
     let bytes = a.panes[i].vt.paste(text)
     a.panes[i].vt.to_bottom()
-    a.dirty = true
+    a.soak(i)
     a.input(address, bytes)
 }
 

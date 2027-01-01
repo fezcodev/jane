@@ -1,0 +1,137 @@
+/// What `Vt.draw` puts on the screen against a second way to read a terminal, which asks Ghostty for each cell.
+namespace jane
+
+extern service GhSlow {
+    fn ref_style(at: GridRef, mut out: CellStyle) -> i32 = "ghostty_grid_ref_style"
+    fn cell_u32(cell: u64, key: i32, mut out: u32) -> i32 = "ghostty_cell_get"
+    fn cell_u16(cell: u64, key: i32, mut out: u16) -> i32 = "ghostty_cell_get"
+}
+
+@derive(Copy)
+struct Dice { priv state: u64 }
+
+fn Dice.new(seed: u64) -> Dice { Dice { state: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1 } }
+
+fn Dice.below(mut d: Dice, n: u64) -> u64 {
+    d.state ^= d.state << 13
+    d.state ^= d.state >> 7
+    d.state ^= d.state << 17
+    (d.state >> 8) % n
+}
+
+fn Dice.of(mut d: Dice, list: [str]) -> str { list[d.below(list.len())].clone() }
+
+const WORDS: [str; 9] = ["hello", "wörld", "漢字", "🦀", "e\u{301}", "👩‍🚀", "tab\there", "a", "   "]
+const INKS: [str; 11] = ["\u{1b}[0m", "\u{1b}[1m", "\u{1b}[4:3m", "\u{1b}[7m", "\u{1b}[31m", "\u{1b}[38;5;123m", "\u{1b}[48;2;10;20;30m", "\u{1b}[2;9m", "\u{1b}[4;53m", "\u{1b}[44m", "\u{1b}[3;5;8m"]
+const MOVES: [str; 30] = [
+    "\r\n", "\u{1b}[H", "\u{1b}[5;3H", "\u{1b}[K", "\u{1b}[2J", "\u{1b}[1J", "\u{1b}[2;6r", "\u{1b}[r", "\u{1b}[2S", "\u{1b}[T",
+    "\u{1b}[L", "\u{1b}[2M", "\u{1b}[3@", "\u{1b}[P", "\u{1b}[2K", "\u{1b}[1K", "\u{1b}[3A", "\u{1b}[2B", "\u{1b}[4X", "\u{1b}[12G",
+    "\u{1b}M", "\u{1b}[J", "\u{1b}[3J", "\r", "\n\n\n", "\u{1b}7", "\u{1b}8", "\u{1b}[?7l", "\u{1b}[?7h", "\u{1b}[2S\u{1b}[3J",
+]
+const GLOBAL: [str; 7] = [
+    "\u{1b}c", "\u{1b}[?1049h", "\u{1b}[?1049l", "\u{1b}]4;1;rgb:12/34/56\u{1b}\\", "\u{1b}]10;rgb:ab/cd/ef\u{1b}\\", "\u{1b}]11;rgb:01/02/03\u{1b}\\", "\u{1b}]104\u{1b}\\",
+]
+
+/// Something that a program may print.
+fn Dice.output(mut d: Dice) -> str {
+    let out = ""
+    let r = d.below(16)
+    if r < 9 {
+        for _i in 0..d.below(6) + 1 {
+            out.push(d.of(INKS))
+            out.push(d.of(WORDS))
+            if d.below(3) == 0 { out.push(d.of(MOVES)) }
+        }
+    } else if r < 12 { out.push(d.of(MOVES)) }
+    else if r == 12 { out.push(d.of(GLOBAL)) }
+    else if r == 13 { for i in 0..d.below(300) { out.push("many \u{1b}[32mlines\u{1b}[0m $i\r\n") } }
+    else { for i in 0..d.below(6) { out.push("line $i\r\n") } }
+    out
+}
+
+priv struct CellSeen { text: str, style: terminal.Style, width: u8 }
+
+/// One cell of the view as Ghostty tells it piece by piece.
+priv fn slow(v: Vt, t: Hues, x: u64, y: u64) -> CellSeen needs { Gh, GhSlow } {
+    let at = GridRef {}
+    let none = CellSeen { text: " ", style: terminal.style_fg_bg(t.fg, t.bg), width: 1 }
+    if Gh.grid_ref(v.term, move GridPoint { tag: 1, x: x.to_u16(), y: y.to_u32() }, mut at) != 0 { return none }
+    let cell: u64 = 0
+    assert Gh.ref_cell(at, mut cell) == 0
+    let (tag, cp, wide, word, id): (u32, u32, u32, u32, u16) = (0, 0, 0, 0, 0)
+    let _ = GhSlow.cell_u32(cell, 2, mut tag)
+    let _ = GhSlow.cell_u32(cell, 1, mut cp)
+    let _ = GhSlow.cell_u32(cell, 3, mut wide)
+    let _ = GhSlow.cell_u16(cell, 6, mut id)
+    if tag == 2 {
+        let _ = GhSlow.cell_u32(cell, 10, mut word)
+        none.style.bg = t.slot((word & 255).to_u8())
+        return none
+    }
+    if tag == 3 {
+        let _ = GhSlow.cell_u32(cell, 11, mut word)
+        none.style.bg = terminal.rgb((word & 255).to_u8(), ((word >> 8) & 255).to_u8(), ((word >> 16) & 255).to_u8())
+        return none
+    }
+    if id != 0 {
+        let s = CellStyle {}
+        assert GhSlow.ref_style(at, mut s) == 0
+        none.style = terminal.style_fg_bg(t.color(s.fg, t.fg), t.color(s.bg, t.bg))
+        none.style.attr = terminal.Attr { bits: style_bits(s) }
+    }
+    if wide == 2 { return CellSeen { text: "", style: none.style, width: 0 } }
+    if wide == 3 || cp == 0 { return none }
+    let text: Vec<u32> = []
+    for _i in 0..64 { text.push(0) }
+    let n: u64 = 0
+    assert Gh.grid_text(at, mut text, mut n) == 0
+    let s = ""
+    for i in 0..n { s.push_scalar(text[i]) }
+    CellSeen { text: s, style: none.style, width: if wide == 1 { 2 } else { 1 } }
+}
+
+test "every drawn cell is what Ghostty says it is" (seed: u64) {
+    provide { std.Unsafe, Gh, GhSlow, Hooks } {
+        let d = Dice.new(seed)
+        let (cols, rows): (u16, u16) = if seed % 2 == 0 { (30, 10) } else { (200, 20) }
+        let v = Vt.open(cols, rows)
+        let lanes = Lanes {}
+        for step in 0..120 {
+            let r = d.below(10)
+            if r == 0 { v.scroll(d.below(9).to_i64() - 5) }
+            else if r == 1 { v.to_bottom() }
+            else if r == 2 {
+                cols = (cols.to_u64() - 3 + d.below(7)).to_u16()
+                rows = (4 + d.below(16)).to_u16()
+                v.resize(cols, rows, 9, 20)
+            } else { v.feed(std.bytes.of_str(d.output())) }
+            if d.below(3) > 0 { continue }
+            let g = terminal.new_grid(cols.to_u64(), rows.to_u64())
+            let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, cols, rows), mut lanes, terminal.default_style(), 0)
+            let t = Hues.of(v)
+            for y in 0..rows.to_u64() {
+                for x in 0..cols.to_u64() {
+                    let want = slow(v, t, x, y)
+                    let style = terminal.cell_style(g, x, y)
+                    if terminal.cell_text(g, x, y) != want.text || terminal.cell_width(g, x, y) != want.width || style.fg != want.style.fg || style.bg != want.style.bg || style.attr.bits != want.style.attr.bits {
+                        std.test.fail_msg("seed $seed step $step at $x,$y: '${terminal.cell_text(g, x, y)}' width ${terminal.cell_width(g, x, y)}, want '${want.text}' width ${want.width}")
+                    }
+                }
+            }
+        }
+        v.free()
+    }
+}
+
+test "the cells are packed as we read them" {
+    provide { std.Unsafe, Gh, GhSlow, Hooks } {
+        let cp: u32 = 0
+        let (style, wide): (u16, u32) = (0, 0)
+        let raw: u64 = (0x1f680u64 << 2) | (77u64 << RAW_STYLE_SHIFT) | (1u64 << RAW_WIDE_SHIFT)
+        assert GhSlow.cell_u32(raw, 1, mut cp) == 0 && cp == 0x1f680
+        assert GhSlow.cell_u16(raw, 6, mut style) == 0 && style == 77
+        assert GhSlow.cell_u32(raw, 3, mut wide) == 0 && wide == 1
+        assert GhSlow.cell_u32(raw | 1, 2, mut cp) == 0 && cp == 1
+        assert GhSlow.cell_u32((9u64 << 2) | 2, 10, mut cp) == 0 && (cp & 255) == 9
+    }
+}

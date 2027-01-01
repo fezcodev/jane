@@ -16,9 +16,17 @@ struct App {
     /// Bytes for hc and for the host terminal, which the main loop sends.
     out: std.bytes.Bytes
     host_out: Vec<u8> = []
+    /// What goes to the host after the cells of the frame that is being drawn, in the same synchronized update.
+    /// It leaves the cursor, the colors and the margins as they were.
+    frame_out: std.bytes.Bytes
     /// The layout must be worked out again before the next frame.
     stale: bool = true
+    /// The whole screen must be drawn again.
     dirty: bool = true
+    /// A shown pane has new text: only the panes must be drawn again.
+    wet: bool = false
+    /// The answer to a key is in: its frame does not wait for its turn.
+    answered: bool = false
     quit: bool = false
 
     // timers.blood
@@ -62,6 +70,10 @@ struct App {
     checked: Map<str, u64> = Map.new()
     /// The tabs of terminals that are about to come.
     launching: Vec<str> = []
+    /// The last time that a terminal or the layout changed, and the pane whose scrollback gets packed first the next time.
+    stirred_ns: u64 = 0
+    pack_at: u64 = 0
+    packing: bool = false
     places: Map<str, str> = Map.new()
     seen: Map<str, u64> = Map.new()
 
@@ -115,6 +127,7 @@ struct App {
 
     // copying.blood
     picked: Picked = Picked {}
+    found: Found = Found {}
 
     // overlays.blood
     overlays: Vec<Overlay> = []
@@ -132,6 +145,12 @@ struct App {
     popups_swept: bool = false
     editor: str = ""
 
+    // surface.blood
+    /// The host terminal has left and right margins, so it can scroll one pane.
+    margins: bool = false
+    /// The cursor of the focused pane, as it was last drawn.
+    cursor: HostCursor = HostCursor {}
+
     // draw.blood
     error: str = ""
 
@@ -146,7 +165,7 @@ struct App {
 }
 
 fn App.new(move config: Config, home: str) -> App needs { Gh, std.sys.Fs } {
-    App { config: move config, home: home.clone(), real_home: real_path(home), out: std.bytes.Bytes.new(), event_text: std.bytes.Bytes.new(), keys: Keys.open() }
+    App { config: move config, home: home.clone(), real_home: real_path(home), out: std.bytes.Bytes.new(), frame_out: std.bytes.Bytes.new(), event_text: std.bytes.Bytes.new(), keys: Keys.open() }
 }
 
 /// A path with its links followed. What cannot be read stays as it is.

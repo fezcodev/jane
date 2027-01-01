@@ -1,0 +1,75 @@
+namespace jane
+
+const SAID: [str; 25] = [
+    "ab", "AB ab", "aaaaaaa", "a b", "   ", "\t", "漢字", "漢", "ab漢ab", "🦀", "e\u{301}", "é", "É", "\u{212a}", "k", "ΑΣ", "⚠\u{fe0f}"
+    "👩\u{200d}🚀", "\u{10eeee}\u{305}\u{305}", "\u{10eeee}", "─│", "\u{a0}", "\u{3000}", "\u{1b}[?69h\u{1b}[2;5s漢漢\u{1b}[P", "\u{1b}[?69l"
+]
+const WANTED: [str; 24] = [
+    "a", "ab", "AB", "aa", "aaa", "b a", " ", "  ", "a ", " a", "漢", "字漢", "b漢a", "🦀", "e", "e\u{301}", "\u{301}", "é", "É", "k", "ας", "σ", "⚠", "─│"
+]
+
+/// Every match, with each cell read by itself.
+priv fn slowly(v: Vt, query: str) -> Vec<Match> needs { Gh } {
+    let out: Vec<Match> = []
+    let n = Needle.new(query)
+    let (top, total): (u64, u64) = (0, v.bar().total)
+    for y in 0..total {
+        if v.wraps(y) && y + 1 - top < LINE_ROWS && y + 1 < total { continue }
+        let marks: Vec<Mark> = []
+        for r in top..y + 1 { v.read_marks(r, n.fold, mut marks) }
+        find_in_marks(n, mut marks, mut out)
+        top = y + 1
+    }
+    out
+}
+
+test "a search finds what reading each cell finds" (seed: u64) {
+    provide { std.Unsafe, Gh, Hooks } {
+        let d = Dice.new(seed)
+        let v = Vt.open(12, 6)
+        let hits: u64 = 0
+        for step in 0..100 {
+            let r = d.below(12)
+            if r == 0 { v.resize((1 + d.below(20)).to_u16(), (1 + d.below(8)).to_u16(), 9, 20) }
+            else if r == 1 { v.feed(std.bytes.of_str(d.of(MOVES))) }
+            else if r == 2 { for _i in 0..20 { v.feed(std.bytes.of_str("ab 漢字 ─│ aB\r\n")) } }
+            else { for _i in 0..d.below(12) + 1 {
+                v.feed(std.bytes.of_str(d.of(SAID)))
+                if d.below(4) == 0 { v.feed(std.bytes.of_str(d.of(MOVES))) }
+            } }
+            let query = d.of(WANTED)
+            let (got, want) = (v.find(query), slowly(v, query))
+            hits += want.len()
+            if got != want {
+                let said = ""
+                for m in want { if !got.any({ g => g == m }) { said.push(" missing ${m.x},${m.y}-${m.to_x},${m.to_y}") } }
+                for m in got { if !want.any({ g => g == m }) { said.push(" extra ${m.x},${m.y}-${m.to_x},${m.to_y}") } }
+                std.test.fail_msg("seed $seed step $step, '$query' in ${v.cols} columns:$said")
+            }
+        }
+        assert hits > 0
+        v.free()
+    }
+}
+
+test "the next match and the one before go round at the ends" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = Vt.open(20, 3)
+        v.feed(b"one two one\r\nthree\r\nOne")
+        let f = Found {}
+        assert f.next(0, 0, true) is .None
+        f.look(v, "one")
+        assert f.hits.len() == 3
+        assert f.next(0, 0, true) is .Some(1)
+        assert f.next(8, 0, true) is .Some(2)
+        assert f.next(0, 2, true) is .Some(0)
+        assert f.next(8, 0, false) is .Some(0)
+        assert f.next(0, 0, false) is .Some(2)
+        f.look(v, "One")
+        assert f.hits.len() == 1 && f.hits[0].y == 2
+        v.feed(b" One")
+        f.look(v, "One")
+        assert f.hits.len() == 2
+        v.free()
+    }
+}

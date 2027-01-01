@@ -16,6 +16,10 @@ const SET_MODE: i32 = 35
 const GET_SCREEN: i32 = 6
 const GET_SCROLLBAR: i32 = 9
 const GET_MOUSE_TRACKING: i32 = 11
+const GET_FG: i32 = 18
+const GET_BG: i32 = 19
+const GET_PALETTE: i32 = 21
+const GET_PALETTE_DEFAULT: i32 = 25
 const GET_SELECTION: i32 = 31
 const GET_MODE: i32 = 37
 
@@ -29,16 +33,11 @@ const STATE_CURSOR_X: i32 = 15
 const STATE_CURSOR_Y: i32 = 16
 const ROW_CELLS: i32 = 3
 const ROW_SELECTION: i32 = 4
-const CELLS_RAW: i32 = 1
+const ROW_CELLS_RAW: i32 = 5
 const CELLS_STYLE: i32 = 2
-
-// Keys of ghostty_cell_get.
-const CELL_CODEPOINT: i32 = 1
-const CELL_CONTENT: i32 = 2
-const CELL_WIDE: i32 = 3
-const CELL_STYLE_ID: i32 = 6
-const CELL_PALETTE: i32 = 10
-const CELL_RGB: i32 = 11
+// Keys of ghostty_row_get.
+const ROW_WRAP: i32 = 1
+const ROW_CLUSTERS: i32 = 3
 
 // Keys of ghostty_formatter_set.
 const FORMAT_UNWRAP: i32 = 2
@@ -54,6 +53,10 @@ struct StyleColor { tag: u8 = 0, r: u8 = 0, g: u8 = 0, b: u8 = 0 }
 /// `flags`, from bit 0: bold, italic, faint, blink, inverse, invisible, strikethrough, overline, then 3 bits for the underline.
 @repr(C) @derive(Copy)
 struct CellStyle { fg: StyleColor = StyleColor {}, bg: StyleColor = StyleColor {}, line: StyleColor = StyleColor {}, flags: u16 = 0, reserved: u16 = 0 }
+
+/// Cells of a row in Ghostty's own memory, until the next update of the render state.
+@repr(C) @derive(Copy)
+struct CellsView { at: u64 = 0, len: u64 = 0 }
 
 @repr(C) @derive(Copy)
 struct ModeValue { mode: u16, on: bool }
@@ -106,6 +109,7 @@ extern service Gh {
     fn term_compress(t: u64, mode: i32, mut out: i32) -> i32 = "ghostty_terminal_compress"
     fn get_i32(t: u64, key: i32, mut out: i32) -> i32 = "ghostty_terminal_get"
     fn get_bool(t: u64, key: i32, mut out: bool) -> i32 = "ghostty_terminal_get"
+    fn get_color(t: u64, key: i32, @ptr mut out: [u8]) -> i32 = "ghostty_terminal_get"
     fn get_bar(t: u64, key: i32, mut out: Scrollbar) -> i32 = "ghostty_terminal_get"
     fn get_mode(t: u64, key: i32, mut out: ModeValue) -> i32 = "ghostty_terminal_get"
     fn get_selection(t: u64, key: i32, mut out: GridSelection) -> i32 = "ghostty_terminal_get"
@@ -117,6 +121,9 @@ extern service Gh {
     fn set_selection(t: u64, key: i32, value: GridSelection) -> i32 = "ghostty_terminal_set"
     fn grid_ref(t: u64, move at: GridPoint, mut out: GridRef) -> i32 = "ghostty_terminal_grid_ref"
     fn grid_text(at: GridRef, mut out: [u32], mut written: u64) -> i32 = "ghostty_grid_ref_graphemes"
+    fn ref_cell(at: GridRef, mut out: u64) -> i32 = "ghostty_grid_ref_cell"
+    fn ref_row(at: GridRef, mut out: u64) -> i32 = "ghostty_grid_ref_row"
+    fn row_flag(row: u64, key: i32, mut out: bool) -> i32 = "ghostty_row_get"
     fn select_word(t: u64, o: WordOptions, mut out: GridSelection) -> i32 = "ghostty_terminal_select_word"
 
     fn format_new(alloc: u64, mut out: u64, t: u64) -> i32 = "ghostty_formatter_terminal_new"
@@ -139,11 +146,11 @@ extern service Gh {
     fn row_selection(it: u64, key: i32, mut out: RowSelection) -> i32 = "ghostty_render_state_row_get"
     fn cells_new(alloc: u64, mut out: u64) -> i32 = "ghostty_render_state_row_cells_new"
     fn cells_free(c: u64) = "ghostty_render_state_row_cells_free"
-    fn cells_next(c: u64) -> bool = "ghostty_render_state_row_cells_next"
-    fn cells_raw(c: u64, key: i32, mut out: u64) -> i32 = "ghostty_render_state_row_cells_get"
+    fn cells_select(c: u64, x: u16) -> i32 = "ghostty_render_state_row_cells_select"
     fn cells_style(c: u64, key: i32, mut out: CellStyle) -> i32 = "ghostty_render_state_row_cells_get"
-    fn cell_u32(cell: u64, key: i32, mut out: u32) -> i32 = "ghostty_cell_get"
-    fn cell_u16(cell: u64, key: i32, mut out: u16) -> i32 = "ghostty_cell_get"
+    fn row_raw(it: u64, key: i32, mut out: CellsView) -> i32 = "ghostty_render_state_row_get"
+    /// C's memcpy, for reading a `CellsView`. The third argument counts bytes.
+    fn copy_cells(@ptr mut to: [u64], from: u64, bytes: u64) -> u64 = "memcpy"
 
     fn keys_new(alloc: u64, mut out: u64) -> i32 = "ghostty_key_encoder_new"
     fn keys_free(e: u64) = "ghostty_key_encoder_free"

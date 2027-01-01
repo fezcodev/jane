@@ -1,30 +1,68 @@
 /// The panes of the shown tab.
 namespace jane
 
-fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs { Gh } {
+/// Draws them, and leaves the cursor of the focused one in `App.cursor`.
+fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) needs { Gh } {
     let look = a.config.theme
-    let cursor = HostCursor {}
+    a.cursor = HostCursor {}
+    a.wet = false
     if a.tiles.tiles.len() == 0 {
         a.paint_splash(a.regions.surface, a.why_empty()).draw(mut g)
-        return cursor
+        return
     }
     a.pictures.borders.draw(mut g)
     let focused = a.pane()
     for t in 0..a.tiles.tiles.len() {
         let x = a.tiles.tiles[t].clone()
         let here = x.id == focused
-        if a.pane_at(x.term) is .Some(i) {
-            let c = a.draw_content(mut g, mut l, x, i, here)
-            if here { cursor = c }
-        } else { let _ = put(mut g, x.content.x, x.content.y, x.content.w, if x.term == "" { "layout block" } else { "waiting for the terminal" }, ink(look.overlay0)) }
+        if a.pane_at(x.term) is .Some(i) { a.draw_content(mut g, mut l, x, i, here) } else {
+            let _ = put(mut g, x.content.x, x.content.y, x.content.w, if x.term == "" { "layout block" } else { "waiting for the terminal" }, ink(look.overlay0))
+        }
     }
-    cursor
 }
 
-/// What is inside the border of a pane. `here` says that it has the focus. Returns the cursor that it would show.
-fn App.draw_content(mut a: App, mut g: terminal.Grid, mut l: Lanes, x: Tile, i: u64, here: bool) -> HostCursor needs { Gh } {
+/// Whether new text in a terminal changes nothing but its pane or the popup. What lies over them must be drawn
+/// again after them: messages and the popup are, and everything else needs its line here.
+fn App.only_text(a: App) -> bool { a.mode == Mode.Terminal && a.error == "" && a.online && a.overlays.len() == 0 }
+
+/// Draws the terminals with new text over the last frame, and nothing else. One that is in the middle of a
+/// synchronized update waits for its end.
+fn App.draw_text(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs { Gh } {
+    terminal.hide_cursor(mut g)
+    a.wet = false
+    let popup = a.has_popup()
+    if popup && a.pane_at(a.popup.term) is .Some(i) && a.panes[i].synced_ns != 0 {
+        // What is under it would be drawn over it.
+        a.wet = true
+        return a.cursor
+    }
+    let focused = a.pane()
+    for t in 0..a.tiles.tiles.len() {
+        let .Some(i) = a.pane_at(a.tiles.tiles[t].term) else { continue }
+        if !a.panes[i].wet { continue }
+        if a.panes[i].synced_ns != 0 { a.wet = true } else {
+            let x = a.tiles.tiles[t].clone()
+            a.draw_content(mut g, mut l, x, i, !popup && x.id == focused)
+        }
+    }
+    if popup { a.draw_popup(mut g, mut l) }
+    if a.messages.areas.len() > 0 { a.draw_messages(mut g) }
+    a.cursor
+}
+
+/// What the host has to do before the cells of this frame: scroll the panes in which text moved.
+fn App.move_text(a: App, mut g: terminal.Grid, mut e: terminal.Encoder, mut m: Moves) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if a.margins { for t in a.tiles.tiles { m.scroll(mut g, mut e, t.content, mut out) } }
+    out
+}
+
+/// What is inside the border of a pane. `here` says that it has the focus.
+fn App.draw_content(mut a: App, mut g: terminal.Grid, mut l: Lanes, x: Tile, i: u64, here: bool) needs { Gh } {
     let look = a.config.theme
-    if !a.panes[i].vt.is_open() || x.content.w == 0 || x.content.h == 0 { return HostCursor {} }
+    a.panes[i].wet = false
+    if here { a.cursor = HostCursor {} }
+    if !a.panes[i].vt.is_open() || x.content.w == 0 || x.content.h == 0 { return }
     let c = a.panes[i].vt.draw(mut g, x.content.area(), mut l, look.badge(look.accent), 0)
     if a.panes[i].link == Link.Ended {
         let _ = put(mut g, x.content.x, x.content.bottom() - 1, x.content.w, "[${if a.panes[i].why == "" { "ended" } else { a.panes[i].why.clone() }}]", ink(look.red))
@@ -35,9 +73,9 @@ fn App.draw_content(mut a: App, mut g: terminal.Grid, mut l: Lanes, x: Tile, i: 
         if a.picked.y >= bar.offset && a.picked.y < bar.offset + x.content.h.to_u64() {
             recolor(mut g, x.content.x + a.picked.x, x.content.y + (a.picked.y - bar.offset).to_u16(), look.badge(look.accent))
         }
-        return HostCursor {}
+    } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() {
+        a.cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }
     }
-    if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() { HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) } } else { HostCursor {} }
 }
 
 /// What to say in the place of the panes.
@@ -57,7 +95,12 @@ fn cursor_shape(c: VtCursor) -> terminal.CursorShape {
 
 fn draw_scrollbar(mut g: terminal.Grid, look: Theme, track: Box4, bar: Scrollbar, focused: bool) {
     let most = bar.most()
-    if most == 0 || track.h == 0 { return }
+    if track.h == 0 { return }
+    if most == 0 {
+        // The last frame may have had one here.
+        terminal.clear_rect(mut g, track.area(), terminal.default_style())
+        return
+    }
     let h = track.h.to_u64()
     let total = most + bar.len
     let len = std.num.min<u64>(std.num.max<u64>((bar.len * h + total / 2) / total, 1), h)

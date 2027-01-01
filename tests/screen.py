@@ -57,7 +57,7 @@ class Screen:
                 os._exit(127)
         self.winsize()
         os.set_blocking(self.fd, False)
-        self.started = time.monotonic()
+        self.started = time.perf_counter()
         os.write(go, b"x")
         os.close(go)
         os.close(ready)
@@ -105,7 +105,8 @@ class Screen:
             try:
                 data = data[os.write(self.fd, data):]
             except BlockingIOError:
-                self.pump(0.02)
+                if select.select([self.fd], [self.fd], [], 0.02)[0]:
+                    self.pump(0.001)
             except OSError:
                 self.ended = True
 
@@ -119,9 +120,16 @@ class Screen:
         lib.ghostty_render_state_get(self.state, C.c_int(key), C.byref(out))
         return out.value
 
+    def look(self):
+        """A new render state each time: one that is updated can keep old rows when the scrollback is erased."""
+        lib.ghostty_render_state_free(self.state)
+        self.state = P()
+        assert lib.ghostty_render_state_new(None, C.byref(self.state)) == 0
+        lib.ghostty_render_state_update(self.state, self.term)
+
     def cells(self):
         """The rows, each a list of (text, style, background)."""
-        lib.ghostty_render_state_update(self.state, self.term)
+        self.look()
         lib.ghostty_render_state_get(self.state, C.c_int(4), C.byref(self.row_it))
         rows, room = [], C.create_string_buffer(1024)
         while lib.ghostty_render_state_row_iterator_next(self.row_it):
@@ -145,7 +153,7 @@ class Screen:
         return "\n".join(self.lines())
 
     def cursor(self):
-        lib.ghostty_render_state_update(self.state, self.term)
+        self.look()
         if not (self.get(11, C.c_bool) and self.get(14, C.c_bool)):
             return None
         return self.get(15, C.c_uint16), self.get(16, C.c_uint16)

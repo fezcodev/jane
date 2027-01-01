@@ -15,8 +15,12 @@ fn App.start_copy(mut a: App) needs { Gh } {
 }
 
 fn App.unpick(mut a: App) needs { Gh } {
-    if a.pane_at(a.picked.address) is .Some(i) && a.panes[i].vt.is_open() { a.panes[i].vt.unselect() }
+    if a.pane_at(a.picked.address) is .Some(i) && a.panes[i].vt.is_open() {
+        a.panes[i].vt.unselect()
+        a.loosen(i)
+    }
     a.picked = Picked {}
+    a.found = Found {}
     a.dirty = true
 }
 
@@ -43,22 +47,26 @@ fn App.select(mut a: App) needs { Gh } {
 
 fn App.copy_key(mut a: App, p: Press) needs { Gh } {
     let .Some(i) = a.pane_at(a.picked.address) else { a.mode = .Terminal; a.dirty = true; return }
-    let v = a.panes[i].vt
-    let bar = v.bar()
-    let (last_x, last_y, page) = (v.cols - 1, if bar.total > 0 { bar.total - 1 } else { 0 }, v.rows.to_u64())
+    let bar = a.panes[i].vt.bar()
+    let (last_x, last_y, page) = (a.panes[i].vt.cols - 1, if bar.total > 0 { bar.total - 1 } else { 0 }, a.panes[i].vt.rows.to_u64())
     let (x, y) = (a.picked.x, a.picked.y)
     let ctrl = (p.mods & terminal.MOD_CTRL) != 0
-    if p.code == 'q' || (p.code == terminal.KEY_ESCAPE && !a.picked.active) {
+    let typed = a.found.typing
+    if typed && !a.search_key(p) { return }
+    if typed { a.to_match(i, !a.found.back) }
+    else if p.code == 'q' || (p.code == terminal.KEY_ESCAPE && !a.picked.active) {
         a.unpick()
-        v.to_bottom()
+        a.panes[i].vt.to_bottom()
         a.mode = .Terminal
         return
     }
-    if p.code == terminal.KEY_ESCAPE { a.picked.active = false }
+    else if p.code == terminal.KEY_ESCAPE { a.picked.active = false }
+    else if p.code == '/' || p.code == '?' { a.found = Found { typing: true, back: p.code == '?' } }
+    else if p.code == 'n' || p.code == 'N' { a.to_match(i, a.found.back == (p.code == 'N')) }
     else if p.code == 'y' || p.code == terminal.KEY_ENTER {
         if a.picked.active { a.copy_out() }
         a.unpick()
-        v.to_bottom()
+        a.panes[i].vt.to_bottom()
         a.mode = .Terminal
         return
     }
@@ -77,7 +85,8 @@ fn App.copy_key(mut a: App, p: Press) needs { Gh } {
     else if p.code == 'G' { a.picked.y = last_y }
     else if (ctrl && p.code == 'd') || p.code == terminal.KEY_PAGE_DOWN { a.picked.y = std.num.min<u64>(y + page / 2, last_y) }
     else if (ctrl && p.code == 'u') || p.code == terminal.KEY_PAGE_UP { a.picked.y = if y > page / 2 { y - page / 2 } else { 0 } }
-    // The view follows the cursor.
-    if a.picked.y < bar.offset { v.to_row(a.picked.y) } else if a.picked.y >= bar.offset + page { v.to_row(a.picked.y + 1 - page) }
+    // The view follows the cursor, above the last row, which the mode bar covers.
+    let free = if page > 1 { page - 1 } else { 1 }
+    if a.picked.y < bar.offset { a.panes[i].vt.to_row(a.picked.y) } else if a.picked.y >= bar.offset + free { a.panes[i].vt.to_row(a.picked.y + 1 - free) }
     a.select()
 }

@@ -93,7 +93,8 @@ class Bed:
         """Starts jane, with `env` as `NAME=value`. The one before, if any, is closed."""
         self.leave()
         jane = os.environ.get("JANE", HERE + "/jane")
-        self.app = Screen([CORE, "run", self.root, "env", *TERMINAL, f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args], cols, rows)
+        self.command = [CORE, "run", self.root, "env", *TERMINAL, f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args]
+        self.app = Screen(self.command, cols, rows)
         return self.app
 
     def another(self, cols=120, rows=34):

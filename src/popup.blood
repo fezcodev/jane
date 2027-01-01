@@ -196,15 +196,15 @@ fn App.popup_key(mut a: App, p: Press) -> bool needs { Gh } {
     true
 }
 
-/// Draws it over the panes, and returns its cursor.
-fn App.draw_popup(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs { Gh } {
+/// Draws it over the panes, with its cursor in place of theirs.
+fn App.draw_popup(mut a: App, mut g: terminal.Grid, mut l: Lanes) needs { Gh } {
     let look = a.config.theme
-    let .Some(t) = a.popup.tile.clone() else { return HostCursor {} }
+    a.cursor = HostCursor {}
+    let .Some(t) = a.popup.tile.clone() else { return }
     fill(mut g, t.rect, look.panel_bg)
     let _ = frame(mut g, t.rect, on(ink(look.accent), look.panel_bg))
     if t.title != "" { let _ = put(mut g, t.rect.x + 1, t.rect.y, less(t.rect.w, 2), " ${t.title} ", on(bold(look.accent), look.panel_bg)) }
-    let .Some(i) = a.pane_at(t.term) else { return HostCursor {} }
-    a.draw_content(mut g, mut l, t, i, true)
+    if a.pane_at(t.term) is .Some(i) { a.draw_content(mut g, mut l, t, i, true) }
 }
 
 // --- Commands of the config ---
@@ -261,7 +261,7 @@ priv const EDIT_TEXT: str = "f=$$1; eval \"$${EDITOR:-vi} \\\"\\$$f\\\"\"; s=$$?
 
 fn App.edit_scrollback(mut a: App) needs { Gh } {
     let .Some(i) = a.pane_at(a.focused()) else { return }
-    let text = a.panes[i].vt.all_text()
+    let text = a.panes[i].vt.whole_text()
     let machine = a.active_machine()
     if text.len() == 0 || text[text.len() - 1] != '\n' { text.push('\n') }
     let params = "{\"argv\":${json_list(["/bin/sh", "-c", KEEP_TEXT.clone()])},\"input\":\"${std.enc.base64_str(text, .Standard)}\",\"timeout\":30${on_machine(machine)}}"

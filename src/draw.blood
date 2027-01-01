@@ -10,14 +10,14 @@ fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs 
     a.pictures.sidebar.draw(mut g)
     a.pictures.tabs.draw(mut g)
     a.pictures.header.draw(mut g)
-    let cursor = a.draw_panes(mut g, mut l)
-    if a.has_popup() { cursor = a.draw_popup(mut g, mut l) }
+    a.draw_panes(mut g, mut l)
+    if a.has_popup() { a.draw_popup(mut g, mut l) }
     a.draw_bar(mut g)
     a.draw_messages(mut g)
     a.pictures.switcher.draw(mut g)
     a.tell_title()
     a.walled.clear()
-    if a.overlays.len() > 0 { a.draw_overlays(mut g, mut l) } else if a.switching() { HostCursor {} } else { cursor }
+    if a.overlays.len() > 0 { a.draw_overlays(mut g, mut l) } else if a.switching() { HostCursor {} } else { a.cursor }
 }
 
 /// Where the line with the mode and its keys is, or an error: over the tabs when they are at the bottom.
@@ -60,8 +60,12 @@ priv fn App.hints(a: App) -> Vec<(str, Tone)> {
         ]
         .Navigate => [(" NAVIGATE ", .Badge), (" esc back  ", .Plain), ("↑/↓", .Key)]
         .Resize => [(" RESIZE ", .Badge), ("  ", .Plain), ("h/l", .Key), (" width  ", .Plain), ("j/k", .Key), (" height  ", .Plain), ("esc", .Key), (" done", .Plain)]
+        .Copy if a.found.typing => [(" COPY ", .Badge), (" ", .Plain), (if a.found.back { "?" } else { "/" }, .Key), ("${a.found.label()}  ", .Plain), ("enter", .Key), (" search  ", .Plain), ("esc", .Key), (" cancel", .Plain)]
+        .Copy if a.found.query != "" => [
+            (" COPY ", .Badge), (" ", .Plain), (if a.found.back { "?" } else { "/" }, .Key), ("${a.found.label()}  ", .Plain), ("n/N", .Key), (" next/previous  ", .Plain), ("y/enter", .Key), (" copy  ", .Plain), ("q", .Key), (" exit", .Plain)
+        ]
         .Copy => [
-            (" COPY ", .Badge), (" ", .Plain), ("h/j/k/l 0 $$ g G ^u ^d", .Key), (" move  ", .Plain), ("v/space", .Key), (if a.picked.active { " selecting  " } else { " select  " }, .Plain)
+            (" COPY ", .Badge), (" ", .Plain), ("h/j/k/l 0 $$ g G ^u ^d", .Key), (" move  ", .Plain), ("v/space", .Key), (if a.picked.active { " selecting  " } else { " select  " }, .Plain), ("/ ?", .Key), (" search  ", .Plain)
             ("y/enter", .Key), (" copy  ", .Plain), ("q", .Key), (" exit", .Plain)
         ]
     }
