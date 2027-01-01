@@ -30,14 +30,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tools
         with:
-          path: |
-            ~/.cache/jane-tools
-            !~/.cache/jane-tools/blood-cache-*
+          path: ~/.cache/jane-tools
           key: tools-${{ matrix.os }}-${{ hashFiles('tools/pins.sh', 'tools/setup.sh') }}
       - name: Tools
         run: ./dev setup
+      # Saved at once, so that a failing test does not cost the next run its download.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.tools.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/jane-tools
+          key: ${{ steps.tools.outputs.cache-primary-key }}
       - name: Types and lint
         run: ./dev check
       - name: Unit tests

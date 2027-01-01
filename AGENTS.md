@@ -8,7 +8,9 @@ Nothing private goes into a commit, a commit message, a branch name, a pull requ
 
 ## Checks run on GitHub's own runners only
 
-Anybody can open a pull request here, and its code runs in the checks. So a workflow never uses a self-hosted runner, never gets a secret, and has read access only. Actions are pinned by commit. Every download in `tools/pins.sh` has its SHA-256.
+Anybody can open a pull request here, and its code runs in the checks. So a workflow never uses a self-hosted runner. One that a pull request from a fork can start never gets a secret and has read access only. Actions are pinned by commit. Every download in `tools/pins.sh` has its SHA-256.
+
+Every pull request from a branch of this repository gets an automatic review by two models (`.github/workflows/pi-review.yml`); what blocks stands in `.github/pi/review.md`, which is read from the base branch.
 
 ## Never touch a real hc
 

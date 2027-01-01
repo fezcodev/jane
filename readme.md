@@ -7,6 +7,12 @@ The missing TUI for [herdr-core](https://herdr.dev) (`hc`): all your terminals a
 
 jane is unofficial and not affiliated with Herdr.
 
+![Three panes, two workspaces and two agents](docs/panes.svg)
+
+`ctrl+b a` shows every terminal at once, live. The red one waits for an answer:
+
+![All terminals at once](docs/wall.svg)
+
 ## What works
 
 - Terminals in workspaces, tabs and split panes, drawn with Ghostty's terminal library
@@ -15,7 +21,7 @@ jane is unofficial and not affiliated with Herdr.
 - `ctrl+b a`: all terminals at once, live, with those that wait for you marked
 - hc goes away and comes back: jane connects again
 
-**Not yet:** settings, themes and your own keys, other machines (`--remote`), images, notifications and sounds, worktrees, updates.
+**Not yet:** a settings window, more themes, other machines (`--remote`), images, notifications and sounds, worktrees, updates. [docs/parity.md](docs/parity.md) has the whole list.
 
 ## Build and try it
 
@@ -37,7 +43,24 @@ For your real session, build with `./dev build` and name the socket of your `hc`
 
 The layout is shared with every other program on that `hc`. Closing a pane ends the program in it.
 
-`./dev` lists everything else: tests, the random-action test, the speed test.
+`./dev` lists everything else: tests, the random-action test, the speed test. [docs/architecture.md](docs/architecture.md) says how jane works, [AGENTS.md](AGENTS.md) how to work on it.
+
+## Settings
+
+`~/.config/jane/config.toml`, with the names that Herdr uses. All of it is optional:
+
+```toml
+[keys]
+prefix = "backtick"                       # instead of ctrl+b
+new_tab = ["prefix+c", "ctrl+alt+t"]      # the names are in src/bindings.blood
+zoom = ""                                 # no key
+
+[theme.custom]                            # the names are in src/theme.blood
+accent = "#ff8000"
+
+[ui]
+sidebar_width = 30
+```
 
 ## Credits
 
