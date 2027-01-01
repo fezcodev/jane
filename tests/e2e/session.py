@@ -28,9 +28,10 @@ def test_an_agent_shows_its_state(t):
     t.act("c")
     t.see(r"^.{27,40} 2 ")
     t.wait(0.5)
-    t.send("printf '\\033]7501;state=working:app=pi\\033\\\\'\r")
+    # A program of its own, as an agent is. What the shell itself prints, hc takes back within half a second.
+    t.send("sh -c 'for s in working blocked; do printf \"\\033]7501;state=$s:app=pi\\007\"; read x; done'\r")
     t.see(r"~ · working")
-    t.send("printf '\\033]7501;state=blocked:app=pi\\033\\\\'\r")
+    t.send("\r")
     t.see(r"~ · blocked")
 
 

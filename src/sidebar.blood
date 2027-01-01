@@ -192,10 +192,10 @@ priv fn App.paint_foot(a: App, mut p: Picture, area: Box4) {
     let label = if many { " new · ${a.machine_name(a.target_machine())}" } else { " new" }
     let _ = p.write(area.x, y, area.w, label, quiet)
     p.handle(Box4 { x: area.x, y, w: std.num.min<u16>(if many { width_of(label) } else { 5 }, area.w), h: 1 }, .NewSpace)
-    let wide: u16 = if a.side.attention { 8 } else { 6 }
+    let wide: u16 = if a.update_ready() { 8 } else { 6 }
     p.handle(Box4 { x: less(area.right(), wide), y, w: std.num.min<u16>(wide, area.w), h: 1 }, .Menu)
-    if a.side.attention && !many { let _ = p.write(less(area.right(), 6), y, 2, "● ", bold(look.accent)) }
-    let _ = p.right(area, y, if a.side.attention && many { "● menu" } else { "menu" }, if a.side.attention && many { ink(look.accent) } else { quiet })
+    if a.update_ready() && !many { let _ = p.write(less(area.right(), 6), y, 2, "● ", bold(look.accent)) }
+    let _ = p.right(area, y, if a.update_ready() && many { "● menu" } else { "menu" }, if a.update_ready() && many { ink(look.accent) } else { quiet })
 }
 
 // ---- Agents ----
@@ -315,7 +315,7 @@ priv fn App.paint_rail(mut a: App, mut p: Picture, room: Box4) {
     if a.many_machines() { a.rail_machines(mut p, body) } else { a.rail_spaces(mut p, body) }
     if !whole { let _ = p.write(top.x, top.bottom(), top.w, "─".repeat(top.w.to_u64()), ink(look.surface_dim)) }
     a.rail_agents(mut p, bottom)
-    let _ = p.write(at.x, at.y, 1, "»", if a.side.attention && !a.many_machines() { bold(look.accent) } else { ink(look.overlay0) })
+    let _ = p.write(at.x, at.y, 1, "»", if a.update_ready() && !a.many_machines() { bold(look.accent) } else { ink(look.overlay0) })
 }
 
 /// A number in two columns.

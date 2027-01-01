@@ -59,7 +59,7 @@ fn App.look_at_status(mut a: App) needs { std.sys.Clock } {
                         let on = a.status.on.clone()
                         let place = if on == "" { "" } else { ",\"on\":${quote(on)}" }
                         a.status.busy[i] = true
-                        a.ask("machine.exec", "{\"argv\":[\"/bin/sh\",\"-lc\",${quote(line)}],\"timeout\":$limit$place}", .Status { entry: i, line, on })
+                        a.ask("machine.exec", "{\"argv\":[\"/bin/sh\",\"-lc\",${quote(line)}],\"timeout\":$limit$place}", .Entry { entry: i, line, on })
                     }
                     a.status.due[i] = at + if a.online { every * 1_000_000_000 } else { TICK_NS }
                 }
@@ -72,7 +72,7 @@ fn App.look_at_status(mut a: App) needs { std.sys.Clock } {
 }
 
 /// The answer of a command. Its last line with something in it counts, and nothing when it failed.
-fn App.got_status(mut a: App, i: u64, line: str, on: str, why: str, r: std.json.Value) {
+fn App.got_entry(mut a: App, i: u64, line: str, on: str, why: str, r: std.json.Value) {
     // The config or the machine may have changed meanwhile.
     if on != a.status.on || i >= a.config.chrome.bar.len() || !(a.config.chrome.bar[i] is .Command { line: l, .. } && l == line) { return }
     a.status.busy[i] = false

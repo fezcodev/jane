@@ -25,7 +25,7 @@ Measured against Herdr's own TUI, version 0.9.5, plus what a client of `hc` can 
 | Seen marks, shared with other clients | done | |
 | Terminals outlive jane | done | |
 | Several clients on one core | done | Changes made at the same time all count. `./dev twins` tests it at random. |
-| Named sessions | part | With `--remote`. Missing: on this machine, where it is `--socket PATH` only. |
+| Named sessions | done | `--session NAME`, or `HC_SESSION`. Also with `--remote`. |
 | Linked machines | part | Their workspaces and agents show among those of this machine, each under a line for its machine, and work like them. A machine that is away keeps its last screens, faint. Missing: the windows to add, hide and repair machines. |
 
 ## Modes
@@ -99,7 +99,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | Settings | missing | |
 | Worktrees | missing | |
 | Machine manager | missing | |
-| Update notice | missing | |
+| Update notice | part | Newer releases of jane and `hc` with their notes; `u` updates `hc`. It shows as a dot before `menu`, in navigate mode and in the narrow layout. Missing: a short message. |
 | Agent integrations, onboarding, product news | not planned | They belong to Herdr's app and to `hc`. |
 
 ## Mouse
@@ -143,8 +143,10 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `ui.toast`, `ui.sound`, `ui.window_title` | done | |
 | Every other setting below | part | Read and checked, and a mistake in it is told. Missing: what it does. |
 | `[terminal]`: shell, folder of new terminals, images | missing | New terminals start in the folder of the focused one. |
-| `worktrees.directory`, `advanced.scrollback_limit_bytes`, `[update]` | missing | The scrollback holds 10 MB for each pane. |
-| `experimental.allow_nested`, cursor settings for CJK input | missing | |
+| `[update]` | done | `version_check`. `channel` and `manifest_check` have no meaning here and are accepted. |
+| `worktrees.directory`, `advanced.scrollback_limit_bytes` | missing | The scrollback holds 10 MB for each pane. |
+| `experimental.allow_nested` | part | For another `hc` than the one around it. In its own it never opens, because it would show itself in itself. |
+| Cursor settings for CJK input | missing | |
 | `experimental.switch_ascii_input_source_in_prefix` | missing | Possible through C on macOS; nobody has tried. |
 | `[session]`, `[server]`, `[remote]`, `onboarding` | not planned | They belong to `hc`. They are accepted without a complaint. |
 | Reload, preferences kept over a restart | missing | The width of the sidebar, its parts, its order and what is folded in it last as long as jane runs. |
@@ -154,8 +156,9 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | | Status | Notes |
 |---|---|---|
 | `jane --socket PATH` | done | |
-| `jane` without arguments opens the default session, `--session NAME` | missing | |
+| `jane` without arguments opens the default session, `--session NAME` | done | It starts `hc` when it does not run. |
 | `jane --remote HOST`, with `--session NAME` | done | Over ssh, compressed. Leaves a dead line after about 2.5 s. Missing: preferences for each machine, as there are none yet. |
 | `--default-config`, `config check`, `config reset-keys` | missing | |
-| Install script, releases, `jane update` | missing | |
+| `--version`, `--help` | done | |
+| Install script, releases, `jane update` | part | All of it is built and tried by a workflow. Missing: the first release. |
 | Plugins, socket API, layout commands | not planned | `hc` covers programs, Herdr's app covers the layout. |

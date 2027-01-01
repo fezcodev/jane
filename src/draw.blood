@@ -36,6 +36,8 @@ fn App.draw_bar(a: App, mut g: terminal.Grid) {
     let look = a.config.theme
     let error = a.error.clone()
     fill(mut g, bar, look.panel_bg)
+    let ready = " update ready"
+    if error == "" && a.mode == Mode.Navigate && a.update_ready() { put_right(mut g, bar, bar.y, ready, on(bold(look.accent), look.panel_bg)) }
     let x = bar.x
     let parts: Vec<(str, Tone)> = if error != "" { [(" ERROR ", .Badge), (" $error", .Plain)] } else { a.hints() }
     for p in parts {

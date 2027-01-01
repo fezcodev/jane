@@ -33,8 +33,6 @@ struct SideState {
     /// Where a workspace can be dropped, and the line under the list.
     slots: Vec<Slot4> = []
     foot: u16 = 0
-    /// Something in the menu wants to be seen, such as an update.
-    attention: bool = false
 }
 
 /// A list on the screen. The bar is empty when everything fits.
@@ -82,4 +80,4 @@ fn App.fold_machine(mut a: App, name: str) {
 fn App.menu_rows(_a: App) -> Vec<(str, Act)> { [("keybinds", .Help), ("detach", .Detach)] }
 
 /// Opens that menu.
-fn App.open_menu(mut a: App) needs { Gh, std.sys.Random } { a.run(.Help) }
+fn App.open_menu(mut a: App) needs { Gh, std.sys.Random } { if a.update_ready() { a.open_notice() } else { a.run(.Help) } }
