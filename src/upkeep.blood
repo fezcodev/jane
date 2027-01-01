@@ -71,7 +71,7 @@ fn App.tell_places(mut a: App) {
 
 /// A finished agent in the focused pane counts as seen.
 fn App.tell_seen(mut a: App) {
-    if !a.online || !a.terms_ready || !a.host_focused || a.covered() { return }
+    if !a.online || !a.terms_ready || !a.host_focused || a.covered() || a.switching() { return }
     let address = a.focused()
     let .Some(i) = a.term_at(address) else { return }
     let (turn, seen) = (a.terms[i].turn, a.terms[i].seen)

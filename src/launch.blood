@@ -97,7 +97,8 @@ fn App.close(mut a: App, move e: Edit) needs { Gh, std.sys.Random } {
     a.edit(move e)
     let after = a.doc.terms()
     let gone = before.filter { t => !after.contains(t) && !is_pending(t) }
-    for t in a.helpers_of(gone) { gone.push(t.clone()) }
+    // What a shell started to outlive it goes on. Without its agent, a helper would be in no list.
+    for t in a.helpers_of(gone.filter { t => a.term_at(t) is .Some(i) && a.terms[i].has_status }) { gone.push(t.clone()) }
     for t in gone { if !a.killing.contains(t) { a.kill(t) } }
     if a.doc.spaces.len() == 0 { a.new_space_on(machine, a.home_on(machine), "") }
 }

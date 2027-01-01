@@ -168,6 +168,7 @@ fn App.recolor(mut a: App) {
     let next = a.config.themes.theme(a.config.ui.accent, a.light == .Some(true))
     if next == a.config.theme { return }
     a.config.theme = next
+    a.pictures_old()
     a.dirty = true
 }
 

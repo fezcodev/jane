@@ -21,7 +21,7 @@ enum Ask {
     Check { address: str }
     Kill { address: str }
     /// A command of the tab bar.
-    Status { entry: u64, line: str }
+    Status { entry: u64, line: str, on: str }
     Probe
     Upload { step: Sent }
     Quiet
@@ -211,7 +211,7 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
         .DocSet { machine, turn } => a.wrote_layout(machine, turn, why, kind, r)
         .Git { machine, folders, slow } => a.got_git(machine, folders, slow, r)
         .Machines => a.got_machines(why, r)
-        .Status { entry, line } => a.got_status(entry, line, why, r)
+        .Status { entry, line, on } => a.got_status(entry, line, on, why, r)
         .Attach { address, serial } => a.attached(address, serial, why, num_of(r, "channel").to_u32())
         .Run { launch } => a.launched(launch, why, r)
         .Check { address } => {

@@ -43,7 +43,7 @@ fn App.nav_order(a: App) -> Vec<Nav> {
 
 priv fn App.point(mut a: App, move to: Nav) {
     // New work goes to the machine that the keys are on.
-    if to is .Host { name } { a.machines.picked = .Some(name.clone()) }
+    a.machines.picked = if to is .Host { name } { .Some(name.clone()) } else { .None }
     a.nav = .Some(move to)
     a.side.reveal = true
     a.dirty = true

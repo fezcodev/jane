@@ -9,13 +9,30 @@ struct Status {
     /// When each is due again, and whether its command still runs.
     priv due: Vec<u64> = []
     priv busy: Vec<bool> = []
+    /// The machine that the commands run on.
+    priv on: str = ""
 }
 
 /// Starts over: at the start, and after the config changed.
 fn App.start_status(mut a: App) {
     let n = a.config.chrome.bar.len()
-    a.status = Status { texts: Vec.filled(n, ""), due: Vec.filled(n, 0), busy: Vec.filled(n, false) }
+    a.status = Status { texts: Vec.filled(n, ""), due: Vec.filled(n, 0), busy: Vec.filled(n, false), on: a.active_machine() }
     if n > 0 { a.timers.set(.Status, now()) }
+}
+
+/// Asks the commands again when the workspace on the screen is on another machine than before.
+fn App.status_follows(mut a: App) {
+    if a.status.due.len() == 0 { return }
+    let on = a.active_machine()
+    if on == a.status.on { return }
+    a.status.on = move on
+    for i in 0..std.num.min<u64>(a.status.due.len(), a.config.chrome.bar.len()) {
+        if !(a.config.chrome.bar[i] is .Command { .. }) { continue }
+        a.say_status(i, "")
+        a.status.due[i] = 0
+        a.status.busy[i] = false
+    }
+    a.timers.set(.Status, now())
 }
 
 /// Reads the clock and starts commands, as far as they are due.
@@ -36,12 +53,13 @@ fn App.look_at_status(mut a: App) needs { std.sys.Clock } {
                 }
             }
             .Command { line, every, limit } => {
-                if at >= a.status.due[i] && !a.status.busy[i] {
+                if at >= a.status.due[i] && a.status.busy[i] { a.status.due[i] = at + TICK_NS }
+                if at >= a.status.due[i] {
                     if a.online {
-                        let on = a.active_machine()
+                        let on = a.status.on.clone()
                         let place = if on == "" { "" } else { ",\"on\":${quote(on)}" }
                         a.status.busy[i] = true
-                        a.ask("machine.exec", "{\"argv\":[\"/bin/sh\",\"-lc\",${quote(line)}],\"timeout\":$limit$place}", .Status { entry: i, line })
+                        a.ask("machine.exec", "{\"argv\":[\"/bin/sh\",\"-lc\",${quote(line)}],\"timeout\":$limit$place}", .Status { entry: i, line, on })
                     }
                     a.status.due[i] = at + if a.online { every * 1_000_000_000 } else { TICK_NS }
                 }
@@ -54,9 +72,9 @@ fn App.look_at_status(mut a: App) needs { std.sys.Clock } {
 }
 
 /// The answer of a command. Its last line with something in it counts, and nothing when it failed.
-fn App.got_status(mut a: App, i: u64, line: str, why: str, r: std.json.Value) {
-    // The config may have changed meanwhile.
-    if i >= a.config.chrome.bar.len() || !(a.config.chrome.bar[i] is .Command { line: l, .. } && l == line) { return }
+fn App.got_status(mut a: App, i: u64, line: str, on: str, why: str, r: std.json.Value) {
+    // The config or the machine may have changed meanwhile.
+    if on != a.status.on || i >= a.config.chrome.bar.len() || !(a.config.chrome.bar[i] is .Command { line: l, .. } && l == line) { return }
     a.status.busy[i] = false
     let ok = why == "" && r.get_view("code") is .Some(c) && c.as_u64() == .Some(0) && !flag_of(r, "timed_out")
     let text = ""

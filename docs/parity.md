@@ -34,7 +34,7 @@ Measured against Herdr's own TUI, version 0.9.5, plus what a client of `hc` can 
 |---|---|---|
 | Terminal | done | Keys are encoded by Ghostty's library for what the program asked for. |
 | Prefix | done | Twice sends it. |
-| Navigate | done | Up, down, enter, tab, digits, own keys, and the bare key of every prefix binding. With several machines, left and right fold. |
+| Navigate | done | Up, down, enter, tab, digits, own keys, and the bare key of every prefix binding. With several machines, left and right fold, and escape on a machine makes it the one for new work until you go to a workspace. |
 | Resize | done | |
 | Copy | part | Moving, selecting, copying. Missing: search, words, whole lines. |
 
