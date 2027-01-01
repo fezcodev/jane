@@ -123,6 +123,7 @@ test "the kept screen is what a new one would be" (seed: u64) {
         let a = world(100, 24)
         let (kept, lanes, cursor) = (terminal.new_grid(100, 24), Lanes {}, HostCursor {})
         let log: Vec<str> = []
+        let checked: u64 = 0
         for step in 0..150 {
             for _n in 0..d.below(3) + 1 { log.push(d.act(mut a)) }
             if a.panes.len() < 2 { break }
@@ -133,6 +134,7 @@ test "the kept screen is what a new one would be" (seed: u64) {
             let want = a.draw(mut fresh, mut lanes)
             let wrong = differ(kept, fresh)
             if wrong == "" && (cursor.shown != want.shown || cursor.x != want.x || cursor.y != want.y || cursor.shape != want.shape) { wrong = "the cursor is at ${cursor.x},${cursor.y} instead of ${want.x},${want.y}" }
+            checked += 1
             if wrong != "" {
                 let last = ""
                 for i in less(log.len().to_u16(), 6).to_u64()..log.len() { last.push("\n  ${log[i]}") }
@@ -140,5 +142,6 @@ test "the kept screen is what a new one would be" (seed: u64) {
             }
         }
         a.free()
+        assert checked > 0
     }
 }

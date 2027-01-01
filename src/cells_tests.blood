@@ -8,6 +8,7 @@ extern service GhSlow {
     fn cell_u16(cell: u64, key: i32, mut out: u16) -> i32 = "ghostty_cell_get"
 }
 
+@derive(Copy)
 struct Dice { priv state: u64 }
 
 fn Dice.new(seed: u64) -> Dice { Dice { state: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1 } }

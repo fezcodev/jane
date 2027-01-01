@@ -5,7 +5,7 @@ It can be any client of hc that shares the layout and these keys: prefix+n for t
 prefix+b for the sidebar. Several programs take turns on the same core, so they compare fairly. Each start gets an
 empty state folder. Keep the machine quiet meanwhile. A case that a program cannot do shows as "-".
 """
-import argparse, json, os, random, select, shlex, signal, socket, statistics, sys, time
+import argparse, hashlib, json, os, random, select, shlex, shutil, signal, socket, statistics, sys, time
 import actor, meter
 from bed import HERE, PREFIX, Bed
 from screen import Screen
@@ -399,6 +399,22 @@ def table(b):
     return "\n".join("| " + " | ".join(x.ljust(w) for x, w in zip(r, wide)) + " |" for r in rows)
 
 
+def builds(programs):
+    """Says which files run, so that nobody compares a build with itself or with one of yesterday."""
+    seen = {}
+    for p in programs:
+        path = shutil.which(shlex.split(p)[0])
+        if not path:
+            raise SystemExit(f"there is no program {p}")
+        with open(path, "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()[:12]
+        made = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(path)))
+        print(f"{os.path.basename(path)}: {sha}, {os.path.getsize(path)} bytes, written {made}", file=sys.stderr, flush=True)
+        if sha in seen:
+            raise SystemExit(f"{p} and {seen[sha]} are the same build")
+        seen[sha] = p
+
+
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("ended before it was done"))
     parse = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -407,7 +423,9 @@ def main():
     parse.add_argument("--json", help="writes every single number to this file")
     parse.add_argument("program", nargs="*")
     args = parse.parse_args()
-    b = Bench([p if " " in p else os.path.abspath(p) for p in args.program] or [HERE + "/jane"], args.runs)
+    programs = [p if " " in p else os.path.abspath(p) for p in args.program] or [HERE + "/jane"]
+    builds(programs)
+    b = Bench(programs, args.runs)
     try:
         for name in args.only.split(","):
             print(f"{name}: {CASES[name].__doc__}", file=sys.stderr, flush=True)

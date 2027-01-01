@@ -85,7 +85,10 @@ fn Vt.draw(mut v: Vt, mut g: terminal.Grid, r: ui.tokens.Area, mut l: Lanes, mar
 
 priv fn fit(mut v: Vec<u64>, n: u64) {
     if v.len() > n { v.truncate(n) }
-    while v.len() < n { v.push(0) }
+    if v.len() < n {
+        v.reserve(n - v.len())
+        while v.len() < n { v.push(0) }
+    }
 }
 
 /// Takes the row that the row iterator is at apart into the lanes, `width` cells of it. `y` is its place in the view.
