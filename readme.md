@@ -17,7 +17,7 @@ jane is unofficial and not affiliated with Herdr.
 
 - Terminals in workspaces, tabs and split panes, drawn with Ghostty's terminal library
 - The mouse: select and copy, scroll back, move borders, click tabs and agents
-- Copy mode, a finder for panes, and a list of agents with what each is doing
+- Copy mode with search in the scrollback, a finder for panes, and a list of agents with what each is doing
 - `ctrl+b a`: all terminals at once, live, with those that wait for you marked
 - hc goes away and comes back: jane connects again
 

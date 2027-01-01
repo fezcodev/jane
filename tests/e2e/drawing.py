@@ -90,23 +90,19 @@ def test_random_output_shows_what_hc_has(t):
             else:
                 t.act(what)
             t.wait(rng.choice([0, 0.02, 0.1]))
+        # From here on nothing makes jane draw all of the screen again, which would hide a mistake.
         t.act("1")
-        t.wait(1.2)
-        for _ in range(rng.randrange(3)):
-            t.app.resize(120, rng.randrange(12, 45))
-            t.wait(rng.choice([0, 0.02, 0.1]))
-        t.app.resize(120, 34)
-        t.wait(0.3)
         for x in (30, 80):
             for _ in range(200):
                 t.app.mouse(65, x, 9)
-        t.until("both panes to be done", lambda: all(actor.mark(n) in t.app.text() for n in (1, 2)), 20)
+        done = lambda app: all(actor.mark(n + step % 20 * 10) in app.text() for n in (1, 2))
+        t.until("both panes to be done", lambda: done(t.app), 20)
         t.wait(0.3)
         terms = sorted(t.terminals(), key=lambda x: int(x["address"][1:]))[:2]
         # A jane that has just started has all of its screen from hc.
         fresh = Screen(t.command, t.app.cols, t.app.rows)
         try:
-            if not fresh.pump(10, lambda: all(actor.mark(n) in fresh.text() for n in (1, 2))):
+            if not fresh.pump(10, lambda: done(fresh)):
                 raise Failed(f"seed {seed}, round {step}, a new jane does not show both panes:\n{fresh.text()}")
             fresh.pump(0.3)
             new, new_text = shown(fresh), fresh.text()
@@ -121,6 +117,11 @@ def test_random_output_shows_what_hc_has(t):
             text, has = solid("".join(c[0] for row in got for c in row)), solid(t.hc("read", term["address"]))
             if not has.endswith(text):
                 raise Failed(f"{where}: shows\n{text}\nhc has\n{has}")
+        for _ in range(rng.randrange(3)):
+            t.app.resize(120, rng.randrange(12, 45))
+            t.wait(rng.choice([0, 0.02, 0.1]))
+        t.app.resize(120, 34)
+        t.wait(0.3)
         for key in "hl":
             t.act(key)
             t.send("\r")

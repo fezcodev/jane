@@ -7,7 +7,7 @@ actor.py stream MARK        prints 200 lines of text a second, as an agent does 
 actor.py noise MARK SEED     prints random text and terminal commands, a round for every Enter
 actor.py agent MARK         draws like a busy coding agent: a spinner, a title that turns and text that streams
 """
-import os, random, sys, termios, time, tty
+import itertools, os, random, sys, termios, time, tty
 
 # One cell wide, and in no text that a program around the terminal would draw itself.
 GLYPHS, GLYPH_COUNT = 0x1401, 350
@@ -94,19 +94,19 @@ def stream(own):
 
 
 def noise(own, seed):
-    """Random output in rounds. Each ends with a mark in the last row and goes on after a key."""
+    """Random output in rounds. Each ends with a mark of its own in the last row and goes on after a key."""
     rng = random.Random(seed)
     n = lambda most: rng.randint(1, most)
     text = lambda: rng.choice(["a few words ", "x", "漢字", "é", "── ", "a longer piece of text that may well wrap ", "\t", "   "])
     move = lambda: rng.choice([f"\x1b[{n(30)};{n(60)}H", f"\x1b[{n(9)}{rng.choice('ABCDEFG')}", "\r", "\b", "\r\n", "\r\n", "\n", "\x1bM"])
     edit = lambda: rng.choice([f"\x1b[{n(5)}{rng.choice('LMPX@ST')}", f"\x1b[{rng.randrange(3)}{rng.choice('JK')}"])
-    turn = lambda: rng.choice([f"\x1b[{n(9)};{n(30) + 3}r", "\x1b[r", "\x1b[3J", "\x1b[?2026h", "\x1b[?2026l", "\x1b7", "\x1b8"])
+    mode = lambda: rng.choice([f"\x1b[{n(9)};{n(30) + 3}r", "\x1b[r", "\x1b[3J", "\x1b[?2026h", "\x1b[?2026l", "\x1b7", "\x1b8"])
     lines_ = lambda: "".join(lines(n(1000), n(60)))
-    while True:
-        for _ in range(40):
-            write("".join(rng.choices([text, move, edit, turn, lines_], [50, 25, 8, 3, 1])[0]() for _ in range(n(40))))
+    for round_ in itertools.count():
+        for _ in range(120):
+            write("".join(rng.choices([text, move, edit, mode, lines_], [50, 25, 8, 3, 1])[0]() for _ in range(n(40))))
             time.sleep(rng.choice([0, 0, 0.002, 0.01, 0.03]))
-        write(f"\x1b[?2026l\x1b[r\x1b[999;1H\x1b[2K{mark(own)}")
+        write(f"\x1b[?2026l\x1b[r\x1b[999;1H\x1b[2K{mark(own + round_ % 20 * 10)}")
         while b"\r" not in os.read(0, 64):
             pass
 

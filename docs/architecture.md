@@ -10,7 +10,7 @@ host terminal  <-- frames --  loop  <-- frames of bytes -->  hc
 
 ## The main loop
 
-`loop.blood` waits for four things at once: the host terminal, the connection, the next timer, and a finished job. Each turn handles what is there, and draws when something changed (`App.dirty`), at most once in 8 ms. When nothing happens, it sleeps; a quarter-second tick does the few things that must be looked at regularly.
+`loop.blood` waits for four things at once: the host terminal, the connection, the next timer, and a finished job. Each turn handles what is there, and draws when something on the screen changed, at most once in 8 ms. The answer to a key does not wait for those 8 ms. When nothing happens, jane sleeps; a tick every 2.5 seconds does the few things that must be looked at regularly.
 
 What keeps it fast, and should stay that way:
 
@@ -19,13 +19,31 @@ What keeps it fast, and should stay that way:
 - **A flood is paid for once per frame.** `hc` sends only as much as jane has paid for (`App.pay`). Paying after a frame instead of after each piece lets `hc` skip what would have scrolled past unseen.
 - **Hidden panes cost little.** A pane that is not shown attaches without its history, keeps its size, and loads the history when it is first shown.
 - **Programs that change much at once are not shown halfway** (synchronized updates), for at most one second.
-- Scrollback that nobody looks at is packed a little at a time, on the tick.
+- **A key, the wheel or a drag that only goes to a program draws nothing.** Neither does an event that says the same again, or a title that turns in a hidden tab.
+- Scrollback is packed for 2 ms at a time (`App.pack`), and only after new output. The pane in copy mode is left out, because a search reads all of its text.
+
+## Drawing
+
+`App.to_draw` decides what the next frame needs:
+
+- `Draw.Text`: only panes have new text (`Pane.wet`), so only those are drawn over the last frame. This is nearly every frame.
+- `Draw.Whole`: something else changed (`App.dirty`).
+
+**Whatever lies over the panes needs a condition in `App.only_text`** (`surface.blood`), such as a mode bar, a window or a message. Otherwise new text in a pane is drawn over it.
+
+`cells.blood` reads the rows of a pane from Ghostty, a whole row with each call, into the grid of the terminal package. That package finds the cells that differ from the last frame and writes only those. Before that, `moves.blood` looks for text that moved up or down in a pane. If the host has left and right margins, it scrolls that part, which takes a few bytes instead of a screen full of text.
+
+`sink.blood` is the only way to the host terminal. It writes what the terminal takes and never waits for it. While something is left, no new frame is made, so a slow terminal gets fewer frames, not late ones. What has to reach the host together with a frame, in the same synchronized update, goes into `App.frame_out`.
+
+## Search
+
+`search.blood` finds text in the whole scrollback. Ghostty gives the text of all rows in one call. Single cells are read only where that text does not tell which cell a character is in. The matches are kept until the terminal prints something.
 
 `./dev bench` measures this, for jane alone or in turns with other programs on the same core. `tests/actor.py` holds the programs that run in the panes meanwhile, `tests/meter.py` reads CPU, wakeups and memory on Linux and macOS.
 
 ## State
 
-`App` (`app.blood`) holds everything; the comments in it name the file each part belongs to. Two flags say what is due: `dirty` for a new frame, `stale` for working out again where everything goes (`App.relayout`).
+`App` (`app.blood`) holds everything; the comments in it name the file each part belongs to. Three flags say what is due: `wet` for new text in a pane, `dirty` for a whole new frame, `stale` for working out again where everything goes (`App.relayout`).
 
 ## The talk with hc
 
@@ -47,7 +65,8 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 - A `Vt` can be moved but not copied, so each has one owner, and `free` empties it. An empty one does nothing.
 - C calls back into jane for answers and for the bell (`jane_on_reply`, `jane_on_bell`). They only store; the loop picks it up.
 - `vt_tests.blood` and `keys_tests.blood` use every call, because neither Blood nor C checks that a declaration fits the library.
-- A row that Ghostty does not mark as changed stays old on the screen. Erasing the scrollback does that, so `Vt.feed` then starts with a fresh view.
+- Ghostty does not always mark a changed row, for one after the scrollback was erased. So each drawing of a pane starts with a fresh render state, which costs about a microsecond, and never asks which rows changed.
+- The cells of a row come in Ghostty's own layout of bits (`cells.blood`), which a new version may change. `cells_tests.blood` compares every cell with what the slow calls say.
 
 ## Windows over the screen
 
@@ -57,6 +76,8 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 
 - **Unit** (`./dev unit`): beside the code, in `*_tests.blood`.
 - **End to end** (`./dev e2e`): `tests/screen.py` is a terminal around the real program, `tests/bed.py` adds an `hc` core that belongs to the test alone. Each file in `tests/e2e/` is found by itself.
+- **The kept screen** (`frames_tests.blood`): after random output, keys, mouse and events, the screen must be what a new one would be, and a terminal that got all the bytes for the host must show the same. `blood test --release -k "kept screen" --seeds 0:3000` runs more of it.
+- **The real program** (`tests/e2e/drawing.py`): random output, and then every cell against a jane that has just started and the text against what `hc` has. `SEED` and `ROUNDS` set how much.
 - **Random actions** (`./dev fuzz`): keys, clicks, pastes and sizes down to one cell. It prints its seed.
 - **Freed memory** (`./dev asan`): the unit tests and the random actions with Clang's address sanitizer, which also watches the calls to C.
 

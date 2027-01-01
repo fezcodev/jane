@@ -131,9 +131,7 @@ priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Sh
     let n = u.present(s.rev)
     // This writes the modes that the host turned out to have. The cells take the way that does not wait.
     if !h.show(mut u, 0) { return false }
-    if n > u.out.len() { a.dirty = true } else {
-        sink.add_frame(moved, u.out.view_of()[0..n], a.frame_out.view_of(), u.enc.sync)
-    }
+    sink.add_frame(moved, u.out.view_of()[0..n], a.frame_out.view_of(), u.enc.sync)
     a.frame_out.clear()
     s.next = now() + if n > 0 { FRAME_NS } else { EMPTY_NS }
     true
