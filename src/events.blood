@@ -3,15 +3,17 @@ namespace jane
 
 fn App.snapshot(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
     a.seq = num_of(v, "seq")
-    let before: Map<str, Mood> = Map.new()
-    for t in a.terms { before.insert(t.address.clone(), t.mood()) }
+    let before: Map<str, (Mood, u64)> = Map.new()
+    for t in a.terms { before.insert(t.address.clone(), (t.mood(), t.turn)) }
     a.terms.clear()
     if v.get_view("terminals") is .Some(list) && list is .List { items } {
         for i in 0..items.len() { a.terms.push(Term.read(items[i])) }
     }
     a.terms_ready = true
-    // What happened while nobody listened is news too.
-    for address in a.terms.map({ t => t.address.clone() }) { if before.get_cloned(address) is .Some(m) { a.agent_changed(address, m) } }
+    // What happened while nobody listened is news too. An agent that counted a turn has worked meanwhile.
+    for term in a.terms.map({ t => (t.address.clone(), t.turn) }) {
+        if before.get_cloned(term.0) is .Some(was) { a.agent_changed(term.0, if term.1 > was.1 { .Working } else { was.0 }) }
+    }
     a.news_next()
     a.slot.stale = true
     a.laid_out()
