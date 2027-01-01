@@ -58,7 +58,20 @@ fn App.input(mut a: App, address: str, data: [u8]) {
 fn App.kill(mut a: App, address: str) {
     if address == "" { return }
     a.killing.push(address.clone())
-    a.ask("terminal.kill", "{\"terminal\":${quote(address)}}", .Quiet)
+    a.ending.push(address.clone())
+    a.ask_kill(address)
+}
+
+priv fn App.ask_kill(mut a: App, address: str) { a.ask("terminal.kill", "{\"terminal\":${quote(address)}}", .Kill { address: address.clone() }) }
+
+/// Ends what the user closed just before a line was lost: nobody knows whether hc heard of it.
+fn App.kill_again(mut a: App) {
+    for address in std.mem.take(mut a.ending) {
+        if a.term_at(address) is .Some(i) && a.terms[i].is_live() {
+            a.ending.push(address.clone())
+            a.ask_kill(address)
+        }
+    }
 }
 
 fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {

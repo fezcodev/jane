@@ -275,12 +275,17 @@ priv fn Wire.watch_dial(mut w: Wire, mut a: App, at: u64) needs { Gh, Hooks, std
         w.failed(mut a, .Line, "cannot start a connection", at)
         return
     }
-    if first is .Some(i) && !w.lines[i].how.asks && w.at(.Beside) is .None {
+    if first is .Some(i) && w.at(.Beside) is .None && w.lines[i].stage is .Handed | .Packing {
         let late = w.lines[i].stage_at + (if w.lines[i].stage == Stage.Handed { PERL_STARTS } else { HC_ANSWERS })
-        if w.lines[i].stage is .Handed | .Packing { if at >= late { let _ = w.start_line(.Beside, Start {}, at) } else { w.soon(late) } }
+        if at >= late {
+            // Only one ssh at a time can ask in the terminal.
+            let asks = w.lines[i].how.asks
+            if asks { w.drop_line(i, at) }
+            let _ = w.start_line(.Beside, Start { asks }, at)
+        } else { w.soon(late) }
     }
-    let asks = first is .Some(f) && w.lines[f].how.asks
-    if asks { return }
+    // The user may take as long as it needs to answer.
+    for role in [Role.First, Role.Beside] { if w.at(role) is .Some(i) && w.lines[i].how.asks { return } }
     if at >= w.dialing + w.limit() {
         w.drop_dial(at)
         w.failed(mut a, .Line, "hc on ${a.place()} gave no answer within ${w.limit() / 1_000_000_000} s", at)

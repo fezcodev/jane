@@ -1,6 +1,6 @@
 """`jane --remote` over a stand-in for ssh that is stopped and continued, as a line that dies, or stalls and comes back."""
-import os, signal, time
-from bed import Failed, same
+import os, signal, sys, time
+from bed import HERE, Failed, same
 
 UNSURE = "what you typed last may not have arrived"
 OFF = "keys are off"
@@ -158,3 +158,29 @@ def test_a_large_paste_on_its_way_keeps_the_line(t):
     os.kill(first, signal.SIGCONT)
     t.see("400000", 15)
     same(len(t.dials()), 1)
+
+
+def test_a_pane_closed_on_a_dead_line_ends_its_program(t):
+    first = start(t)
+    t.act("c")
+    t.see(r"^.{27,40} 2 ")
+    t.until("two terminals", lambda: sum(x["state"] == "live" for x in t.terminals()) == 2)
+    t.see(r"^.{26}.*[$#%]$")
+    os.kill(first, signal.SIGSTOP)
+    t.act("x")
+    t.see("sum-42")
+    t.send("gone")
+    t.until("a second dial", lambda: len(t.dials()) == 2, 5)
+    t.until("one terminal", lambda: sum(x["state"] == "live" for x in t.terminals()) == 1, 8)
+    same(len(t.doc()[0]["spaces"][0]["tabs"]), 1)
+
+
+def test_a_long_paste_that_a_lost_line_cuts_off_is_told(t):
+    t.remote(f'exec "{sys.executable}" "{HERE}/tests/slow.py" 400000 0.02 "$3"')
+    t.see(r"[$#%]$", 20)
+    t.send("stty -echo; cat > pasted\r")
+    t.wait(0.5)
+    t.send("\x1b[200~" + ("p" * 99 + "\n") * 12000 + "\x1b[201~")
+    t.wait(1.2)
+    os.kill(t.dials()[0], signal.SIGKILL)
+    t.see(UNSURE)

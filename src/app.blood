@@ -56,6 +56,8 @@ struct App {
     next_serial: u64 = 1
     panes: Vec<Pane> = []
     killing: Vec<str> = []
+    /// Those of them that hc has not answered for.
+    ending: Vec<str> = []
     /// What the host terminal said about itself. Programs hear it through hc.
     cell_w: u32 = 0
     cell_h: u32 = 0

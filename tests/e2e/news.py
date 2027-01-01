@@ -67,6 +67,41 @@ def test_a_card_says_that_an_agent_waits_and_opens_its_pane(t):
     same(len(sounds(t)), 2)
 
 
+def test_a_card_that_waited_is_dropped_once_somebody_looked(t):
+    a, b, c = with_agents(t, QUICK % "herdr", "a", "b", "c")
+    a.is_("blocked")
+    t.see(r"claude needs attention")
+    b.is_("idle")
+    c.is_("blocked")
+    t.wait(0.5)
+    c.is_("working")
+    t.act(str(1 + next(i for i, x in enumerate(tabs(t)) if b.address in json.dumps(x))))
+    t.gone(r"claude needs attention", 10)
+    t.wait(0.5)
+    if re.search("claude (finished|needs)", t.app.text()):
+        raise Failed("a card for what somebody saw, or for an agent that works again")
+
+
+def test_an_agent_behind_a_zoomed_pane_is_told(t):
+    (a,) = with_agents(t, QUICK % "system", "a")
+    t.act("2")
+    t.act("v")
+    t.wait(0.5)
+    t.act("z")
+    t.wait(0.5)
+    a.is_("idle")
+    t.until("the notification", lambda: shown(t) and sounds(t))
+
+
+def test_an_agent_that_waits_before_it_has_a_pane_is_told(t):
+    t.config('[ui.toast]\ndelivery = "system"\n')
+    t.ready()
+    Agent(t, "a").is_("blocked")
+    t.until("the notification", lambda: shown(t))
+    t.wait(1)
+    same((len(shown(t)), len(sounds(t))), (1, 1))
+
+
 def test_nobody_is_told_about_the_tab_in_view(t):
     (a,) = with_agents(t, QUICK % "system", "a")
     t.act("2")
@@ -214,15 +249,19 @@ def test_news_from_while_the_connection_was_gone(t):
     line.cut()
     t.see("hc · reconnecting", 10)
     c.is_("blocked")
+    # It was done before and nobody looked, and now it does one more turn.
+    b.is_("working")
+    t.wait(0.3)
+    b.is_("idle")
     t.wait(0.5)
     same(len(shown(t)), 2)
     line.mend()
     t.gone("hc · reconnecting", 15)
-    t.until("the third", lambda: len(shown(t)) == 3)
+    t.until("two more", lambda: len(shown(t)) == 4)
     t.wait(1.5)
     # Two that come together are shown in any order.
     told = [x.split("|")[-1] for x in shown(t)]
-    same((sorted(told[:2]), told[2]), ([f"jane-{a.address}", f"jane-{b.address}"], f"jane-{c.address}"))
+    same((sorted(told[:2]), sorted(told[2:])), ([f"jane-{a.address}", f"jane-{b.address}"], [f"jane-{b.address}", f"jane-{c.address}"]))
     same(t.app.raw.count(b"b25jZQ=="), 1)
 
 
