@@ -201,6 +201,14 @@ def test_a_narrow_window_has_a_header_and_a_list(t):
     t.see("close")
     t.send("\x1b[A\r")
     t.see("pi is here")
+    # What a program prints behind the list is there when it closes.
+    t.act("w")
+    t.see("close")
+    agent = next(x["address"] for x in t.terminals() if "pi is here" in t.hc("read", x["address"]))
+    t.call("terminal.keys", terminal=agent, keys=[*"behind", "enter"])
+    t.wait(0.5)
+    t.send("\x1b")
+    t.see("behind")
 
 
 def test_what_no_row_shows_draws_nothing(t):

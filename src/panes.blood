@@ -127,10 +127,13 @@ priv fn App.show_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     a.loosen(i)
     if a.on_wall(a.panes[i].address) { a.dirty = true }
     if a.panes[i].shown {
-        a.soak(i)
-        if a.panes[i].asked {
-            a.panes[i].asked = false
-            a.answered = true
+        // The list of the narrow layout hides it.
+        if !a.switching() {
+            a.soak(i)
+            if a.panes[i].asked {
+                a.panes[i].asked = false
+                a.answered = true
+            }
         }
         if a.panes[i].vt.mode(MODE_SYNC) {
             if a.panes[i].synced_ns == 0 { a.panes[i].synced_ns = now() }

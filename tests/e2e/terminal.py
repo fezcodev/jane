@@ -254,6 +254,18 @@ def test_copy_mode_in_very_small_windows(t):
     t.see(r"^.{26}fine")
 
 
+def test_a_match_in_the_last_row_shows(t):
+    t.ready()
+    t.send("seq 100\r")
+    t.see(r"^.{26}100")
+    t.send("lastword")
+    t.see(r"^.{26}ready> lastword")
+    t.act("[")
+    t.send("/lastword\r")
+    t.see(r" repeat 1/\d ")
+    t.see(r"^.{26}ready> lastword")
+
+
 def test_copy_mode(t):
     t.ready()
     t.send("echo copy this\r")

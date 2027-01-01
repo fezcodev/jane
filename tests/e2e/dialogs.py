@@ -497,3 +497,12 @@ def test_goto_stays_fast_with_200_tabs(t):
     t.send(ENTER)
     t.see("layout block")
     same(me, t.terminals()[0]["address"])
+
+
+def test_the_wall_has_its_room_with_the_tabs_at_the_bottom(t):
+    t.config('[ui]\ntab_bar_position = "bottom"\n')
+    t.ready()
+    t.act("a")
+    t.see("1 terminals|1 terminal")
+    t.see(r"┌ . ~.*┐")
+    t.see("ready>")
