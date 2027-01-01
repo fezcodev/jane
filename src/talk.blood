@@ -18,11 +18,12 @@ enum Ask {
     Run { launch: Launch }
     Check { address: str }
     Probe
+    Upload { step: Sent }
     Quiet
 }
 
-/// A request on its way: when it went out, and how long it was.
-struct Asked { what: Ask, at: u64, bytes: u64 }
+/// A request on its way, and when it went out.
+struct Asked { what: Ask, at: u64 }
 
 struct Early { channel: u32, kind: u8, data: Vec<u8> }
 
@@ -41,7 +42,7 @@ fn App.ask(mut a: App, method: str, params: str, move what: Ask) {
     let id = a.next_id
     a.next_id += 1
     let body = "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}"
-    a.asks.insert(id, Asked { what: move what, at: now(), bytes: body.len() })
+    a.asks.insert(id, Asked { what: move what, at: now() })
     a.frame(0, KIND_DATA, std.bytes.of_str(body))
 }
 
@@ -52,6 +53,7 @@ fn App.lost(mut a: App) {
     a.terms_ready = false
     a.events_channel = 0
     a.asks.clear()
+    a.uploads_lost()
     a.early.clear()
     a.checking.clear()
     a.seen.clear()
@@ -84,7 +86,10 @@ fn App.greeted(mut a: App, line: [u8]) -> str {
         a.core_id = text_of(core, "id")
     }
     if r.get_view("features") is .Some(f) && f is .List { items } {
-        for i in 0..items.len() { if items[i].as_str_view() is .Some(s) && s == "automatic_input" { a.automatic = true } }
+        for i in 0..items.len() {
+            let .Some(s) = items[i].as_str_view() else { continue }
+            if s == "automatic_input" { a.automatic = true } else if s == "put_chunks" { a.pieces = true }
+        }
     }
     a.online = true
     a.ask("events.subscribe", "{}", .Events)
@@ -178,8 +183,8 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
     let v = std.json.Value.parse_bytes(data) catch { std.json.Bad { .. } => return }
     let .Some(id) = v.get_view("id") else { return }
     let .Some(asked) = a.asks.remove(id.as_u64() ?? 0) else { return }
-    let Asked { what, at, bytes } = move asked
-    a.pulse.answered(id.as_u64() ?? 0, at, bytes, now())
+    let Asked { what, at } = move asked
+    a.pulse.answered(id.as_u64() ?? 0, at, now())
     let failed = v.get_view("error")
     let why = if failed is .Some(e) { if text_of(e, "message") != "" { text_of(e, "message") } else { "hc said no" } } else { "" }
     let kind = if failed is .Some(e) && e.get_view("data") is .Some(d) { text_of(d, "kind") } else { "" }
@@ -187,6 +192,7 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
     match what {
         .Quiet => ()
         .Probe => { a.pulse.probing = false }
+        .Upload { step } => a.uploaded(step, at, why, kind, text_of(r, "path"))
         .Events => {
             if why != "" { a.fail_with(why); return }
             a.events_channel = num_of(r, "channel").to_u32()

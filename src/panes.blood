@@ -46,10 +46,7 @@ fn App.input(mut a: App, address: str, data: [u8]) {
     let .Some(i) = a.pane_at(address) else { return }
     if a.drops(i) { return }
     match a.panes[i].link {
-        .Attached => {
-            let channel = a.panes[i].channel
-            a.frame(channel, KIND_DATA, data)
-        }
+        .Attached => a.send_input(i, KIND_DATA, data)
         .Idle | .Attaching => a.panes[i].queued.push_bytes(data)
         .Ended => ()
     }
@@ -69,8 +66,7 @@ fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     a.panes[i].vt.feed(data)
     let replies = a.panes[i].vt.take_replies()
     if replies.len() > 0 && a.panes[i].link == Link.Attached {
-        let channel = a.panes[i].channel
-        a.frame(channel, if a.automatic { KIND_AUTOMATIC } else { KIND_DATA }, replies)
+        a.send_input(i, if a.automatic { KIND_AUTOMATIC } else { KIND_DATA }, replies)
     }
     let said = a.panes[i].vt.take_said()
     if said.len() > 0 {
@@ -221,7 +217,7 @@ fn App.attached(mut a: App, address: str, serial: u64, why: str, channel: u32) n
     a.panes[i].channel = channel
     a.panes[i].link = .Attached
     let queued = std.mem.take(mut a.panes[i].queued)
-    if queued.len() > 0 { a.frame(channel, KIND_DATA, queued) }
+    if queued.len() > 0 { a.send_input(i, KIND_DATA, queued) }
     a.replay(channel)
     a.stale = true
     a.dirty = true

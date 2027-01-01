@@ -91,7 +91,11 @@ fn App.paste(mut a: App, text: [u8]) needs { Gh, std.sys.Random } {
         return
     }
     if a.mode != Mode.Terminal && a.mode != Mode.Prefix { return }
-    let address = a.focused()
+    a.paste_into(a.focused(), text)
+}
+
+/// Pastes text into a terminal as its program wants it.
+fn App.paste_into(mut a: App, address: str, text: [u8]) needs { Gh } {
     let .Some(i) = a.pane_at(address) else { return }
     if !a.panes[i].vt.is_open() { return }
     a.pulse.typed = now()

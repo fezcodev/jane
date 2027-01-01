@@ -1,0 +1,133 @@
+namespace jane
+
+const TRIP: u64 = 40 * MS
+
+priv fn time(bytes: u64, rate: u64) -> u64 { bytes * 1_000_000_000 / rate }
+
+/// How large the pieces get over a line of `rate` bytes a second, whose answers come in pairs when `bunched`.
+priv fn settled(rate: u64, bunched: bool) -> u64 {
+    let p = Pace { trip: TRIP }
+    let free: u64 = S
+    p.carried(p.piece, free, free + TRIP + time(p.piece, rate))
+    free += TRIP + time(p.piece, rate)
+    for _i in 0..30 {
+        let (sent, n) = (free, p.piece)
+        let first = sent + TRIP + time(n, rate)
+        let second = first + time(n, rate)
+        free = sent + time(n, rate) * 2
+        p.carried(n, sent, if bunched { second } else { first })
+        p.carried(n, sent, second)
+    }
+    p.piece
+}
+
+test "a piece fills the line for a moment, however fast it is" {
+    for bunched in [false, true] {
+        for rate in [400_000u64, 2_000_000, 10_000_000] {
+            let ms = settled(rate, bunched) * 1000 / rate
+            assert ms >= 25 && ms <= 100
+        }
+        assert settled(1_000_000_000, bunched) == 1 << 20
+        assert settled(10_000, bunched) == 8192
+    }
+}
+
+priv struct Call { id: u64, method: str, params: std.json.Value }
+
+/// The requests that went out since the last call, and the bytes for channel 7.
+priv fn went(mut a: App, mut typed: Vec<u8>) -> Vec<Call> {
+    let out: Vec<Call> = []
+    let all = a.out.view_of().to_vec()
+    a.out.clear()
+    let at: u64 = 0
+    while at < all.len() {
+        let n = std.bytes.load_u32_le(all[at..at + 9], 5).to_u64()
+        let data = all[at + 9..at + 9 + n]
+        if std.bytes.load_u32_le(all[at..at + 9], 0) == 7 { typed.push_bytes(data) } else {
+            let v = std.json.Value.parse_bytes(data) ?? std.json.Value.Null
+            out.push(Call { id: num_of(v, "id"), method: text_of(v, "method"), params: if v.get_view("params") is .Some(p) { p.to_owned() } else { std.json.Value.Null } })
+        }
+        at += 9 + n
+    }
+    out
+}
+
+test "a large file goes in pieces, and one that hc refuses goes again" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        a.online = true
+        a.pieces = true
+        let data: Vec<u8> = []
+        for i in 0..700_000 { data.push(((i * 7 + i / 251) & 255).to_u8()) }
+        a.put("t1", "a.png", data.clone())
+        a.put("t1", "b.png", [1, 2, 3])
+        let none: Vec<u8> = []
+        let got: Vec<u8> = []
+        let refused: u64 = 0
+        let small = false
+        let steps = ""
+        for _round in 0..200 {
+            let calls = went(mut a, mut none)
+            if calls.len() == 0 { break }
+            assert calls.len() <= 2
+            for c in calls {
+                if !steps.ends_with("${c.method} ") { steps.push("${c.method} ") }
+                let answer = "{}"
+                if c.method == "terminal.put_chunk" {
+                    let piece = std.enc.base64_decode_vec(std.bytes.of_str(text_of(c.params, "data")), .Standard)?
+                    assert piece.len() <= 1 << 20
+                    if refused < 1 && got.len() > 100_000 {
+                        // As if it had overtaken the one before.
+                        refused += 1
+                        a.answer(std.bytes.of_str("{\"id\":${c.id},\"error\":{\"message\":\"no\",\"data\":{\"kind\":\"invalid_params\"}}}"))
+                        continue
+                    }
+                    if num_of(c.params, "offset") != got.len() {
+                        a.answer(std.bytes.of_str("{\"id\":${c.id},\"error\":{\"message\":\"no\",\"data\":{\"kind\":\"invalid_params\"}}}"))
+                        continue
+                    }
+                    got.push_bytes(piece)
+                }
+                if c.method == "terminal.put" { small = text_of(c.params, "data") == "AQID" }
+                a.answer(std.bytes.of_str("{\"id\":${c.id},\"result\":$answer}"))
+            }
+        }
+        assert got == data
+        assert small
+        assert steps == "terminal.put_begin terminal.put_chunk terminal.put_finish terminal.put "
+        assert a.error == ""
+        a.free()
+    }
+}
+
+test "what is typed behind a long text comes after it, and keys for others do not wait" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        a.online = true
+        a.away.remote = true
+        a.panes.push(Pane { address: "t1", vt: Vt.none(), link: .Attached, channel: 7 })
+        a.panes.push(Pane { address: "t2", vt: Vt.none(), link: .Attached, channel: 8 })
+        let text: Vec<u8> = []
+        for i in 0..400_000 { text.push((32 + i % 90).to_u8()) }
+        a.input("t1", text)
+        a.input("t1", b"abc")
+        let typed: Vec<u8> = []
+        let rounds: u64 = 0
+        loop {
+            let calls = went(mut a, mut typed)
+            if calls.len() == 0 { break }
+            rounds += 1
+            if rounds < 3 { a.input("t1", b"x") }
+            a.input("t2", b"y")
+            // Only this key is on its way at once.
+            assert a.out.len() == 10
+            a.out.clear()
+            for c in calls { a.answer(std.bytes.of_str("{\"id\":${c.id},\"result\":{}}")) }
+            assert rounds < 100
+        }
+        text.push_bytes(b"abc")
+        assert rounds >= 3 && typed.len() == text.len() + 2
+        assert typed[0..text.len()] == text
+        a.free()
+    }
+}

@@ -35,10 +35,14 @@ struct App {
     core: str = ""
     core_id: str = ""
     automatic: bool = false
+    pieces: bool = false
 
     // pulse.blood and away.blood
     pulse: Pulse = Pulse {}
     away: Away = Away {}
+
+    // upload.blood
+    uploads: Uploads = Uploads {}
 
     // events.blood
     events_channel: u32 = 0

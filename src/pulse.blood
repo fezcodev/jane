@@ -4,10 +4,8 @@ namespace jane
 
 /// More than this at once keeps a slow line busy for a while, as a large paste does.
 priv const BUSY_BYTES: u64 = 16384
-/// A request of this size holds up everything behind it.
-priv const BULK_BYTES: u64 = 65536
-/// A large request that gets no answer for so long is no reason to wait any more.
-priv const BULK_NS: u64 = 10_000_000_000
+/// A file on its way that gets no answer for so long is no reason to wait any more.
+priv const LOADING_NS: u64 = 10_000_000_000
 
 struct Pulse {
     /// When something last came from hc.
@@ -19,9 +17,8 @@ struct Pulse {
     /// A lot went out: the first request whose answer shows that hc has all of it, and when.
     busy: u64 = 0
     priv busy_at: u64 = 0
-    /// Large requests without an answer, and until when they count.
-    priv bulk: u64 = 0
-    priv bulk_until: u64 = 0
+    /// Until when a file on its way keeps the line from being asked.
+    priv loading_until: u64 = 0
     /// The shortest time a request took. 0 before the first answer.
     trip: u64 = 0
     /// Whether a question to hc, only to hear from it, is on its way, and when the last one went out.
@@ -52,19 +49,14 @@ fn Pulse.went(mut p: Pulse, bytes: u64, request: bool, next: u64, at: u64) {
         p.busy = next - (if request { 1 } else { 0 })
         p.busy_at = at
     }
-    if request && bytes >= BULK_BYTES {
-        p.bulk += 1
-        p.bulk_until = at + BULK_NS
-    }
 }
 
 /// Input for a program went out, which mostly gets an echo.
 fn Pulse.input(mut p: Pulse, at: u64) { if p.asked == 0 { p.asked = at } }
 
-/// The answer to a request came, which went out at `sent` and was `bytes` long.
-fn Pulse.answered(mut p: Pulse, id: u64, sent: u64, bytes: u64, at: u64) {
+/// The answer to a request came, which went out at `sent`.
+fn Pulse.answered(mut p: Pulse, id: u64, sent: u64, at: u64) {
     if id >= p.busy { p.busy = 0 }
-    if bytes >= BULK_BYTES && p.bulk > 0 { p.bulk -= 1 }
     let took = std.num.max<u64>(at - sent, 1)
     if p.trip == 0 || took < p.trip { p.trip = took }
 }
@@ -73,7 +65,10 @@ fn Pulse.answered(mut p: Pulse, id: u64, sent: u64, bytes: u64, at: u64) {
 /// says little about the line.
 fn Pulse.is_busy(p: Pulse) -> bool { p.busy > 0 }
 
-fn Pulse.uploads(p: Pulse, at: u64) -> bool { p.bulk > 0 && at < p.bulk_until }
+/// A file is on its way, and hc took a piece of it at `at`. 0 when there is none any more.
+fn Pulse.loading(mut p: Pulse, at: u64) { p.loading_until = if at > 0 { at + LOADING_NS } else { 0 } }
+
+fn Pulse.uploads(p: Pulse, at: u64) -> bool { at < p.loading_until }
 
 /// What was sent before this has had its answer. What came sooner after a key was on its way already, so it does
 /// not answer that key. An echo is often faster than the quickest request, so this takes half of that.
