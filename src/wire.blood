@@ -138,7 +138,7 @@ priv fn Wire.drop_line(mut w: Wire, i: u64, at: u64) needs { std.os.Libc } {
     }
 }
 
-priv fn Wire.drop_part(mut w: Wire, role: Role, at: u64) needs { std.os.Libc } { if w.at(role) is .Some(i) { w.drop_line(i, at) } }
+priv fn Wire.drop_role(mut w: Wire, role: Role, at: u64) needs { std.os.Libc } { if w.at(role) is .Some(i) { w.drop_line(i, at) } }
 
 /// Something is due then.
 priv fn Wire.soon(mut w: Wire, at: u64) { if w.next == 0 || at < w.next { w.next = at } }
@@ -296,8 +296,8 @@ priv fn Wire.why(w: Wire, i: u64) -> (Trouble, str) {
 }
 
 priv fn Wire.drop_dial(mut w: Wire, at: u64) needs { std.os.Libc } {
-    w.drop_part(.First, at)
-    w.drop_part(.Beside, at)
+    w.drop_role(.First, at)
+    w.drop_role(.Beside, at)
     w.dialing = 0
 }
 
@@ -324,7 +324,7 @@ priv fn Wire.take_spare(mut w: Wire, mut a: App, began: u64, at: u64) needs { Gh
     let why = a.greeted(std.bytes.of_str(w.lines[i].answer))
     w.second = false
     if why != "" {
-        w.drop_part(.Spare, 0)
+        w.drop_role(.Spare, 0)
         w.failed(mut a, .Missing, why, at)
         return
     }
@@ -455,13 +455,13 @@ priv fn Wire.watch_spare(mut w: Wire, mut a: App, at: u64) needs { Gh, Hooks, st
         return
     }
     if w.lines[i].over > 0 {
-        w.drop_part(.Spare, at)
+        w.drop_role(.Spare, at)
         w.failed(mut a, .Line, "", at)
         w.soon(at)
         return
     }
     if a.pulse.heard > began {
-        w.drop_part(.Spare, at)
+        w.drop_role(.Spare, at)
         w.second = false
         return
     }

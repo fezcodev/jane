@@ -20,7 +20,7 @@ fn faded(a: u64, b: u64, text: bool, host: Ground) -> (u64, u64) {
         let gray = text && (fg == terminal.ansi(8) || fg == terminal.palette(8))
         return (with_attr(a, if gray { terminal.attr_without(attr, terminal.ATTR_DIM) } else { dim }), b)
     }
-    let (ink, fill) = (told(fg, host.ink), told(bg, host.back))
+    let (ink, fill) = (in_rgb(fg, host.ink), in_rgb(bg, host.back))
     if inverse { std.mem.swap(mut ink, mut fill) }
     if block { fill = ink }
     let plain = terminal.attr_without(dim, terminal.ATTR_REVERSE)
@@ -48,7 +48,7 @@ priv fn half(a: terminal.Color, b: terminal.Color) -> terminal.Color {
 }
 
 /// `color` in RGB, but for the host's 16 colors.
-priv fn told(color: terminal.Color, default: terminal.Color) -> terminal.Color {
+priv fn in_rgb(color: terminal.Color, default: terminal.Color) -> terminal.Color {
     match color {
         .Default => default
         .Ansi { .. } | .Rgb { .. } => color

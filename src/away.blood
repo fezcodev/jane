@@ -9,6 +9,8 @@ struct Away {
     /// Whether hc is on another machine, and what the user calls it.
     remote: bool = false
     label: str = "hc"
+    /// The name for files that are kept apart for each remote, such as its preferences. Empty on this machine.
+    kept_as: str = ""
     /// When hc went out of reach, by the clock on the wall, since others stand still while a machine sleeps. 0 when
     /// everything on the screen is fresh.
     priv since: u64 = 0
