@@ -39,6 +39,39 @@ def test_workspaces_of_a_linked_machine_show_and_work(t):
     t.until("two terminals there", lambda: len(shells(t, "box")) == 2)
 
 
+def test_passing_a_machine_with_the_keys_chooses_nothing(t):
+    t.link("box")
+    c, _ = far_space(t)
+    t.ready()
+    t.see("far-work")
+    # Over the heading of the machine to its workspace, and away.
+    t.act("w")
+    t.send("\x1b[B")
+    t.see("new · box")
+    t.send("\x1b[B")
+    t.gone("new · box")
+    t.send("\x1b")
+    t.act("c")
+    t.until("a tab here", lambda: len(t.client().layout()[0]["spaces"][0]["tabs"]) == 2)
+    same(len(c.layout()[0]["spaces"][0]["tabs"]), 1)
+
+
+def test_a_command_in_the_tab_bar_runs_on_the_machine_that_shows(t):
+    t.config('[ui]\ntab_bar_right = [{ type = "command", command = "cat $HOME/name", interval_seconds = 3600 }]\n')
+    far = t.link("box")
+    for root, name in ((t.root, "this-one"), (far, "the-far-one")):
+        with open(root + "/name", "w") as f:
+            f.write(name)
+    far_space(t)
+    t.ready()
+    t.see("this-one$")
+    t.click(*t.find("far-work"))
+    t.see("the-far-one$")
+    t.act("w")
+    t.send("\x1b[A\x1b[A\r")
+    t.see("this-one$")
+
+
 def test_a_layout_with_an_id_twice_ends_nothing(t):
     t.ready()
     c = t.client()

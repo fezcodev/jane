@@ -17,6 +17,7 @@ enum Overlay {
     Trees { w: Trees }
     Manager { w: Manager }
     AddMachine { w: AddMachine }
+    Notice { w: Notice }
 }
 
 /// Opens a window over what is there.
@@ -64,6 +65,7 @@ fn App.overlay_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
         .Trees { w } => a.trees_key(move w, p)
         .Manager { w } => a.manager_key(move w, p)
         .AddMachine { w } => a.add_machine_key(move w, p)
+        .Notice { w } => a.notice_key(move w, p)
     }
 }
 
@@ -81,6 +83,7 @@ fn App.overlay_paste(mut a: App, text: str) {
         .Question { w } => a.keep(.Question { w })
         .Menu { w } => a.keep(.Menu { w })
         .Settings { w } => a.keep(.Settings { w })
+        .Notice { w } => a.keep(.Notice { w })
     }
 }
 
@@ -104,6 +107,7 @@ fn App.overlay_mouse(mut a: App, kind: u8, button: u8, x: u16, y: u16) needs { G
         .Trees { w } => a.trees_mouse(move w, m)
         .Manager { w } => a.manager_mouse(move w, m)
         .AddMachine { w } => a.add_machine_mouse(move w, m)
+        .Notice { w } => a.notice_mouse(move w, m)
     }
     if moved || kind != terminal.MOUSE_MOVE { a.dirty = true }
 }
@@ -158,6 +162,12 @@ fn App.draw_overlays(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCurs
                 dim(mut g, mut l)
                 cursor = a.draw_add_machine(mut g, w)
                 .AddMachine { w }
+            }
+            .Notice { w } => {
+                let own = move w
+                dim(mut g, mut l)
+                cursor = a.draw_notice(mut g, mut own)
+                .Notice { w: own }
             }
             .Rename { w } => {
                 dim(mut g, mut l)

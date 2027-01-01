@@ -52,6 +52,12 @@ fn regions(cols: u16, rows: u16, sidebar: u16, tabs: u64, c: Chrome) -> Regions 
     }
 }
 
+/// All that is beside the sidebar: the panes and the tab bar or the header.
+fn Regions.main(r: Regions) -> Box4 {
+    let y = std.num.min<u16>(r.surface.y, r.tabs.y)
+    Box4 { x: r.surface.x, y, w: r.surface.w, h: std.num.max<u16>(r.surface.bottom(), r.tabs.bottom()) - y }
+}
+
 fn weight_of(n: Node) -> f64 { if n.weight > 0.0 { n.weight } else { 1.0 } }
 
 /// Shares `total` cells by weight. The cells left over go to the largest remainders.

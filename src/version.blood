@@ -1,0 +1,8 @@
+/// Which jane this is. `tools/release.sh` turns `RELEASED` on for the programs that it builds, and only for them.
+namespace jane
+
+const VERSION: str = "0.1.0"
+const RELEASED: bool = false
+
+/// One line. `install.sh` compares it, so a build of your own never passes for a release.
+fn version_line() -> str { if RELEASED { "jane $VERSION" } else { "jane $VERSION (built from source)" } }

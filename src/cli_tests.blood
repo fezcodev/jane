@@ -1,0 +1,58 @@
+namespace jane
+
+priv fn why(args: [str]) -> str { match read_command(args) { .Ok(_) => "", .Err(e) => e.clone() } }
+
+test "the command line is read" {
+    assert read_command([]) is .Ok(c) && c is .Open { how } && how.session == "" && how.socket == ""
+    assert read_command(["--session", " work "]) is .Ok(c) && c is .Open { how } && how.session == "work"
+    assert read_command(["--session=work", "--config=/c.toml"]) is .Ok(c) && c is .Open { how } && how.session == "work" && how.file == "/c.toml"
+    assert read_command(["--remote=me@box", "--session", "work"]) is .Ok(c) && c is .Open { how } && how.remote == "me@box" && how.session == "work"
+    assert read_command(["-V"]) is .Ok(c) && c is .Version
+    assert read_command(["--help"]) is .Ok(c) && c is .Help
+    assert read_command(["update"]) is .Ok(c) && c is .Update { to } && to == ""
+    assert read_command(["update", "v0.2.0-rc.1"]) is .Ok(c) && c is .Update { to } && to == "0.2.0-rc.1"
+}
+
+test "what makes no sense is told" {
+    assert why(["--session"]) == "--session needs a name"
+    assert why(["--socket="]) == "--socket needs a path"
+    assert why(["--remote", "-oProxyCommand=evil"]) == "a remote cannot start with a dash"
+    assert why(["--remote", "box", "--socket", "/s"]).ends_with("not both")
+    assert why(["update", "$$(reboot)"]).ends_with("is no version; they look like 0.2.0")
+    assert why(["update", "0.2.0", "0.3.0"]) != ""
+    assert why(["--fly=high"]) == "there is no argument --fly=high"
+}
+
+test "releases are compared by their numbers" {
+    assert newer("0.1.10", "0.1.9")
+    assert newer("v0.2.0", "0.2.0-rc.1")
+    assert !newer("0.2.0-rc.1", "0.2.0")
+    assert !newer("0.1.0", "0.1.0")
+    assert !newer("", "0.1.0")
+    assert !newer("soon", "0.1.0")
+}
+
+test "the file with the latest release" {
+    assert read_latest("{\"version\":\"0.2.0\",\"notes\":\"**New.** Yes\"}", "0.1.0", false) is .Some(u) && u.latest == "0.2.0" && u.have == "0.1.0" && u.notes == "New. Yes"
+    assert read_latest("{\"version\":\"0.1.0\"}", "0.1.0", false) is .None
+    assert read_latest("<html>", "0.1.0", false) is .None
+    assert read_latest("{}", "0.1.0", false) is .None
+    assert read_latest("{\"version\":\"0.2.0\",\"generation\":1}", "0.1.0", true) is .Some(_)
+    assert read_latest("{\"version\":\"0.2.0\",\"generation\":2}", "0.1.0", true) is .None
+}
+
+test "notes break at spaces" {
+    assert wrap("one two three", 7) == ["one two", "three"]
+    assert wrap("first\n\n\nsecond\n", 20) == ["first", "", "second"]
+    assert wrap("- one two three", 9) == ["- one two", "  three"]
+    assert wrap("abcdefghij", 4) == ["abcd", "efgh", "ij"]
+    assert wrap("- abcdef", 5) == ["- abc", "  def"]
+    assert wrap("漢字漢", 4) == ["漢字", "漢"]
+    assert wrap("", 10).len() == 0
+}
+
+test "what hc says in place of an update" {
+    assert hc_error("{\"error\":{\"kind\":\"refused\",\"message\":\"homebrew has it\",\"hint\":\"brew upgrade\"}}\n") == "homebrew has it (brew upgrade)"
+    assert hc_error("boom\n") == "boom"
+    assert hc_error("no-hc\n").starts_with("hc is not on this machine")
+}

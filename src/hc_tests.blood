@@ -1,0 +1,26 @@
+namespace jane
+
+priv fn found_at(session: str, vars: [(str, str)], files: [(str, str)]) -> str needs { std.sys.Env.TestControl, std.sys.Env, std.sys.Fs } {
+    for v in ["HC_SESSION", "HC_SOCKET", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"] { std.sys.Env.Test.unset(v) }
+    for v in vars { std.sys.Env.Test.set(v.0, v.1) }
+    for f in files {
+        let _ = try std.sys.Fs.make_dir_all("/h/.config/herdr-core")
+        let _ = try std.sys.Fs.write(f.0, std.bytes.of_str(f.1))
+    }
+    match find_place(session, "/h") { .Ok(p) => "${p.session} ${p.socket}", .Err(why) => why.clone() }
+}
+
+test "the socket of a session, as hc finds it" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        assert found_at("", [("XDG_RUNTIME_DIR", "/r")], []) == "default /r/herdr-core/default.sock"
+        assert found_at("work", [("XDG_RUNTIME_DIR", "/r"), ("HC_SESSION", "other")], []) == "work /r/herdr-core/work.sock"
+        assert found_at("", [("XDG_RUNTIME_DIR", "/r"), ("HC_SESSION", " t ")], []) == "t /r/herdr-core/t.sock"
+        assert found_at("", [], []) == "default /h/.local/state/herdr-core/default/default.sock"
+        assert found_at("", [("XDG_STATE_HOME", "/s")], []) == "default /s/herdr-core/default/default.sock"
+        assert found_at("a/b", [], []) == "a session cannot be named a/b"
+        assert found_at("..", [], []) == "a session cannot be named .."
+        let config: (str, str) = ("/h/.config/herdr-core/config.toml", "socket = \"/c/core.sock\"\n")
+        assert found_at("", [("XDG_RUNTIME_DIR", "/r")], [config]) == "default /c/core.sock"
+        assert found_at("", [("HC_SOCKET", "/e/x.sock")], []) == "default /e/x.sock"
+    }
+}

@@ -4,6 +4,8 @@ namespace jane
 /// What an entry does. `At` first goes to the workspace, tab or pane with this id.
 enum Pick {
     Run { act: Act }
+    /// The window that tells of an update.
+    Notice
     At { id: str, act: Act }
     RenameSpace { space: str }, CloseSpace { space: str }, Fold { group: str }
     RenameTab { tab: str }, CloseTab { tab: str }
@@ -35,7 +37,10 @@ fn App.menu_rows(a: App) -> Vec<(str, Act)> {
 /// Opens the menu of jane itself, above the word that was clicked on.
 fn App.open_menu(mut a: App) {
     let items: Vec<Entry> = []
-    for r in a.menu_rows() { items.push(Entry { label: r.0.clone(), does: .Run { act: r.1 } }) }
+    for r in a.menu_rows() {
+        if r.1 == Act.Detach && a.update_ready() { items.push(Entry { label: "● update ready", does: .Notice }) }
+        items.push(Entry { label: r.0.clone(), does: .Run { act: r.1 } })
+    }
     let (x, y) = if a.hits.find_index({ h => h.click is .Menu }) is .Some(h) { (a.hits[h].area.right(), a.hits[h].area.y) } else { (a.regions.sidebar.right(), a.rows) }
     a.open(.Menu { w: Menu { items, x, y, up: true } })
 }
@@ -110,6 +115,7 @@ fn App.right_click(mut a: App, what: Click, x: u16, y: u16) -> bool {
 priv fn App.picked_entry(mut a: App, p: Pick) needs { Gh, std.sys.Random } {
     match p {
         .Run { act } => a.run(act)
+        .Notice => a.open_notice()
         .At { id, act } => {
             let .Some(at) = a.doc.place(id) else { return }
             if a.doc.spaces[at.0].tabs[at.1].id == id { a.show_tab(id) } else { a.show_pane(id) }

@@ -1,0 +1,135 @@
+/// Newer releases of jane and of hc: the check, `jane update`, and the update of hc.
+///
+/// A check fetches one small public file with curl and sends nothing about the user. hc runs curl, so that nobody
+/// waits for a slow answer when jane ends. Other parts ask `App.update_ready`, and open the window with
+/// `App.open_notice`.
+namespace jane
+
+const RELEASES: str = "https://github.com/fezcodev/jane/releases"
+const HC_RELEASES: str = "https://releases.herdr.dev"
+const CHECK_FIRST_NS: u64 = 5_000_000_000
+const CHECK_AGAIN_NS: u64 = 1_800_000_000_000
+/// Without a connection to hc.
+const CHECK_SOON_NS: u64 = 30_000_000_000
+/// hc downloads a release, puts it in place and starts again.
+const HC_UPDATE_SECONDS: u64 = 300
+
+struct Update { have: str, latest: str, notes: str }
+
+struct Updates {
+    /// Whether this jane looks for updates at all.
+    on: bool = false
+    jane_url: str = ""
+    hc_url: str = ""
+    jane: Option<Update> = .None
+    hc: Option<Update> = .None
+    /// The release that hc runs, from its hello.
+    hc_runs: str = ""
+    /// hc is being updated now, or why that failed.
+    busy: bool = false
+    why: str = ""
+    /// What updates it: a program and its arguments.
+    call: Vec<str> = []
+}
+
+/// Only a release looks for updates, or a jane that is pointed at other releases, as in the tests.
+fn Updates.open(move call: Vec<str>) -> Updates needs { std.sys.Env } {
+    let (own, hc) = (std.sys.Env.var_non_empty("JANE_RELEASES_URL"), std.sys.Env.var_non_empty("HERDR_RELEASES_URL"))
+    Updates { on: RELEASED || own is .Some(_) || hc is .Some(_), jane_url: own ?? RELEASES, hc_url: hc ?? HC_RELEASES, call }
+}
+
+fn App.update_ready(a: App) -> bool { a.updates.jane is .Some(_) || a.updates.hc is .Some(_) }
+
+fn App.open_notice(mut a: App) { if a.update_ready() { a.open(.Notice { w: Notice {} }) } }
+
+fn App.check_updates(mut a: App) {
+    if !a.updates.on { return }
+    a.timers.set(.Updates, now() + if a.online { CHECK_AGAIN_NS } else { CHECK_SOON_NS })
+    if !a.online || !a.config.update.version_check { return }
+    a.fetch(.JaneNews, "${a.updates.jane_url}/latest/download/latest.json")
+    a.ask("server.status", "{}", .Status)
+}
+
+priv fn App.fetch(mut a: App, move what: Errand, url: str) {
+    a.ask("machine.exec", "{\"argv\":[\"curl\",\"-fsSL\",\"--max-time\",\"20\",\"-A\",\"jane\",${quote(url)}],\"timeout\":25}", .Ran { what: move what })
+}
+
+/// hc said how it is. One that a package manager owns is not ours to update.
+fn App.got_status(mut a: App, r: std.json.Value) {
+    if text_of(r, "installed_by") == "" { a.fetch(.HcNews, "${a.updates.hc_url}/core/latest.json") } else { a.set_updates(a.updates.jane.clone(), .None) }
+}
+
+/// What the file says is the newest release, when it is newer than `have`. An hc of another generation would not work
+/// with this jane.
+fn read_latest(text: str, have: str, of_hc: bool) -> Option<Update> {
+    let .Ok(v) = try std.json.Value.parse_bytes(std.bytes.of_str(text)) else { return .None }
+    let latest = text_of(v, "version")
+    if !newer(latest, have) || (of_hc && num_of(v, "generation") != 1) { return .None }
+    .Some(Update { have: have.clone(), latest: latest.clone(), notes: text_of(v, "notes").replace("**", "") })
+}
+
+fn App.got_news(mut a: App, of_hc: bool, d: Done) {
+    // A check that failed says nothing about what the one before found.
+    if !d.ok { return }
+    if !of_hc { a.set_updates(read_latest(d.out, VERSION, false), a.updates.hc.clone()) }
+    else if !a.updates.busy { a.set_updates(a.updates.jane.clone(), read_latest(d.out, a.updates.hc_runs, true)) }
+}
+
+priv fn latest_of(u: Option<Update>) -> str { if u is .Some(x) { x.latest.clone() } else { "" } }
+
+priv fn App.set_updates(mut a: App, move jane: Option<Update>, move hc: Option<Update>) {
+    if latest_of(jane) == latest_of(a.updates.jane) && latest_of(hc) == latest_of(a.updates.hc) { return }
+    if latest_of(hc) != latest_of(a.updates.hc) { a.updates.why = "" }
+    a.updates.jane = move jane
+    a.updates.hc = move hc
+    a.pictures_old()
+    if !a.update_ready() { a.overlays.retain { o => !(o is .Notice { .. }) } }
+    a.dirty = true
+}
+
+/// Called with each new connection. hc may be a newer one by now.
+fn App.hc_is(mut a: App, version: str) {
+    a.updates.hc_runs = version.clone()
+    if a.updates.hc is .Some(u) && !newer(u.latest, version) { a.set_updates(a.updates.jane.clone(), .None) }
+}
+
+/// Lets hc update itself. It starts again, its terminals go on, and jane connects again.
+fn App.update_hc(mut a: App) {
+    if a.updates.hc is .None || a.updates.busy || a.updates.call.len() == 0 { return }
+    a.updates.busy = true
+    a.updates.why = ""
+    a.dirty = true
+    let call = a.updates.call.clone()
+    a.start(.HcUpdate, call[0], call[1..call.len()], HC_UPDATE_SECONDS)
+}
+
+fn App.hc_updated(mut a: App, d: Done) {
+    a.updates.busy = false
+    a.dirty = true
+    if d.ok {
+        a.set_updates(a.updates.jane.clone(), .None)
+        return
+    }
+    a.updates.why = if hc_error(d.out) == "" { "it did not finish" } else { hc_error(d.out) }
+    a.fail_with("hc was not updated: ${a.updates.why}")
+}
+
+/// Fetches the script first and only then runs it, so that half a download does nothing.
+priv const UPDATE: str = "script=$$(curl -fsSL --max-time 60 -A jane \"$$1\") || { echo \"jane: cannot download $$1\" >&2; exit 1; }
+exec sh -c \"$$script\" install.sh"
+
+/// `jane update`: runs the `install.sh` of that release for the folder that this program is in.
+fn update_jane(to: str) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.os.Libc } {
+    if !RELEASED {
+        say("this jane was built from source. Update it with git and ./dev build, or install a release as the readme says")
+        return 1
+    }
+    let .Ok(own) = try std.sys.Process.self_path() else { say("cannot tell where this program is"); return 1 }
+    let base = std.sys.Env.var_non_empty("JANE_RELEASES_URL") ?? RELEASES
+    let url = if to == "" { "$base/latest/download/install.sh" } else { "$base/download/v$to/install.sh" }
+    let all = std.sys.Env.snapshot().set("JANE_BIN", own[0..own.rfind("/") ?? 0]) ?? std.sys.EnvMap.empty()
+    all = all.set("JANE_VERSION", to) ?? std.sys.EnvMap.empty()
+    let ran = try std.sys.exec_replace("/bin/sh", ["sh", "-c", UPDATE, "sh", url], all)
+    if ran is .Err(_) { say("cannot run /bin/sh") }
+    1
+}
