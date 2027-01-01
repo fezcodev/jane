@@ -152,7 +152,16 @@ def test_a_slow_machine(t):
     t.see("far-work", 20)
     t.click(*t.find("far-work"))
     t.see("I am box", 10)
-    for key in "cvcv":
+    # What is typed for a new terminal goes to it, also before it is there.
+    t.act("c")
+    t.send("echo ty''ped\r")
+    t.see(r"^.{26}.* 2 ", 1)
+    t.see(r"^.{26}typed", 10)
+    t.act("p")
+    t.see("I am box")
+    if "ped" in t.app.text():
+        raise Failed("the old terminal got the keys:\n" + t.app.text())
+    for key in "vcv":
         t.act(key)
     t.act("T")
     t.send("\x15named\r")

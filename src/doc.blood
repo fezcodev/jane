@@ -37,7 +37,7 @@ enum Side { Left, Right, Up, Down }
 /// A change to the layout, kept until hc has taken it, and made again on a newer layout. That one may have it
 /// already, when the answer to a write was lost, so doing it twice must be the same as once.
 enum Edit {
-    NewSpace { space: str, folder: str, tab: str, pane: str, term: str }
+    NewSpace { space: str, name: str, folder: str, tab: str, pane: str, term: str }
     NewTab { space: str, tab: str, pane: str, term: str, after: str }
     Split { target: str, column: bool, pane: str, term: str, wrap: str }
     ClosePane { pane: str }
@@ -538,9 +538,9 @@ fn Doc.split(mut d: Doc, target: str, column: bool, pane: str, term: str, wrap: 
 fn Doc.apply(mut d: Doc, machine: str, e: Edit) {
     if d.keeps(e) != "" { return }
     match e {
-        .NewSpace { space, folder, tab, pane, term } => {
+        .NewSpace { space, name, folder, tab, pane, term } => {
             if d.space_index(space) is .Some(_) || d.pane_of(term) != "" { return }
-            let s = Space { machine: machine.clone(), id: space.clone(), folder: folder.clone() }
+            let s = Space { machine: machine.clone(), id: space.clone(), name: name.trim(), folder: folder.clone() }
             s.tabs.push(new_tab(tab, pane, term))
             d.spaces.push(move s)
         }
@@ -611,5 +611,20 @@ fn Edit.about(e: Edit) -> str {
         .CloseTab { tab } | .RenameTab { tab, .. } | .Swap { tab, .. } | .MoveTab { tab, .. } => tab.clone()
         .Gone { term } => term.clone()
         .Weigh { node, .. } => node.clone()
+    }
+}
+
+/// The terminal that a change puts into the layout, or empty.
+fn Edit.brings(e: Edit) -> str {
+    match e { .NewSpace { term, .. } | .NewTab { term, .. } | .Split { term, .. } | .Adopt { term, .. } => term.clone(), _ => "" }
+}
+
+/// The same change with another terminal.
+fn Edit.with(e: Edit, term: str) -> Edit {
+    match e {
+        .NewSpace { space, name, folder, tab, pane, .. } => .NewSpace { space: space.clone(), name: name.clone(), folder: folder.clone(), tab: tab.clone(), pane: pane.clone(), term: term.clone() }
+        .NewTab { space, tab, pane, after, .. } => .NewTab { space: space.clone(), tab: tab.clone(), pane: pane.clone(), term: term.clone(), after: after.clone() }
+        .Split { target, column, pane, wrap, .. } => .Split { target: target.clone(), column, pane: pane.clone(), term: term.clone(), wrap: wrap.clone() }
+        _ => e.clone()
     }
 }

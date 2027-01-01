@@ -33,7 +33,7 @@ fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
         }
         let known = a.term_at(address)
         let gone = known is .None || (known is .Some(i) && a.terms[i].state == "finished")
-        if gone && a.panes[p].link != Link.Attached && now() >= (a.checked.get_cloned(address) ?? 0) + CHECK_NS && a.is_current(a.home_of(a.doc.pane_of(address))) {
+        if gone && !is_pending(address) && a.panes[p].link != Link.Attached && now() >= (a.checked.get_cloned(address) ?? 0) + CHECK_NS && a.is_current(a.home_of(a.doc.pane_of(address))) {
             a.checked.insert(address.clone(), now())
             a.ask("terminal.get", "{\"terminal\":${quote(address)}}", .Check { address })
         }
