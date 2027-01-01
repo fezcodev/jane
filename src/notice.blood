@@ -4,7 +4,7 @@ namespace jane
 @derive(Copy, Eq)
 priv enum Tone { Strong, Plain, Quiet, Busy, Failed }
 
-priv struct Line { text: str, tone: Tone }
+priv struct NoticeLine { text: str, tone: Tone }
 
 /// Breaks text at spaces into lines of at most `w` columns. Items of a list stay indented.
 fn wrap(text: str, w: u16) -> Vec<str> {
@@ -45,18 +45,18 @@ fn wrap(text: str, w: u16) -> Vec<str> {
     out
 }
 
-priv fn add(mut to: Vec<Line>, text: str, w: u16, tone: Tone) { for l in wrap(text, w) { to.push(Line { text: l.clone(), tone }) } }
+priv fn add(mut to: Vec<NoticeLine>, text: str, w: u16, tone: Tone) { for l in wrap(text, w) { to.push(NoticeLine { text: l.clone(), tone }) } }
 
-priv fn App.notice_lines(a: App, w: u16) -> Vec<Line> {
-    let out: Vec<Line> = []
+priv fn App.notice_lines(a: App, w: u16) -> Vec<NoticeLine> {
+    let out: Vec<NoticeLine> = []
     if a.updates.jane is .Some(u) {
-        out.push(Line { text: "jane  ${u.have} → ${u.latest}", tone: .Strong })
+        out.push(NoticeLine { text: "jane  ${u.have} → ${u.latest}", tone: .Strong })
         add(mut out, "Leave with ${a.config.prefix.label()} ${a.config.keys_of(.Detach)}, run `jane update`, and open jane again. Your terminals go on.", w, .Plain)
         add(mut out, u.notes, w, .Quiet)
     }
     if a.updates.hc is .Some(u) {
-        if out.len() > 0 { out.push(Line { text: "", tone: .Plain }) }
-        out.push(Line { text: "hc  ${u.have} → ${u.latest}", tone: .Strong })
+        if out.len() > 0 { out.push(NoticeLine { text: "", tone: .Plain }) }
+        out.push(NoticeLine { text: "hc${if a.away.remote { " on ${a.away.label}" } else { "" }}  ${u.have} → ${u.latest}", tone: .Strong })
         if a.updates.busy { add(mut out, "Updating hc. Your terminals go on.", w, .Busy) }
         else if a.updates.why != "" { add(mut out, "That failed: ${a.updates.why}", w, .Failed) }
         else { add(mut out, "Your terminals go on meanwhile.", w, .Plain) }

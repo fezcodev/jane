@@ -20,9 +20,9 @@ jane is unofficial and not affiliated with Herdr.
 - Copy mode, a finder for panes, and a list of agents with what each is doing
 - `ctrl+b a`: all terminals at once, live, with those that wait for you marked
 - Tells you when an agent waits for you or is done, with a sound, and as a notification if you turn that on
-- hc goes away and comes back: jane connects again
+- `jane --remote HOST`: the terminals on another machine, over ssh. A dead line is left after about 2.5 seconds, and the last screen stays until the new one is there
 
-**Not yet:** a settings window, more themes, other machines (`--remote`), images, worktrees. [docs/parity.md](docs/parity.md) has the whole list.
+**Not yet:** a settings window, more themes, images, worktrees. [docs/parity.md](docs/parity.md) has the whole list.
 
 ## Install
 
@@ -37,6 +37,7 @@ This downloads the program for your system, checks its SHA-256, and puts one fil
 ```sh
 jane                  # your terminals
 jane --session work   # another session of hc
+jane --remote HOST    # the terminals on another machine
 jane update           # the latest release
 jane update 0.1.0     # or a certain one, which is also the way back
 ```
@@ -65,6 +66,15 @@ cd jane
 This downloads the pinned compiler, libraries and `hc` into `~/.cache/jane-tools` and checks each download. That happens once: 1.4 GB on Linux, of which 1 GB stays, and 150 MB on a Mac. Then it opens jane on a throwaway `hc` of its own. Your real terminals are not involved, and everything ends when you leave with `ctrl+b q`. `ctrl+b ?` shows the keys.
 
 For your real session, build with `./dev build` and run `./jane`. `./jane --session NAME` opens another session, and `./jane --socket PATH` the `hc` with that socket.
+
+For an `hc` on another machine, name the host as you would for ssh, and a session if it is not the default one:
+
+```sh
+./jane --remote HOST
+./jane --remote HOST --session NAME
+```
+
+ssh asks for a password in the terminal when it needs one. Nothing is installed over there; `hc` has to be.
 
 The layout is shared with every other program on that `hc`. Closing a pane ends the program in it.
 

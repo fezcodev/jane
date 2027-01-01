@@ -3,6 +3,7 @@ namespace jane
 
 const USAGE: str = "usage:
   jane [--session NAME]   open jane on a session of hc
+  jane --remote HOST      open it on another machine over ssh, also with --session
   jane --socket PATH      open it on the hc with this socket
   jane --config FILE      read this config file
   jane update [VERSION]   install the latest release, or the one that you name
@@ -13,7 +14,7 @@ Leave with the detach key (ctrl+b q). Your terminals go on in hc.
 
 enum Command { Open { how: Opening }, Help, Version, Update { to: str } }
 
-struct Opening { session: str = "", socket: str = "", file: str = "" }
+struct Opening { session: str = "", socket: str = "", remote: str = "", file: str = "" }
 
 /// Reads the arguments. An error is one sentence for the user.
 fn read_command(args: [str]) -> Result<Command, str> {
@@ -30,13 +31,13 @@ fn read_command(args: [str]) -> Result<Command, str> {
             value = word[at + 1..word.len()].clone()
         }
         match name {
-            "--session" | "--socket" | "--config" => {
+            "--session" | "--socket" | "--remote" | "--config" => {
                 if !joined && i < args.len() {
                     value = args[i].clone()
                     i += 1
                 }
-                if value.trim() == "" { return .Err("$name needs ${match name { "--session" => "a name", "--socket" => "a path", _ => "a file" }}") }
-                match name { "--session" => { how.session = value.trim().clone() }, "--socket" => { how.socket = value }, _ => { how.file = value } }
+                if value.trim() == "" { return .Err("$name needs ${match name { "--session" => "a name", "--socket" => "a path", "--remote" => "the name of a machine", _ => "a file" }}") }
+                match name { "--session" => { how.session = value.trim().clone() }, "--socket" => { how.socket = value }, "--remote" => { how.remote = value }, _ => { how.file = value } }
             }
             "-h" | "--help" | "help" => return .Ok(.Help)
             "-V" | "--version" => return .Ok(.Version)
@@ -49,6 +50,8 @@ fn read_command(args: [str]) -> Result<Command, str> {
             _ => return .Err("there is no argument $word")
         }
     }
+    if how.remote != "" && bad_target(how.remote) != "" { return .Err(bad_target(how.remote)) }
+    if how.remote != "" && how.socket != "" { return .Err("give --remote or --socket, not both") }
     if how.session != "" && how.socket != "" { return .Err("give --session or --socket, not both") }
     .Ok(.Open { how })
 }

@@ -6,6 +6,7 @@ test "the command line is read" {
     assert read_command([]) is .Ok(c) && c is .Open { how } && how.session == "" && how.socket == ""
     assert read_command(["--session", " work "]) is .Ok(c) && c is .Open { how } && how.session == "work"
     assert read_command(["--session=work", "--config=/c.toml"]) is .Ok(c) && c is .Open { how } && how.session == "work" && how.file == "/c.toml"
+    assert read_command(["--remote=me@box", "--session", "work"]) is .Ok(c) && c is .Open { how } && how.remote == "me@box" && how.session == "work"
     assert read_command(["-V"]) is .Ok(c) && c is .Version
     assert read_command(["--help"]) is .Ok(c) && c is .Help
     assert read_command(["update"]) is .Ok(c) && c is .Update { to } && to == ""
@@ -15,6 +16,8 @@ test "the command line is read" {
 test "what makes no sense is told" {
     assert why(["--session"]) == "--session needs a name"
     assert why(["--socket="]) == "--socket needs a path"
+    assert why(["--remote", "-oProxyCommand=evil"]) == "a remote cannot start with a dash"
+    assert why(["--remote", "box", "--socket", "/s"]).ends_with("not both")
     assert why(["update", "$$(reboot)"]).ends_with("is no version; they look like 0.2.0")
     assert why(["update", "0.2.0", "0.3.0"]) != ""
     assert why(["--fly=high"]) == "there is no argument --fly=high"

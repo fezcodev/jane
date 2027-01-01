@@ -29,12 +29,28 @@ What keeps it fast, and should stay that way:
 
 ## The talk with hc
 
-- `wire.blood`: the connection itself. How it is made is a `Target`. When it breaks, a timer makes a new one.
+- `wire.blood`: which connection is used, and when another is made. How one is made is a `Target`. `line.blood` is one connection, to a socket or through ssh.
 - `talk.blood`: frames with a channel, a kind and a length. Requests are JSON-RPC on channel 0; `Ask` remembers what each was for. Each attached terminal and the events have a channel of their own.
 - `events.blood`: terminals that come, go, or change their state or title.
 - `panes.blood`: a pane's stream goes into its terminal emulator. What the emulator answers by itself goes back as automatic input, so that `hc` does not take it for typing.
 
 `cli.blood` reads the arguments. `hc.blood` finds the socket of a session by the rules of `hc`, and when nobody listens there it finds `hc` and starts it.
+
+## Another machine
+
+`jane --remote TARGET` runs `herdr-core connect` there over ssh, and talks to it as to a socket.
+
+- **Start** (`ssh.blood`). The first ssh may not ask anything. When it needs a password or a host key, jane gives the terminal back, lets ssh ask there, and then opens its window. Answers of the host terminal to jane's own questions are read first, or ssh would take them for the password.
+- **Compression** (`packed.blood`). Not every ssh server offers it, so a few lines of Perl on the far side pack what `hc` sends, as one gzip stream. `connect` itself keeps the process that ssh started. Where Perl or its zlib module is missing, hangs or breaks, a plain line is dialed beside it, and after two broken starts jane does without for 10 minutes. `JANE_REMOTE_COMPRESS=0` turns it off.
+- **A dead line.** ssh notices one only after 30 s or more. jane asks `hc` for an answer when typing had none for 1 s, when this machine woke up, and after 15 s of silence. Without an answer after 250 ms or three round trips it dials a second line beside the first.
+- **The second line takes over only** when the first has said nothing at all since that dial began, and not before 2.4 s after the key. A login takes many round trips and an answer takes one, so a line that is only slow wins. When the second dial failed or was held up too, the whole line has a break, and the first one gets 5 s. `leave_at` has these rules, and `tests/e2e/dead_line.py` tries them.
+- **Keys are never sent twice.** What was typed and not answered when a line ends may have arrived or not. Nobody can know, so jane says so. It ends the far side of the old line, since keys that are still on their way there would land among new ones.
+- **Large things go in pieces** (`upload.blood`), since everything shares one line: files, such as a pasted image, and long pastes. A piece fills the line for about one round trip, and at most two are on their way, so keys for other terminals go between them.
+
+When there is no line, the same happens as with a core on this machine that went away (`away.blood`, `fade.blood`, `paint.blood`):
+
+- The last screen stays, faded, and can be scrolled and copied. A pane keeps its old terminal (`Pane.stale`) while the new one fills beside it (`Pane.next`), until all that `hc` paints first is there. So no frame is empty or half painted. A selection, copy mode or a drag delays that, as it holds rows of the old terminal.
+- Keys for a pane are dropped as long as it shows its old screen, because its program may ask something else by now. The line at the top right says so, and it speaks of the pane that the keys go to.
 
 ## The layout
 
@@ -67,7 +83,7 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 
 - **Unit** (`./dev unit`): beside the code, in `*_tests.blood`.
 - **End to end** (`./dev e2e`): `tests/screen.py` is a terminal around the real program, `tests/bed.py` adds an `hc` core that belongs to the test alone. Each file in `tests/e2e/` is found by itself.
-- **Random actions** (`./dev fuzz`): keys, clicks, pastes and sizes down to one cell. It prints its seed.
+- **Random actions** (`./dev fuzz`): keys, clicks, pastes and sizes down to one cell, and lines that stall and break. It prints its seed.
 - **Freed memory** (`./dev asan`): the unit tests and the random actions with Clang's address sanitizer, which also watches the calls to C.
 
 ## Updates

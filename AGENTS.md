@@ -35,7 +35,7 @@ One file for each part, all in the namespace `jane`. Put something new into a fi
 | setting | a field in `Config` and its reading (`config.blood`) |
 | message to the user | a call from `messages.blood`; something that lasts is a variant of `Banner` there |
 | something that is due later | a variant and a line in `timers.blood` |
-| program to run | a variant and a line in `jobs.blood`; never run one in the main loop |
+| program to run | a variant and a line in `jobs.blood`; never run one in the main loop. `App.start_there` runs it on the machine where hc is |
 | argument | a variant or field and a line in `USAGE` (`cli.blood`), and a line in `start` (`main.blood`) |
 | way to reach an hc | a `Target` in `wire.blood` |
 | request to hc | `App.ask`, and a variant in `Ask` if the answer matters (`talk.blood`) |

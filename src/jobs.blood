@@ -25,13 +25,25 @@ fn App.start(mut a: App, move what: Errand, program: str, args: [str], seconds: 
     a.jobs.todo.push(Job { id, cmd: move cmd })
 }
 
-fn App.finished(mut a: App, move d: Done) { if a.jobs.errands.remove(d.id) is .Some(what) { a.over(what, d) } }
+/// The same on the machine where hc is, for what concerns its files. hc does that when it is another one.
+fn App.start_there(mut a: App, move what: Errand, program: str, args: [str], seconds: u64) {
+    if !a.away.remote {
+        a.start(move what, program, args, seconds)
+        return
+    }
+    let argv = quote(program)
+    for x in args { argv.push(",${quote(x)}") }
+    a.ask("machine.exec", "{\"argv\":[$argv],\"timeout\":$seconds}", .Ran { what: move what })
+}
 
-/// What `machine.exec` answered: a program that hc ran for us.
+/// What `machine.exec` answered.
 fn App.ran(mut a: App, move what: Errand, r: std.json.Value) {
     let out = std.enc.base64_decode_vec(std.bytes.of_str(text_of(r, "stdout")), .Standard) ?? []
-    a.over(move what, Done { id: 0, ok: r.get_view("code") is .Some(c) && c.as_i64() is .Some(0), out: std.text.from_utf8_lossy(out) })
+    let ok = r.get_view("code") is .Some(c) && c.as_i64() is .Some(0)
+    a.over(move what, Done { id: 0, ok, out: std.text.from_utf8_lossy(out) })
 }
+
+fn App.finished(mut a: App, move d: Done) { if a.jobs.errands.remove(d.id) is .Some(what) { a.over(what, d) } }
 
 priv fn App.over(mut a: App, move what: Errand, move d: Done) {
     match what {

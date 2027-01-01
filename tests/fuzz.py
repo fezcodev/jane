@@ -1,5 +1,7 @@
-"""Random keys, clicks, pastes and window sizes on a core of its own: `fuzz.py SECONDS [SEED]`. It fails when jane ends with an error."""
-import random, subprocess, sys, time
+"""Random keys, clicks, pastes and window sizes on a core of its own: `fuzz.py SECONDS [SEED]`. It fails when jane ends with an error.
+
+Every other start is over a stand-in for ssh, whose lines stall, go on and break at random."""
+import os, random, signal, subprocess, sys, time
 from bed import PREFIX, Bed
 
 KEYS = [PREFIX + k for k in "?bagcvtzro[hHjJkKlLnNpP123xXwWDT-\t" + PREFIX]
@@ -10,19 +12,45 @@ KEYS += ["printf '\\a\\033]9;%3000s\\a\\033]777;notify;x\\a\\033]52;c;eA==\\a\\0
 SIZES = [(1, 1), (2, 2), (10, 3), (27, 20), (30, 8), (65, 5), (80, 24), (100, 30), (200, 60)]
 
 
+def hurt(t, rng):
+    """Stops, continues or ends one of the last lines. Returns what it did."""
+    pids = [p for p in t.dials()[-3:] if p not in t.ended]
+    if not pids:
+        return None
+    pid, how = rng.choice(pids), rng.choice([signal.SIGSTOP, signal.SIGCONT, signal.SIGCONT, signal.SIGKILL])
+    try:
+        os.kill(pid, how)
+    except ProcessLookupError:
+        pass
+    if how == signal.SIGKILL:
+        t.ended.add(pid)
+    return pid, how.name
+
+
+def begin(t, starts, cols, rows):
+    # There is always something new, so that a click finds the window for it. Over ssh it is only jane, as no stand-in
+    # for hc is there to be updated.
+    env = t.newer("99.0.0", "sleep 1; exit 1", "99.0.0")
+    app = t.remote(cols=cols, rows=rows, env=env[:1]) if starts % 2 == 0 else t.start(cols, rows, env=env)
+    # Before jane has the terminal, ctrl+c ends it as it ends any program.
+    app.pump(5, lambda: app.bytes > 0)
+    return app
+
+
 def main():
     seconds, seed = float(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
     print("seed", seed, flush=True)
     rng, log, starts, t = random.Random(seed), [], 1, Bed()
     t.config('[ui.toast]\ndelivery = "%s"\ndelay_seconds = 0\n' % rng.choice(["herdr", "terminal", "system"]))
     try:
-        # There is always something new, so that a click finds the window for it.
-        env = t.newer("99.0.0", "sleep 1; exit 1", "99.0.0")
-        app = t.start(100, 30, env=env)
+        app, t.ended = begin(t, starts, 100, 30), set()
+        over = 0
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             r = rng.random()
-            if r < .6:
+            if starts % 2 == 0 and r < .03:
+                what = hurt(t, rng)
+            elif r < .6:
                 what = rng.choice(KEYS)
                 app.send(what)
             elif r < .95:
@@ -33,14 +61,17 @@ def main():
                 app.resize(*what)
             log.append(what)
             app.pump(rng.choice([0, .01, .03, .1]))
-            if app.ended:
-                # Some keys leave jane, which is no error.
+            over += 1
+            # Another start now and then. Some keys leave jane, too, which is no error.
+            if over > 400 or app.ended:
+                told = not app.ended
                 code = app.close()
-                if code != 0:
+                if code != 0 and not (told and code in (-signal.SIGTERM, 128 + signal.SIGTERM)):
                     print(f"jane ended with {code} after {len(log)} actions, the last of them {log[-12:]}")
                     print(app.raw[-3000:].decode(errors="replace"))
                     return 1
-                app, starts = t.start(app.cols, app.rows, env=env), starts + 1
+                over, starts = 0, starts + 1
+                app = begin(t, starts, app.cols, app.rows)
         app.resize(100, 30)
         app.pump(1)
         if app.ended:

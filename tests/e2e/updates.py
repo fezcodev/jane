@@ -87,3 +87,20 @@ def test_leaving_during_an_update_still_tells_that_it_failed(t):
     t.act("q")
     t.see("waiting until hc is updated")
     t.see("hc was not updated: no room left", 10)
+
+
+def test_over_ssh_it_updates_the_hc_over_there(t):
+    env = t.newer("99.0.0", "exit 9")
+    # Over there, hc is real until it is to update itself.
+    with open(t.root + "/bin/herdr-core", "w") as f:
+        f.write(f'#!/bin/sh\n[ "$1" = update ] || exec "{os.environ["HC_BIN"]}" "$@"\necho "$* $HC_SESSION" >>"{t.root}/there"\necho no room over there; exit 1\n')
+        os.fchmod(f.fileno(), 0o755)
+    t.remote(session="t", env=env[:2])
+    t.see(r"[$#%]$", 15)
+    open_notice(t)
+    t.see(r"hc on box  .* → 99\.0\.0")
+    t.send("u")
+    t.see("That failed: no room over there")
+    with open(t.root + "/there") as f:
+        same(f.read(), "update --json t\n")
+    same(os.path.exists(t.root + "/asked"), False)

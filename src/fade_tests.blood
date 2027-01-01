@@ -1,0 +1,36 @@
+namespace jane
+
+priv fn cell(glyph: u32, fg: terminal.Color, bg: terminal.Color, attr: terminal.Attr, host: Ground) -> (u32, terminal.Style) {
+    let (a, b) = faded(terminal.pack_cell_a(glyph, attr, 1), terminal.pack_cell_b(fg, bg), true, host)
+    assert terminal.unpack_width(a) == 1
+    (terminal.unpack_glyph(a), terminal.unpack_style(a, b))
+}
+
+test "a faded cell keeps no bright background" {
+    let host = Ground { ink: terminal.rgb(250, 250, 240), back: terminal.rgb(30, 20, 60) }
+    let (none, red) = (terminal.Color.Default, terminal.ansi(1))
+    let plain = terminal.ATTR_NONE
+    assert cell('a', red, none, plain, host).1 == terminal.style_full(red, none, terminal.ATTR_DIM)
+    assert cell('a', terminal.ansi(8), none, plain, host).1 == terminal.style_fg(terminal.ansi(8))
+    let own = cell('a', terminal.rgb(0, 0, 0), terminal.palette(231), plain, host).1
+    assert own == terminal.style_fg_bg(terminal.rgb(15, 10, 30), terminal.rgb(143, 138, 158))
+    assert cell('a', red, terminal.palette(231), plain, host).1 == terminal.style_full(red, terminal.rgb(143, 138, 158), terminal.ATTR_DIM)
+
+    let inverse = terminal.ATTR_REVERSE
+    assert cell('a', none, none, inverse, host).1 == terminal.style_fg_bg(terminal.rgb(30, 20, 60), terminal.rgb(140, 135, 150))
+    // Nothing is known of the host.
+    assert cell('a', none, none, inverse, Ground {}).1 == terminal.style_full(none, none, terminal.attr_with(inverse, terminal.ATTR_DIM))
+
+    // A bar in one of the host's 16 colors goes, and its text takes the color, when that can be seen anywhere.
+    assert cell('a', terminal.ansi(0), terminal.ansi(2), plain, host).1 == terminal.style_full(terminal.ansi(2), none, terminal.ATTR_DIM)
+    assert cell('a', red, terminal.ansi(0), plain, host).1 == terminal.style_full(red, none, terminal.ATTR_DIM)
+    assert cell('a', terminal.ansi(7), terminal.ansi(0), plain, host).1 == terminal.style_full(none, none, terminal.ATTR_DIM)
+}
+
+test "full blocks fade like text" {
+    let host = Ground { ink: terminal.rgb(250, 250, 240), back: terminal.rgb(30, 20, 60) }
+    let none = terminal.Color.Default
+    assert cell(0x2588, none, none, terminal.ATTR_NONE, host).1.fg == terminal.rgb(140, 135, 150)
+    let green = cell(0x2588, terminal.ansi(2), none, terminal.ATTR_NONE, host)
+    assert green.0 == 0x2593 && green.1 == terminal.style_full(terminal.ansi(2), none, terminal.ATTR_DIM)
+}
