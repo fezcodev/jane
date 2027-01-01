@@ -81,3 +81,39 @@ test "what is on the screen stays when its machine gets another name" {
         a.free()
     }
 }
+
+test "the keys stay with a terminal that another program put into a pane of its own" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        a.online = true
+        let _ = a.machines.list[0].slot.read("", ONE.clone(), 1)
+        a.gather()
+        a.edit(.Split { target: "p1", column: false, pane: "p2", term: "t2", wrap: "w" })
+        a.show_pane("p2")
+        a.relayout()
+        assert a.focused() == "t2"
+        // The write came too late: the terminal is there already, in the pane p9.
+        let theirs = a.doc.write("").replace("\"p2\"", "\"p9\"")
+        let _ = a.machines.list[0].slot.read("", theirs, 2)
+        a.gather()
+        assert a.pane() == "p9"
+        a.free()
+    }
+}
+
+test "a write that is refused for good takes only its own edits with it" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        a.online = true
+        let _ = a.machines.list[0].slot.read("", ONE.clone(), 1)
+        a.gather()
+        a.edit(.RenameTab { tab: "tb", name: "refused" })
+        a.machines.list[0].slot.sent = 1
+        a.machines.list[0].slot.tries = 2
+        a.edit(.RenameSpace { space: "sp", name: "later" })
+        a.wrote_layout("", a.machines.list[0].slot.turn, "no", "invalid", std.json.Value.Null)
+        assert a.machines.list[0].slot.queue.len() == 1
+        assert a.doc.spaces[0].name == "later" && a.doc.spaces[0].tabs[0].name == ""
+        a.free()
+    }
+}

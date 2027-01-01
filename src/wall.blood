@@ -132,7 +132,7 @@ priv fn App.draw_wall_head(mut a: App, mut g: terminal.Grid, row: Box4, f: Finde
 
 fn App.draw_wall(mut a: App, mut g: terminal.Grid, mut l: Lanes, mut w: Wall) -> HostCursor needs { Gh } {
     let look = a.config.theme
-    let screen = Box4 { x: a.regions.surface.x, y: a.regions.tabs.y, w: a.regions.surface.w, h: a.regions.surface.bottom() - a.regions.tabs.y }
+    let screen = a.regions.main()
     a.window = screen
     a.walled.clear()
     fill(mut g, screen, terminal.Color.Default)

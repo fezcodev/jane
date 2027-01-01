@@ -331,6 +331,7 @@ fn App.wrote_layout(mut a: App, machine: str, turn: u64, why: str, kind: str, r:
     }
     // Somebody was faster, or hc gave no clear answer and may have taken it. Either way the newest layout tells, and
     // the edits are made again on it.
+    let n = a.machines.list[i].slot.sent
     a.machines.list[i].slot.sent = 0
     a.machines.list[i].slot.stale = true
     if kind == "conflict" { return }
@@ -340,7 +341,7 @@ fn App.wrote_layout(mut a: App, machine: str, turn: u64, why: str, kind: str, r:
     a.fail_with("cannot save the layout: $why")
     if a.machines.list[i].slot.tries < 3 { return }
     a.machines.list[i].slot.tries = 0
-    let n = a.machines.list[i].slot.whole()
+    // Only what was refused goes. What was done since then has its own chance.
     a.machines.list[i].slot.queue.drop_front(n)
     a.machines.list[i].slot.rebase(machine)
     a.gather()
@@ -494,23 +495,9 @@ fn App.set_hidden(mut a: App, name: str, hide: bool) needs { Gh } {
 
 fn plain_version(text: str) -> str { if text.starts_with("hc ") { text[3..text.len()].clone() } else { text.clone() } }
 
-priv fn version_parts(v: str) -> [u64; 3] {
-    let out: [u64; 3] = [0; 3]
-    let i: u64 = 0
-    let plain = v[0..v.find("-") ?? v.len()].clone()
-    for p in plain.split(".") {
-        if i < 3 { out[i] = p.parse_u64() ?? 0 }
-        i += 1
-    }
-    out
-}
-
 /// Whether `hc machine update` would bring the hc of a machine forward.
 fn App.is_outdated(a: App, m: Machine) -> bool {
     if m.name == "" { return false }
     if m.state == "needs_update" { return true }
-    if m.version == "" || a.machines.here == "" { return false }
-    let (there, here) = (version_parts(m.version), version_parts(a.machines.here))
-    for i in 0..3 { if there[i] != here[i] { return there[i] < here[i] } }
-    false
+    newer(a.machines.here, m.version)
 }

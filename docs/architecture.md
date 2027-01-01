@@ -88,7 +88,9 @@ A new pane is there before its terminal: the edit has a name in place of the add
 
 `layout.blood` turns the tree of a tab into rectangles. `view.blood` knows which workspace, tab and pane are shown, which is private to this client.
 
-`git.blood` asks git on each machine with one command for all folders there, through `hc`.
+`git.blood` asks git on each machine with one command for all folders there, through `hc`. `blocks.blood` does the same for folders in panes, but only for those on the screen.
+
+What a user does to a machine or a checkout goes through `hc` too, so it happens where the workspace is, and never in the main loop. `worktrees.blood` asks git over there step by step (`App.trees_answered`); its window can be closed meanwhile. `manager.blood` is the window for machines. Hidden machines stay linked: their layout is read on, but `App.doc` leaves them out.
 
 ## Around the panes
 
@@ -120,7 +122,7 @@ A new pane is there before its terminal: the edit has a name in place of the add
 `overlays.blood` keeps a stack. The top one gets all keys, pastes and clicks. A window is taken off the stack for each of them and puts itself back (`App.keep`), so one that does nothing is closed.
 
 - `widgets.blood` has what they are made of: the frame, buttons, a list that scrolls, and `Poke`, a click with the thing it hit. `field.blood` is the one text field, with Herdr's keys.
-- `help.blood`, `places.blood` and `wall.blood` (the finder and the live view share `Finder`), `prompts.blood` (names and questions), `menus.blood` and `preferences.blood` are the windows.
+- `help.blood`, `places.blood` and `wall.blood` (the finder and the live view share `Finder`), `prompts.blood` (names and questions), `menus.blood`, `preferences.blood`, `worktrees.blood`, `manager.blood` and `notice.blood` (updates) are the windows.
 - Each works down to a size of one cell: a window draws what fits, and leaves out the rest.
 
 `popup.blood` runs a program in a terminal over the panes (`App.start_popup`), which then gets every key. It is an entry of `App.panes` like any other, so output, selection and links need nothing of their own. What its exit code means to the caller is a variant of `After`. Popups that a killed jane left behind are ended at the next start.

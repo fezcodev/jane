@@ -11,7 +11,9 @@ def start(t, jane=None, hc=None, line="exit 1", **more):
 def open_notice(t):
     t.see("● menu", 15)
     t.click(*t.find("● menu"))
-    t.see("● update ready")
+    t.see("detach")
+    t.click(*t.find("● update ready"))
+    t.see("99.0.0")
 
 
 def test_a_new_release_shows_with_its_notes(t):

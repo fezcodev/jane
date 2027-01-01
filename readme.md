@@ -23,6 +23,8 @@ In a window as narrow as a phone's, one list leads everywhere:
 - The mouse: select and copy, scroll back, move borders, click tabs and agents
 - Copy mode with search in the scrollback, links that open with ctrl and a click, and a finder for everything that runs
 - Menus under the right button, a settings window, and your own commands in a pane, in a popup or in the background
+- Workspaces on other machines that `hc` links to, beside your own. One that hangs or goes away holds up nothing, and keeps its last screen. `ctrl+b m` adds, hides, renames and updates them
+- Git worktrees: `ctrl+b G` makes one with a branch of its own and opens it, and the sidebar groups the checkouts of a repository, with commits ahead and behind
 - A sidebar with workspaces, and with every agent, its state and the agents that it started. You choose what its rows say
 - A layout for phones and other narrow windows
 - `ctrl+b a`: all terminals at once, live, with those that wait for you marked
