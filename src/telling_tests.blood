@@ -1,0 +1,52 @@
+namespace jane
+
+test "notifications and sounds are read as Herdr reads them" {
+    let c = Config.standard()
+    assert c.toasts.delivery == Delivery.Off && c.toasts.delay == 1 && c.toasts.corner == Corner.BottomRight && c.toasts.copied
+    assert c.sounds.enabled && c.sounds.silent.len() == 1
+    c = Config.read(std.bytes.of_str("
+[ui]
+window_title = \"{tab}\"
+[ui.toast]
+delivery = \"system\"
+delay_seconds = 0
+herdr = { position = \"top-left\" }
+clipboard = { enabled = false, position = \"top-center\" }
+[ui.sound]
+done_path = \"a/done.MP3\"
+[ui.sound.agents]
+claude = \"off\"
+open_code = \"off\"
+droid = \"on\"
+"))
+    assert c.problems.len() == 0
+    assert c.toasts.delivery == Delivery.System && c.toasts.delay == 0 && c.toasts.corner == Corner.TopLeft
+    assert !c.toasts.copied && c.toasts.copy_corner == Corner.TopCenter
+    assert c.sounds.done_path == "a/done.MP3"
+    assert c.sounds.silent.contains("claude") && c.sounds.silent.contains("opencode") && !c.sounds.silent.contains("droid")
+    assert c.window_title.parts.len() == 1
+    assert Config.read(std.bytes.of_str("[ui.toast]\nenabled = true\n")).toasts.delivery == Delivery.Herdr
+    assert Config.read(std.bytes.of_str("[ui.toast]\nenabled = true\ndelivery = \"off\"\n")).toasts.delivery == Delivery.Off
+}
+
+test "what makes no sense keeps its default" {
+    let c = Config.read(std.bytes.of_str("
+[ui]
+window_title = \"{x}\"
+[ui.toast]
+delivery = \"loud\"
+delay_seconds = 3601
+herdr = { position = \"top-center\" }
+sideways = 1
+[ui.sound]
+enabled = \"yes\"
+path = \"a.wav\"
+[ui.sound.agents]
+claude = \"sometimes\"
+nobody = \"off\"
+"))
+    assert c.problems.len() == 9
+    assert c.toasts.delivery == Delivery.Off && c.toasts.delay == 1 && c.toasts.corner == Corner.BottomRight
+    assert c.sounds.enabled && c.sounds.path == "" && c.sounds.silent.len() == 1
+    assert c.window_title.parts.len() == 0
+}

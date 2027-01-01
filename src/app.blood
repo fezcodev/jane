@@ -1,8 +1,6 @@
 /// The state of the program. Each part of it belongs to the file named above its fields.
 namespace jane
 
-const ERROR_NS: u64 = 5_000_000_000
-
 @derive(Copy, Eq)
 enum Mode { Terminal, Prefix, Navigate, Resize, Copy }
 
@@ -102,6 +100,12 @@ struct App {
 
     // draw.blood
     error: str = ""
+
+    // messages.blood
+    messages: Messages = Messages {}
+
+    // titles.blood
+    titled: str = ""
 }
 
 fn App.new(move config: Config, home: str) -> App needs { Gh, std.sys.Fs } {
@@ -148,13 +152,6 @@ fn App.free(mut a: App) needs { Gh } {
 }
 
 fn now() -> u64 { std.perf.now_ns() }
-
-/// Shows a problem at the bottom for some seconds.
-fn App.fail_with(mut a: App, why: str) {
-    a.error = why.clone()
-    a.timers.set(.ErrorGone, now() + ERROR_NS)
-    a.dirty = true
-}
 
 /// A new id for something in the layout.
 fn App.fresh(_a: App, prefix: str) -> str needs { std.sys.Random } {

@@ -32,7 +32,7 @@ priv fn start() -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs, std.sys.Clock,
         return 2
     }
     let a = App.new(Config.load(file), home)
-    if a.config.problems.len() > 0 { a.fail_with(a.config.problems[0].clone()) }
+    a.show_problems()
     let w = Wire.new(.Socket { path: socket })
     let why = w.dial(mut a)
     let code: u8 = 1
