@@ -42,6 +42,8 @@ fn App.draw_bar(mut a: App, mut g: terminal.Grid) {
         a.draw_search(mut g, bar)
         return
     }
+    let ready = " update ready"
+    if error == "" && a.mode == Mode.Navigate && a.update_ready() { put_right(mut g, bar, bar.y, ready, on(bold(look.accent), look.panel_bg)) }
     let x = bar.x
     let parts: Vec<(str, Tone)> = if error != "" { [(" ERROR ", .Badge), (" $error", .Plain)] } else { a.hints() }
     for p in parts {

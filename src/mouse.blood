@@ -31,8 +31,10 @@ enum Click {
     Edge, Divide, SpacesBar, AgentsBar, TabsBack, TabsOn
     /// Opens and closes the list of the narrow layout.
     Switch
+    /// Tells of an update.
+    Notice
     // Only in windows.
-    Search, Apply, Section { n: u64 }, Button { n: u64 }
+    Search, Apply, UpdateHc, Section { n: u64 }, Button { n: u64 }
 }
 
 struct Hit { area: Box4, click: Click }
@@ -220,7 +222,8 @@ fn App.click(mut a: App, move what: Click) needs { Gh, std.sys.Random } {
         }
         // A press starts something, and nothing else does.
         .Edge | .Divide | .SpacesBar | .AgentsBar => ()
-        .Nothing | .Close | .Search | .Apply | .Section { .. } | .Button { .. } => ()
+        .Notice => a.open_notice()
+        .Nothing | .Close | .Search | .Apply | .UpdateHc | .Section { .. } | .Button { .. } => ()
         .Sidebar => a.run(.Sidebar)
     }
 }

@@ -43,15 +43,27 @@ fn file_name(raw: str, fallback: str) -> str {
 
 priv fn in_quotes(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
 
+/// Puts hc into `p` and the session, which is the first argument, into its environment.
+priv fn find_hc(session: str) -> str {
+    let find = r#"p=$(command -v herdr-core || command -v hc) || p=$HOME/.local/bin/herdr-core; [ -x "$p" ] || { echo "@" >&2; exit 127; }; "#.replace("@", NOT_HERE)
+    if session == "" { find } else { "$find${r#"export HC_SESSION="$1"; "#}" }
+}
+
 /// The command for the login shell over there. It looks for hc as hc itself does on another machine. The name of
 /// the session and the Perl come in as arguments, so the script never contains them.
 fn remote_command(session: str, packed: bool) -> str {
-    let find = r#"p=$(command -v herdr-core || command -v hc) || p=$HOME/.local/bin/herdr-core; [ -x "$p" ] || { echo "@" >&2; exit 127; }; "#.replace("@", NOT_HERE)
-    let export = if session == "" { "" } else { r#"export HC_SESSION="$1"; "# }
     let tell = r#"echo "@$$" >&2; "#.replace("@", BRIDGE)
     let pack = if packed { r#"command -v perl >/dev/null && echo @ && exec perl -e "$2" "$p"; "#.replace("@", HANDED) } else { "" }
-    let script = "$find$export$tell$pack${r#"exec "$p" connect"#}"
+    let script = "${find_hc(session)}$tell$pack${r#"exec "$p" connect"#}"
     "sh -c '$script' -- ${in_quotes(session)} ${in_quotes(if packed { perl() } else { "" })}"
+}
+
+/// The program and its arguments that update hc over there. It needs a line of its own, as hc starts again meanwhile.
+/// All that it says comes out together.
+fn remote_update(other: str, target: str, session: str) -> Vec<str> {
+    let out: Vec<str> = ["sh", "-c", "exec \"$$@\" 2>&1", "sh"]
+    for x in ssh_command(other, target, "sh -c '${find_hc(session)}${r#"exec "$p" update --json"#}' -- ${in_quotes(session)}", false) { out.push(x.clone()) }
+    out
 }
 
 /// The program and its arguments. `asks` lets ssh ask in the terminal. `other` takes the place of ssh, and gets

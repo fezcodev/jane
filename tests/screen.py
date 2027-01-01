@@ -79,16 +79,21 @@ class Screen:
         lib.ghostty_terminal_vt_write(self.term, data, C.c_size_t(len(data)))
 
     def pump(self, seconds=0.3, until=None):
-        """Reads output for `seconds`, or until `until()` holds. False means that it never did, or that the program ended."""
+        """Reads output for `seconds`, or until `until()` holds. False means that it never did, or that the program ended.
+        It asks only between two frames: macOS hands out a large one in pieces."""
         end = time.monotonic() + seconds
         while True:
-            if until and until():
+            if until and self.whole() and until():
                 return True
             left = end - time.monotonic()
             if left <= 0 or self.ended:
                 return until is None and not self.ended
             if select.select([self.fd], [], [], min(left, 0.05))[0]:
                 self.take()
+
+    def whole(self):
+        """Whether the last frame is there to its end."""
+        return self.raw.rfind(b"\x1b[?2026h") <= self.raw.rfind(b"\x1b[?2026l")
 
     def take(self):
         """Reads the output that is there."""
@@ -106,7 +111,7 @@ class Screen:
     def step(self, seconds=0.5):
         """Reads the next frame, if one comes in time: all that the program writes in one go."""
         before = self.bytes
-        self.pump(seconds, lambda: self.bytes > before and self.raw.rfind(b"\x1b[?2026h") <= self.raw.rfind(b"\x1b[?2026l"))
+        self.pump(seconds, lambda: self.bytes > before)
 
     def send(self, data):
         data = data.encode() if isinstance(data, str) else data

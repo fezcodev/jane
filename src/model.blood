@@ -162,7 +162,7 @@ fn App.remodel(mut a: App) {
     }
     a.add_kids(mut m, panes)
     a.model = move m
-    a.model.space_lines = a.list_spaces(false)
+    a.model.space_lines = a.list_spaces()
     a.model.agent_lines = a.list_agents()
 }
 
@@ -171,10 +171,9 @@ fn App.remodel(mut a: App) {
 priv struct Group { main: bool = false, linked: bool = false, done: bool = false, mood: Mood = .None }
 
 /// The lines of the workspaces. Worktrees gather under the workspace of their repository, where the first of them is.
-/// `flat` leaves out the lines of the machines and folds nothing.
-fn App.list_spaces(a: App, flat: bool) -> Vec<SpaceLine> {
+fn App.list_spaces(a: App) -> Vec<SpaceLine> {
     let out: Vec<SpaceLine> = []
-    let many = !flat && a.many_machines()
+    let many = a.many_machines()
     for h in 0..a.model.machines.len() {
         let name = a.model.machines[h].name.clone()
         if many {
@@ -200,7 +199,7 @@ fn App.list_spaces(a: App, flat: bool) -> Vec<SpaceLine> {
             if groups[g].done { continue }
             groups[g].done = true
             let key = a.model.groups[g - 1].clone()
-            let folded = !flat && a.side.folded.contains(key)
+            let folded = a.side.folded.contains(key)
             let leads = true
             for k in i..a.model.spaces.len() {
                 let s = a.model.spaces[k]
@@ -270,14 +269,14 @@ fn App.machine_name(a: App, name: str) -> str { if a.model.machines.find_index({
 fn AgentRow.rank(x: AgentRow) -> u64 { std.num.max<u64>(x.mood.rank(), x.kids.rank()) }
 
 @derive(Copy)
-priv struct Place { at: u64, stale: bool, rank: u64, since: u64 }
+priv struct Ranked { at: u64, stale: bool, rank: u64, since: u64 }
 
 /// The agents as the list shows them, as places in `Model.agents`.
 fn App.agent_order(a: App) -> Vec<u64> {
-    let list: Vec<Place> = []
-    for i in 0..a.model.agents.len() { list.push(Place { at: i, stale: a.model.agents[i].stale, rank: a.model.agents[i].rank(), since: a.model.agents[i].since }) }
+    let list: Vec<Ranked> = []
+    for i in 0..a.model.agents.len() { list.push(Ranked { at: i, stale: a.model.agents[i].stale, rank: a.model.agents[i].rank(), since: a.model.agents[i].since }) }
     if a.sort() == Sort.Priority {
-        list.sort_by { (x: Place, y: Place) -> Ordering =>
+        list.sort_by { (x: Ranked, y: Ranked) -> Ordering =>
             if x.stale != y.stale { if x.stale { .Greater } else { .Less } }
             else if x.rank != y.rank { y.rank.cmp(x.rank) }
             else if x.since != y.since { y.since.cmp(x.since) }

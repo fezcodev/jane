@@ -156,6 +156,21 @@ class Bed:
         self.send("PS1='ready> '; clear\r")
         self.see(r"ready>$")
 
+    def newer(self, hc, line, jane=None):
+        """Makes releases for jane to find, and a stand-in for hc that does `line` when it is to update. Returns the
+        environment for both. The stand-in is first in PATH, so that no real hc of this machine is ever asked to update."""
+        notes = "**Faster.** All of it.\n\n- one thing that is long enough to need a second line in a window of this width, so that it breaks\n- another thing"
+        for path, version in (("latest/download", jane), ("core", hc)):
+            os.makedirs(f"{self.root}/releases/{path}", exist_ok=True)
+            with open(f"{self.root}/releases/{path}/latest.json", "w") as f:
+                f.write(json.dumps({"version": version, "generation": 1, "notes": notes}) if version else "not found")
+        os.makedirs(self.root + "/stand-in", exist_ok=True)
+        with open(self.root + "/stand-in/herdr-core", "w") as f:
+            f.write(f'#!/bin/sh\n[ "$1" != --version ] || {{ echo hc 0.1.0; exit; }}\necho "$* $HC_SOCKET" >>"{self.root}/asked"\n{line}\n')
+            os.fchmod(f.fileno(), 0o755)
+        url = f"file://{self.root}/releases"
+        return f"JANE_RELEASES_URL={url}", f"HERDR_RELEASES_URL={url}", f"PATH={self.root}/stand-in:/usr/local/bin:/usr/bin:/bin"
+
     def leave(self):
         if self.app:
             self.app.close()

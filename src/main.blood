@@ -1,55 +1,68 @@
-/// The program: its arguments.
+/// The program: what it does with its arguments.
 namespace jane
 
-const USAGE: str = "usage: jane --socket PATH | --remote TARGET [--session NAME]   [--config FILE]
-       jane --default-config       print the default config
-       jane config check           check the config file
-       jane config reset-keys      remove [keys] from the config (keeps a backup)"
-
 pub fn main() -> u8 {
-    provide { Gh, Hooks, std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks = std.tasks.PoolTasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } { start() }
+    provide { Gh, Hooks, std.sys.Host, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks = std.tasks.PoolTasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } { start() }
 }
 
 fn say(text: str) needs { std.os.Libc } { std.os.write_stderr(std.bytes.of_str("jane: $text\n")) }
 
-priv fn start() -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
-    let home = std.sys.Env.var_non_empty("HOME") ?? "/"
-    let (socket, file, remote, session, other) = ("", "", "", "", "")
-    let args = std.os.args()
-    let i: u64 = 0
-    while i < args.len() {
-        let more = i + 1 < args.len()
-        if args[i] == "--socket" && more { socket = args[i + 1].clone() }
-        else if args[i] == "--config" && more { file = args[i + 1].clone() }
-        else if args[i] == "--remote" && more { remote = args[i + 1].clone() }
-        else if args[i] == "--session" && more { session = args[i + 1].trim().clone() }
-        else if args[i] == "--default-config" { return print_default_config() }
-        else if args[i] == "config" && more && args[i + 1] is "check" | "reset-keys" { other = args[i + 1].clone() }
-        else {
-            say(USAGE)
-            return if args[i] is "-h" | "--help" { 0 } else { 2 }
-        }
-        if args[i] == "--remote" && bad_target(remote) != "" {
-            say(bad_target(remote))
+priv fn start() -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.ProcSys, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
+    let command = match read_command(std.os.args()) {
+        .Ok(c) => c.clone()
+        .Err(why) => {
+            say("$why\n\n${USAGE.trim()}")
             return 2
         }
-        i += 2
     }
-    let first = file == ""
-    if first { file = config_path(home) }
-    if other == "check" { return check_config(file) }
-    if other == "reset-keys" { return reset_keys(file) }
-    if (socket == "") == (remote == "") || (session != "" && remote == "") {
-        say("name the socket of an hc core with --socket PATH, or another machine with --remote TARGET, and there a session with --session NAME")
-        return 2
+    match command {
+        .Help => print(USAGE)
+        .Version => print("${version_line()}\n")
+        .Update { to } => update_jane(to)
+        .DefaultConfig => print(DEFAULT_CONFIG)
+        .CheckConfig { file } => check_config(config_file(file))
+        .ResetKeys { file } => reset_keys(config_file(file))
+        .Open { how } => open_jane(how)
     }
-    if socket != "" && (std.sys.Env.var_non_empty("HC_TERMINAL_SOCKET") ?? "") == socket {
-        say("this terminal belongs to that same hc; it would show itself in itself")
-        return 2
+}
+
+fn print(text: str) -> u8 needs { std.sys.Stdio } { if (try std.sys.Stdio.write_out(std.bytes.of_str(text))) is .Ok(_) { 0 } else { 1 } }
+
+/// The config file, which `--config` may name.
+priv fn config_file(named: str) -> str needs { std.sys.Env } { if named != "" { named.clone() } else { config_path(std.sys.Env.var_non_empty("HOME") ?? "/") } }
+
+priv fn open_jane(how: Opening) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? "/"
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) {
+        say("needs a terminal; `jane --help` says what else it can do")
+        return 1
     }
-    let copied = if first { copy_older(file, home) } else { Result<str, str>.Ok("") }
+    let file = config_file(how.file)
+    let copied = if how.file == "" { copy_older(file, home) } else { Result<str, str>.Ok("") }
     if copied is .Err(why) { say("cannot copy the older config: $why") }
-    let a = App.new(Config.load(file), home)
+    let config = Config.load(file)
+    let remote = how.remote != ""
+    let place = Place { session: "", socket: how.socket.clone() }
+    if how.socket == "" && !remote {
+        match find_place(how.session, home) {
+            .Ok(p) => { place = p.clone() }
+            .Err(why) => {
+                say(why)
+                return 2
+            }
+        }
+    }
+    let inside = std.sys.Env.var_non_empty("HC_TERMINAL_ID") ?? ""
+    if inside != "" && !remote && (std.sys.Env.var_non_empty("HC_TERMINAL_SOCKET") ?? "") == place.socket {
+        say("this is terminal $inside of that same hc, so jane would show itself in itself. Open jane in a window of its own")
+        return 2
+    }
+    if inside != "" && !config.experimental.allow_nested {
+        say("this shell runs in terminal $inside of hc. To open jane here anyway, set allow_nested = true under [experimental] in $file")
+        return 2
+    }
+    let a = App.new(move config, home)
+    a.updates = Updates.open(if remote { remote_update(std.sys.Env.var_non_empty("HC_SSH") ?? "", how.remote, how.session) } else { hc_call(place, home, ["update", "--json"]) })
     a.files.config = file.clone()
     if copied is .Ok(from) && from != "" { a.note("copied $from to $file") }
     a.show_problems()
@@ -58,11 +71,15 @@ priv fn start() -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs, std.sys.Stdio,
     a.telling.folder = folder_of(file)
     a.telling.run_dir = std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
     a.telling.muted = std.sys.Env.var("JANE_DISABLE_SOUND") is .Some(_) || std.sys.Env.var("HERDR_DISABLE_SOUND") is .Some(_)
-    if remote != "" { a.away = Away { remote: true, label: remote.clone(), kept_as: remote_name(remote, session) } }
-    a.files.remember(home, if remote != "" { a.away.kept_as.clone() } else { session_of(socket) })
+    if remote { a.away = Away { remote: true, label: how.remote.clone(), kept_as: remote_name(how.remote, how.session) } }
+    a.files.remember(home, if remote { a.away.kept_as.clone() } else if place.session != "" { place.session.clone() } else { session_of(place.socket) })
     a.remembered()
-    let w = Wire.open(if remote != "" { Target.Remote { name: remote, session } } else { Target.Socket { path: socket } })
+    let w = Wire.open(if remote { Target.Remote { name: how.remote.clone(), session: how.session.clone() } } else { Target.Socket { path: place.socket.clone() } })
     let why = w.dial(false, now())
+    if why != "" && !remote && how.socket == "" {
+        why = start_core(place, home)
+        if why == "" { why = w.dial(false, now()) }
+    }
     let code: u8 = 1
     if why == "" { code = run(mut a, mut w) } else { say(why) }
     w.close()

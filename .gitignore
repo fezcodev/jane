@@ -2,4 +2,5 @@
 /vendor/
 /.blood/
 /out/
+*.core
 __pycache__/

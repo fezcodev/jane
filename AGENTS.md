@@ -18,7 +18,7 @@ Tests start an hc core of their own with `tools/core.sh`, in `/tmp/jane-test-...
 
 ## Commands
 
-`./dev` lists them. Before a pull request: `./dev all`. After a change to how it draws, or to what happens with a key: `./dev bench`, in turns with a build of main (`./dev bench OLD_JANE ./jane`).
+`./dev` lists them. `docs/releasing.md` and `docs/moving-blood.md` are for those two jobs; nobody publishes a release without the owner's word. Before a pull request: `./dev all`. After a change to how it draws, or to what happens with a key: `./dev bench`, in turns with a build of main (`./dev bench OLD_JANE ./jane`).
 
 - `blood check` takes a tenth of a second, and its messages mostly name the fix. Run it after every edit.
 - Blood has no formatter yet. Keep to the style around your change: four spaces, short names, one line where it stays readable.
@@ -37,6 +37,7 @@ One file for each part, all in the namespace `jane`. Put something new into a fi
 | message to the user | a call from `messages.blood`; something that lasts is a variant of `Banner` there |
 | something that is due later | a variant and a line in `timers.blood` |
 | program to run | a variant and a line in `jobs.blood`; never run one in the main loop. `App.start_there` runs it on the machine where hc is |
+| argument | a variant or field and a line in `USAGE` (`cli.blood`), and a line in `start` (`main.blood`) |
 | way to reach an hc | a `Target` in `wire.blood` |
 | request to hc | `App.ask`, and a variant in `Ask` if the answer matters (`talk.blood`) |
 | state | a struct in your file and one line in `App` (`app.blood`) |

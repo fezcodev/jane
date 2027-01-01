@@ -171,6 +171,9 @@ def test_entries_at_the_end_of_the_tab_bar(t):
     same(t.find("hello")[1], t.app.rows - 1)
     t.act("z")
     t.see(r"ZOOM.* \| hello")
+    # The wall takes the place of the panes and of the bar.
+    t.act("a")
+    t.see(r"^.{26}┌ . one / 1")
 
 
 def test_borders(t):
@@ -197,6 +200,14 @@ def test_a_narrow_window_has_a_header_and_a_list(t):
     t.see("close")
     t.send("\x1b[A\r")
     t.see("pi is here")
+    # What a program prints behind the list is there when it closes.
+    t.act("w")
+    t.see("close")
+    agent = next(x["address"] for x in t.terminals() if "pi is here" in t.hc("read", x["address"]))
+    t.call("terminal.keys", terminal=agent, keys=[*"behind", "enter"])
+    t.wait(0.5)
+    t.send("\x1b")
+    t.see("behind")
 
 
 def test_what_no_row_shows_draws_nothing(t):
@@ -226,9 +237,77 @@ def test_without_the_mouse(t):
 
 
 def test_an_empty_layout_says_what_to_do(t):
+    t.config("[ui]\nlogo_motion = false\n")
     c = fill(t, THREE)
     t.start()
     t.see("three")
     c.change(lambda d: d.update({"spaces": []}))
     t.see("new workspace")
     t.gone("three")
+
+
+def test_the_list_opens_in_a_narrow_window_without_workspaces(t):
+    t.config("[ui]\nlogo_motion = false\n")
+    c = fill(t, THREE)
+    t.start(cols=48, rows=30)
+    t.see("plain")
+    t.wait(1)
+    c.change(lambda d: d.update({"spaces": []}))
+    t.gone("plain")
+    t.wait(0.5)
+    t.click(*t.find("switch"))
+    t.see("close")
+    t.click(*t.find(r"\+ new workspace"))
+    t.until("a workspace", lambda: len(c.layout()[0]["spaces"]) == 1)
+
+
+def test_the_colors_around_the_panes_follow_the_terminal(t):
+    t.config('[theme]\nname = "terminal"\nauto_switch = true\nlight_name = "nord"\n[theme.custom]\ngreen = "#010203"\n[theme.custom.light]\ngreen = "#040506"\n[ui]\nlogo_motion = false\n')
+    fill(t, [("shop", [("", [says("idle")])])])
+    t.start()
+    t.see("○ shop")
+    x, y = t.find("○ shop")
+
+    def dot():
+        fg = t.app.cells()[y][x][1].fg
+        return fg.r, fg.g, fg.b
+
+    t.until("the dark color", lambda: dot() == (1, 2, 3))
+    t.wait(0.5)
+    t.send("\x1b[?997;2n")
+    t.until("the light color", lambda: dot() == (4, 5, 6))
+
+
+def test_closing_an_agent_ends_its_helpers_but_not_the_jobs_of_a_shell(t):
+    t.config("[ui]\nconfirm_close = false\n")
+    fill(t, [("one", [("", [says("working")]), ("", [PLAIN]), ("", [PLAIN])])], [(1, "scout", says("working")), (2, "server", PLAIN)])
+    t.start()
+    t.see("pi is here")
+    live = lambda: sorted(x.get("name") or "" for x in t.terminals() if x["state"] == "live")
+    same(live(), ["", "", "", "scout", "server"])
+    t.act("x")
+    t.until("the agent and its helper ended", lambda: live() == ["", "", "server"])
+    t.see("│plain")
+    t.act("x")
+    t.until("the shell ended", lambda: len(live()) == 2)
+    t.wait(0.5)
+    same(live(), ["", "server"])
+
+
+def test_an_agent_that_finishes_behind_the_list_is_not_seen(t):
+    line = "printf '\\033]7501;state=working:app=pi\\033\\\\'; echo ready; read x; printf '\\033]7501;state=idle:app=pi\\033\\\\'; exec cat"
+    c = fill(t, [("one", [("", [line])])])
+    agent = c.layout()[0]["spaces"][0]["tabs"][0]["root"]["children"][0]["content"]["terminal"]
+    label = lambda: t.call("terminal.get", terminal=agent)["labels"].get("herdr.seen")
+    t.start(cols=48, rows=30)
+    t.see("ready")
+    t.wait(0.6)
+    before = label()
+    t.act("w")
+    t.see("close")
+    c.call("terminal.keys", terminal=agent, keys=["enter"])
+    t.see("done")
+    t.wait(0.8)
+    same(label(), before)
+    t.send("\x1b")
+    t.until("it counts as seen", lambda: label() != before)

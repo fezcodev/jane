@@ -39,3 +39,25 @@ def test_branches_on_a_linked_machine_with_a_slow_folder(t):
         rounds = sum("one/below rev-parse" in line for line in f)
     if not 2 <= rounds <= 3:
         raise Failed(f"asked {rounds} times in about 20 seconds")
+
+
+def test_keys_follow_the_order_of_the_list_in_a_narrow_window(t):
+    repository(t.root + "/shop", "main")
+    env = {"PATH": os.environ["PATH"], "HOME": t.root, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@b", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@b"}
+    for args in (["commit", "-q", "--allow-empty", "-m", "one"], ["worktree", "add", "-q", "-b", "fix", t.root + "/shop-fix"]):
+        subprocess.run(["git", "-C", t.root + "/shop", *args], check=True, env=env)
+    os.mkdir(t.root + "/other")
+    spaces(t.client(), [t.root + "/shop", t.root + "/other", t.root + "/shop-fix"])
+    # The sidebar puts the worktree under its repository. The list does not.
+    t.start()
+    t.see("└─ . ")
+    t.start(cols=48, rows=40)
+    t.act("w")
+    t.see("fix · ")
+    t.send("2")
+    t.gone("close")
+    t.see("other")
+    t.act("w")
+    t.send("\x1b[B\r")
+    t.gone("close")
+    t.see("shop-fix")

@@ -14,6 +14,7 @@ enum Overlay {
     Menu { w: Menu }
     Settings { w: Settings }
     Wall { w: Wall }
+    Notice { w: Notice }
 }
 
 /// Opens a window over what is there.
@@ -58,6 +59,7 @@ fn App.overlay_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
         .Menu { w } => a.menu_key(move w, p)
         .Settings { w } => a.settings_key(move w, p)
         .Wall { w } => a.wall_key(move w, p)
+        .Notice { w } => a.notice_key(move w, p)
     }
 }
 
@@ -72,6 +74,7 @@ fn App.overlay_paste(mut a: App, text: str) {
         .Question { w } => a.keep(.Question { w })
         .Menu { w } => a.keep(.Menu { w })
         .Settings { w } => a.keep(.Settings { w })
+        .Notice { w } => a.keep(.Notice { w })
     }
 }
 
@@ -92,6 +95,7 @@ fn App.overlay_mouse(mut a: App, kind: u8, button: u8, x: u16, y: u16) needs { G
         .Menu { w } => a.menu_mouse(move w, m)
         .Settings { w } => a.settings_mouse(move w, m)
         .Wall { w } => a.wall_mouse(move w, m)
+        .Notice { w } => a.notice_mouse(move w, m)
     }
     if moved || kind != terminal.MOUSE_MOVE { a.dirty = true }
 }
@@ -123,6 +127,12 @@ fn App.draw_overlays(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCurs
                 dim(mut g, mut l)
                 cursor = a.draw_help(mut g, mut own)
                 .Help { w: own }
+            }
+            .Notice { w } => {
+                let own = move w
+                dim(mut g, mut l)
+                cursor = a.draw_notice(mut g, mut own)
+                .Notice { w: own }
             }
             .Settings { w } => {
                 let own = move w

@@ -159,7 +159,10 @@ priv fn App.switcher_items(a: App, w: u16) -> Vec<Item> {
         }
     }
     out.push(heading("menu", look))
-    for x in a.menu_rows() { out.push(Item { lines: [[("  ${x.0}", ink(look.overlay1))]], bg: look.panel_bg, click: .Some(.Do { act: x.1 }) }) }
+    for x in a.menu_rows() {
+        if a.update_ready() && x.1 == Act.Detach { out.push(Item { lines: [[("  ", ink(look.overlay1)), ("● ", bold(look.accent)), ("update ready", ink(look.overlay1))]], bg: look.panel_bg, click: .Some(.Notice) }) }
+        out.push(Item { lines: [[("  ${x.0}", ink(look.overlay1))]], bg: look.panel_bg, click: .Some(.Do { act: x.1 }) })
+    }
     out
 }
 

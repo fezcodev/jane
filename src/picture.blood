@@ -86,7 +86,7 @@ struct Pictures {
 
 /// What the pictures depend on besides the rows. Anything else calls `App.pictures_old`.
 @derive(Eq)
-priv struct Seen { space: str = "", tab: str = "", pane: str = "", nav: Option<Nav> = .None, zoomed: u64 = 0, target: str = "", covered: bool = false }
+priv struct Seen { space: str = "", tab: str = "", pane: str = "", nav: Option<Nav> = .None, zoomed: u64 = 0, target: str = "", covered: bool = false, listed: bool = false }
 
 /// Has everything around the panes worked out again before the next frame.
 fn App.pictures_old(mut a: App) { a.pictures.old = true }
@@ -94,7 +94,8 @@ fn App.pictures_old(mut a: App) { a.pictures.old = true }
 /// Works out again what is out of date, before a frame. Something that now looks different asks for one.
 fn App.freshen(mut a: App) {
     if !a.dirty && !a.model.old && !a.pictures.old { return }
-    let now = Seen { space: a.space.clone(), tab: a.tab(), pane: a.pane(), nav: a.pointed(), zoomed: a.zoomed.len(), target: a.target_machine(), covered: a.covered() }
+    a.status_follows()
+    let now = Seen { space: a.space.clone(), tab: a.tab(), pane: a.pane(), nav: a.pointed(), zoomed: a.zoomed.len(), target: a.target_machine(), covered: a.covered(), listed: a.switching() }
     // A folded group still shows its member that is on the screen.
     if a.model.old || (now.space != a.pictures.seen.space && a.side.folded.len() > 0) {
         a.remodel()

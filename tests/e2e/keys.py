@@ -63,8 +63,7 @@ def test_a_theme_and_an_own_color_show(t):
     t.config('[theme]\nname = "nord"\n[theme.custom]\nmauve = "#010203"\n')
     t.ready()
     t.act("?")
-    # A frame can come in two pieces, and this is in the last one.
-    t.see("new workspace")
+    t.see("keybinds")
     x, y = t.find("keybinds")
     title = t.app.cells()[y][x]
     assert (title[1].fg.r, title[1].fg.g, title[1].fg.b) == (0xEC, 0xEF, 0xF4) and title[2] == (0x2E, 0x34, 0x40)

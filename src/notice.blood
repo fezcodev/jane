@@ -1,0 +1,120 @@
+/// The window that says which updates there are, with their notes.
+namespace jane
+
+@derive(Copy, Eq)
+priv enum Voice { Strong, Plain, Quiet, Busy, Failed }
+
+priv struct NoticeLine { text: str, tone: Voice }
+
+struct Notice { scroll: Scroll = Scroll {} }
+
+/// Breaks text at spaces into lines of at most `w` columns. Items of a list stay indented.
+fn wrap(text: str, w: u16) -> Vec<str> {
+    let room = std.num.max<u16>(w, 4)
+    let out: Vec<str> = []
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if line == "" {
+            if out.len() > 0 && out[out.len() - 1] != "" { out.push("") }
+            continue
+        }
+        let item = line.starts_with("- ") || line.starts_with("* ")
+        let (now, next) = if item { ("- ", "  ") } else { ("", "") }
+        let empty = true
+        for word in (if item { line[2..line.len()].clone() } else { line.clone() }).split(" ") {
+            if word == "" { continue }
+            if !empty && width_of(now) + 1 + width_of(word) > room {
+                out.push(now)
+                now = next.clone()
+                empty = true
+            }
+            if !empty { now.push(" ") }
+            // A word longer than a line goes on in the next one.
+            for c in word.chars() {
+                let one = ""
+                one.push_scalar(scalar(c))
+                if width_of(now) + width_of(one) > room {
+                    out.push(now)
+                    now = next.clone()
+                }
+                now.push(one)
+            }
+            empty = false
+        }
+        out.push(now)
+    }
+    while out.len() > 0 && out[out.len() - 1] == "" { let _ = out.pop() ?? "" }
+    out
+}
+
+priv fn add(mut to: Vec<NoticeLine>, text: str, w: u16, tone: Voice) { for l in wrap(text, w) { to.push(NoticeLine { text: l.clone(), tone }) } }
+
+priv fn App.notice_lines(a: App, w: u16) -> Vec<NoticeLine> {
+    let out: Vec<NoticeLine> = []
+    if a.updates.jane is .Some(u) {
+        out.push(NoticeLine { text: "jane  ${u.have} → ${u.latest}", tone: .Strong })
+        add(mut out, "Leave with ${a.config.keys.prefix.label()} ${a.config.keys_of(.Detach)}, run `jane update`, and open jane again. Your terminals go on.", w, .Plain)
+        add(mut out, u.notes, w, .Quiet)
+    }
+    if a.updates.hc is .Some(u) {
+        if out.len() > 0 { out.push(NoticeLine { text: "", tone: .Plain }) }
+        out.push(NoticeLine { text: "hc${if a.away.remote { " on ${a.away.label}" } else { "" }}  ${u.have} → ${u.latest}", tone: .Strong })
+        if a.updates.busy { add(mut out, "Updating hc. Your terminals go on.", w, .Busy) }
+        else if a.updates.why != "" { add(mut out, "That failed: ${a.updates.why}", w, .Failed) }
+        else { add(mut out, "Your terminals go on meanwhile.", w, .Plain) }
+        add(mut out, u.notes, w, .Quiet)
+    }
+    out
+}
+
+fn App.notice_key(mut a: App, move w: Notice, p: Press) {
+    let c = p.code
+    if c == 'q' || c == terminal.KEY_ENTER || c == terminal.KEY_ESCAPE { return }
+    // ctrl+u scrolls elsewhere, and this one cannot be taken back.
+    if c == 'u' && (p.mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)) == 0 { a.update_hc() }
+    else if c == 'j' || c == terminal.KEY_DOWN { w.scroll.step(1) }
+    else if c == 'k' || c == terminal.KEY_UP { w.scroll.step(-1) }
+    else if c == terminal.KEY_PAGE_DOWN { w.scroll.step(8) }
+    else if c == terminal.KEY_PAGE_UP { w.scroll.step(-8) }
+    else if c == 'g' || c == terminal.KEY_HOME { w.scroll.first = 0 }
+    else if c == 'G' || c == terminal.KEY_END { w.scroll.first = w.scroll.most }
+    a.keep(.Notice { w })
+}
+
+fn App.notice_mouse(mut a: App, move w: Notice, m: Poke) -> bool {
+    if !w.scroll.mouse(m, 3) && m.pressed() && m.on is .UpdateHc { a.update_hc() }
+    a.keep_quiet(.Notice { w })
+    false
+}
+
+priv const WIDTH: u16 = 74
+priv const HEIGHT: u16 = 22
+
+fn App.draw_notice(mut a: App, mut g: terminal.Grid, mut w: Notice) -> HostCursor {
+    let look = a.config.theme
+    // One column is for the scrollbar.
+    let lines = a.notice_lines(less(popup(a.cols, a.rows, WIDTH, HEIGHT).w, 5))
+    let inner = a.draw_window(mut g, WIDTH, std.num.min<u64>(lines.len() + 6, HEIGHT.to_u64()).to_u16(), "● update ready")
+    // A small window gives its rows to the text first.
+    let (top, below): (u16, u16) = if inner.h >= 7 { (2, 2) } else if inner.h >= 4 { (1, 1) } else { (1, 0) }
+    let body = Box4 { y: inner.y + top, h: less(inner.h, top + below), ..inner }
+    w.scroll.fit(lines.len(), body.h.to_u64())
+    let room = w.scroll.draw(mut g, body, look)
+    for i in 0..room.h {
+        let n = w.scroll.first + i.to_u64()
+        if n >= lines.len() { break }
+        let line = lines[n].clone()
+        let style = match line.tone { .Strong => bold(look.text), .Plain => ink(look.text), .Quiet => ink(look.overlay1), .Busy => ink(look.yellow), .Failed => ink(look.red) }
+        let _ = put(mut g, room.x + 1, room.y + i, less(room.w, 1), line.text, on(style, look.panel_bg))
+    }
+    if below == 0 { return HostCursor {} }
+    let foot = inner.bottom() - 1
+    if w.scroll.most > 0 { let _ = put(mut g, inner.x + 1, foot, less(inner.w, 2), "↑/↓ scroll", on(ink(look.overlay0), look.panel_bg)) }
+    if a.updates.hc is .Some(_) && !a.updates.busy {
+        let label = if a.updates.why == "" { " u update hc " } else { " u try again " }
+        put_right(mut g, inner, foot, label, look.badge(look.accent))
+        let wide = std.num.min<u16>(width_of(label), inner.w)
+        a.hit(Box4 { x: inner.right() - wide, y: foot, w: wide, h: 1 }, .UpdateHc)
+    }
+    HostCursor {}
+}
