@@ -1,0 +1,37 @@
+name: review
+
+# Two models review each pull request side by side, then a third pass checks what they found.
+# The models are the defaults of the action. What blocks in jane: .github/pi/review.md, read from the base branch.
+#
+# This is the only workflow that holds a secret. So: `pull_request` and never `pull_request_target`, no pull requests
+# from forks or bots, and GitHub's own runners only. The gateway's address is a secret too, because logs here are public.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions: {}
+
+jobs:
+  review:
+    # `edited` counts only when the pull request moved to another base branch.
+    if: >-
+      (github.event.action != 'edited' || github.event.changes.base != null) &&
+      github.event.pull_request.user.type != 'Bot' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: write
+    concurrency:
+      group: pi-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: fezcodev/pi-action/pr-review-fusion@7b94da06e8823c68a8c04c103d7fc431118fe3ca # v1.7.0
+        with:
+          cliproxyapi-api-key: ${{ secrets.CLIPROXYAPI_API_KEY }}
+          cliproxyapi-base-url: ${{ secrets.CLIPROXYAPI_BASE_URL }}
