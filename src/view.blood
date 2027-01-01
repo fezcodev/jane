@@ -21,6 +21,7 @@ fn App.laid_out(mut a: App) needs { Gh } {
         }
         a.drop_load(i)
         a.panes[i].vt.free()
+        a.panes[i].next.free()
         let _ = a.panes.try_remove(i)
         if a.picked.address == address {
             a.picked = Picked {}
@@ -151,6 +152,7 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
         if a.panes[i].shown && a.panes[i].vt.is_open() && (a.panes[i].vt.cols != cols || a.panes[i].vt.rows != rows) {
             a.panes[i].vt.resize(cols, rows, a.cell_w, a.cell_h)
             a.panes[i].load.resize(cols, rows, a.cell_w, a.cell_h)
+            a.panes[i].next.resize(cols, rows, a.cell_w, a.cell_h)
         }
         // An empty screen until hc has the terminal, so that keys have a form from the start.
         if is_pending(a.panes[i].address) && !a.panes[i].vt.is_open() { a.panes[i].vt.become(Vt.open(std.num.max<u16>(cols, 2), std.num.max<u16>(rows, 1))) }
