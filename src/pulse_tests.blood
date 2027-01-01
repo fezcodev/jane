@@ -62,12 +62,12 @@ test "when a second line may take over" {
     p.probed = 11 * S
     // Dialed 250 ms after the probe, in the usual time.
     let began = 11 * S + 250 * MS
-    assert leave_at(p, began, began + 200 * MS, 200 * MS, false, false) == 10 * S + 2400 * MS
+    assert leave_at(p, Second { began, ready: began + 200 * MS, usual: 200 * MS }) == 10 * S + 2400 * MS
     // It took long itself, so the break may end: both get the longer time.
-    assert leave_at(p, began, began + 1200 * MS, 200 * MS, false, false) == 15 * S
-    assert leave_at(p, began, began + 200 * MS, 200 * MS, false, true) == 15 * S
+    assert leave_at(p, Second { began, ready: began + 1200 * MS, usual: 200 * MS }) == 15 * S
+    assert leave_at(p, Second { began, ready: began + 200 * MS, usual: 200 * MS, again: true }) == 15 * S
     // The machine woke up, and only one last answer may still come.
-    assert leave_at(p, began, began + 200 * MS, 200 * MS, true, false) == began + 250 * MS
+    assert leave_at(p, Second { began, ready: began + 200 * MS, usual: 200 * MS, woke: true }) == began + 250 * MS
     p.trip = 300 * MS
-    assert leave_at(p, 13 * S, 14 * S, S, false, false) == 14 * S + 300 * MS
+    assert leave_at(p, Second { began: 13 * S, ready: 14 * S, usual: S }) == 14 * S + 300 * MS
 }

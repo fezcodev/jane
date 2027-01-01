@@ -130,7 +130,7 @@ fn Wire.close(move w: Wire) needs { std.os.Libc } {
 priv fn Wire.drop_line(mut w: Wire, i: u64, at: u64) needs { std.os.Libc } {
     w.ready.forget(w.lines[i].raw())
     w.ready.forget(w.lines[i].raw_errors())
-    if w.lines[i].packed && at > 0 { w.habit.learn(w.lines[i].stage, w.lines[i].began, at) }
+    if w.lines[i].how.packed && at > 0 { w.habit.learn(w.lines[i].stage, w.lines[i].began, at) }
     let got = try w.lines.remove(i)
     if move got is .Ok(l) {
         let pid = l.close()
@@ -148,15 +148,15 @@ fn Wire.dial(mut w: Wire, asks: bool, at: u64) -> str needs { std.os.Libc } {
     w.retry_at = 0
     w.dialing = at
     w.wants_terminal = false
-    let why = w.start_line(.First, w.packs && !w.habit.avoids(at), asks, at)
+    let why = w.start_line(.First, Start { packed: w.packs && !w.habit.avoids(at), asks }, at)
     if why != "" { w.dialing = 0 }
     why
 }
 
-priv fn Wire.start_line(mut w: Wire, role: Role, packed: bool, asks: bool, at: u64) -> str needs { std.os.Libc } {
+priv fn Wire.start_line(mut w: Wire, role: Role, how: Start, at: u64) -> str needs { std.os.Libc } {
     let made = match w.to {
         .Socket { path } => Line.local(path, at)
-        .Remote { name, session } => Line.remote(ssh_command(w.ssh, name, remote_command(session, packed), asks), packed, asks, at)
+        .Remote { name, session } => Line.remote(ssh_command(w.ssh, name, remote_command(session, how.packed), how.asks), how, at)
     }
     match move made {
         .Err(why) => why
@@ -259,9 +259,9 @@ priv fn Wire.watch_dial(mut w: Wire, mut a: App, at: u64) needs { Gh, Hooks, std
         }
         // Perl started and no word came from hc: that says nothing about the line.
         if w.lines[i].stage is .Handed | .Packing {
-            let asks = w.lines[i].asks
+            let asks = w.lines[i].how.asks
             w.drop_line(i, at)
-            if w.at(.Beside) is .None { let _ = w.start_line(.Beside, false, asks, at) }
+            if w.at(.Beside) is .None { let _ = w.start_line(.Beside, Start { asks }, at) }
             continue
         }
         let (kind, why) = w.why(i)
@@ -275,11 +275,11 @@ priv fn Wire.watch_dial(mut w: Wire, mut a: App, at: u64) needs { Gh, Hooks, std
         w.failed(mut a, .Line, "cannot start a connection", at)
         return
     }
-    if first is .Some(i) && !w.lines[i].asks && w.at(.Beside) is .None {
+    if first is .Some(i) && !w.lines[i].how.asks && w.at(.Beside) is .None {
         let late = w.lines[i].stage_at + (if w.lines[i].stage == Stage.Handed { PERL_STARTS } else { HC_ANSWERS })
-        if w.lines[i].stage is .Handed | .Packing { if at >= late { let _ = w.start_line(.Beside, false, false, at) } else { w.soon(late) } }
+        if w.lines[i].stage is .Handed | .Packing { if at >= late { let _ = w.start_line(.Beside, Start {}, at) } else { w.soon(late) } }
     }
-    let asks = first is .Some(f) && w.lines[f].asks
+    let asks = first is .Some(f) && w.lines[f].how.asks
     if asks { return }
     if at >= w.dialing + w.limit() {
         w.drop_dial(at)
@@ -465,15 +465,21 @@ priv fn Wire.watch_spare(mut w: Wire, mut a: App, at: u64) needs { Gh, Hooks, st
         w.second = false
         return
     }
-    let until = leave_at(a.pulse, began, w.spare_at, w.took, w.second_woke, w.second_again)
+    let until = leave_at(a.pulse, Second { began, ready: w.spare_at, usual: w.took, woke: w.second_woke, again: w.second_again })
     if at < until { w.soon(until); return }
     w.lose(mut a, false, at)
     w.take_spare(mut a, began, at)
 }
 
-/// Until when the first line may still answer, after a second one was dialed at `began` and worked at `ready`.
-fn leave_at(p: Pulse, began: u64, ready: u64, usual: u64, woke: bool, again: bool) -> u64 {
-    let keep = if again || ready > began + usual + HELD_UP { SHORT_BREAK } else if woke { 0 } else { LEAVE_AFTER }
+/// A second line that works: when its dial began and ended, how long the quickest one took, and whether it was dialed
+/// after the machine woke, or after one that failed.
+@derive(Copy)
+struct Second { began: u64, ready: u64, usual: u64, woke: bool = false, again: bool = false }
+
+/// Until when the first line may still answer.
+fn leave_at(p: Pulse, s: Second) -> u64 {
+    let (ready, woke) = (s.ready, s.woke)
+    let keep = if s.again || ready > s.began + s.usual + HELD_UP { SHORT_BREAK } else if woke { 0 } else { LEAVE_AFTER }
     // Since the input, or since hc was asked when that was longer ago. After a wake only input counts.
     let since = if woke { if p.asked > 0 { p.asked } else { ready - std.num.min<u64>(keep, ready) } } else if p.asked > 0 { std.num.min<u64>(p.asked, p.probed) } else { p.probed }
     std.num.max<u64>(since + keep, ready + std.num.max<u64>(LAST_CHANCE, p.trip))

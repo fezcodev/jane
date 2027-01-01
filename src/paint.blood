@@ -132,9 +132,7 @@ fn Vt.scroll_as(v: Vt, old: Vt) needs { Gh } {
     if seen.len() > 0 {
         let at = std.num.min<u64>(highest + seen.len(), rows.len())
         while at >= seen.len() {
-            let same = true
-            for i in 0..seen.len() { if rows[at - seen.len() + i] != seen[i] { same = false; break } }
-            if same {
+            if rows[at - seen.len()..at] == seen {
                 v.to_row(at - seen.len())
                 return
             }

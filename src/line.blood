@@ -11,20 +11,26 @@ priv const MAX_ERRORS: u64 = 8192
 @derive(Copy, Eq)
 enum Role { Now, First, Beside, Spare }
 
+/// How an ssh starts.
+@derive(Copy)
+struct Start {
+    /// Whether the far side packs what it sends.
+    packed: bool = false
+    /// Whether ssh may ask in the terminal. What it says then goes there too.
+    asks: bool = false
+}
+
 linear struct Line {
     role: Role = .First
     priv io: std.os.Fd
     priv errors: Option<std.os.Fd> = .None
     /// The ssh, until it is waited for. 0 for none.
     priv pid: i32 = 0
-    /// Whether ssh may ask in the terminal. What it says then goes there too.
-    asks: bool = false
+    how: Start = Start {}
     began: u64
     stage: Stage = .Dialing
     /// Since when it is at this stage.
     stage_at: u64
-    /// Whether it asked the far side to pack what it sends.
-    packed: bool = false
     priv unpack: Unpack
     priv unpacks: bool = false
     /// The start of the talk, until it is sent.
@@ -57,14 +63,13 @@ fn Line.local(path: str, at: u64) -> Result<Line, str> needs { std.os.Libc } {
     .Err("cannot connect to $path")
 }
 
-fn Line.remote(argv: Vec<str>, packed: bool, asks: bool, at: u64) -> Result<Line, str> needs { std.os.Libc } {
+fn Line.remote(argv: Vec<str>, how: Start, at: u64) -> Result<Line, str> needs { std.os.Libc } {
     match move spawn(argv) {
         .Err(why) => .Err(why)
         .Ok(c) => {
             let Child { pid, io, errors } = move c
             let l = Line.on(move io, .Some(move errors), pid, at)
-            l.packed = packed
-            l.asks = asks
+            l.how = how
             .Ok(move l)
         }
     }
@@ -154,7 +159,7 @@ fn Line.greet(mut l: Line, at: u64) -> bool {
         }
         let text = std.text.from_utf8_lossy(all[0..end]).trim()
         l.inbox.consume(end + 1)
-        if l.packed && l.stage == Stage.Dialing && text == HANDED { l.reached(.Handed, at) }
+        if l.how.packed && l.stage == Stage.Dialing && text == HANDED { l.reached(.Handed, at) }
         else if l.stage == Stage.Handed && text == PACKED {
             l.reached(.Packing, at)
             l.unpack.packed.push_bytes(l.inbox.view_of())
@@ -184,7 +189,7 @@ priv fn Line.hear_errors(mut l: Line) needs { std.os.Libc } {
         if n == 0 { return }
         let room = less64(MAX_ERRORS, l.said.len())
         l.said.push_bytes(buf[0..std.num.min<u64>(n, room)])
-        if !l.asks || l.stage == Stage.Open { continue }
+        if !l.how.asks || l.stage == Stage.Open { continue }
         let lines = std.text.from_utf8_lossy(buf[0..n]).split("\n")
         for i in 0..lines.len() { if !lines[i].starts_with(BRIDGE) { std.os.write_stderr(std.bytes.of_str("${lines[i]}${if i + 1 < lines.len() { "\n" } else { "" }}")) } }
     }

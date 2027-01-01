@@ -77,6 +77,7 @@ enum Stage {
 }
 
 /// Whether compression works with this remote.
+@derive(Copy)
 struct Habit { priv broken: u64 = 0, priv last: u64 = 0 }
 
 /// Whether the next line should do without.
