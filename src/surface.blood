@@ -76,7 +76,9 @@ priv fn App.draw_content(mut a: App, mut g: terminal.Grid, mut l: Lanes, x: Tile
     if x.gutter { draw_scrollbar(mut g, look, Box4 { x: x.content.right(), y: x.content.y, w: 1, h: x.content.h }, bar, here) }
     if a.mode == Mode.Copy && a.picked.address == x.term {
         if a.picked.y >= bar.offset && a.picked.y < bar.offset + x.content.h.to_u64() {
-            recolor(mut g, x.content.x + a.picked.x, x.content.y + (a.picked.y - bar.offset).to_u16(), look.badge(look.accent))
+            // Not the host's cursor, but the mode bar keeps out of its way.
+            a.cursor = HostCursor { x: x.content.x + a.picked.x, y: x.content.y + (a.picked.y - bar.offset).to_u16() }
+            recolor(mut g, a.cursor.x, a.cursor.y, look.badge(look.accent))
         }
     } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() && !a.drops(i) {
         a.cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }

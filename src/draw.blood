@@ -24,7 +24,7 @@ fn App.draw_bar(mut a: App, mut g: terminal.Grid) {
     if a.mode == Mode.Terminal && error == "" { return }
     let s = a.regions.surface
     if s.h == 0 { return }
-    let bar = Box4 { x: s.x, y: s.bottom() - 1, w: s.w, h: 1 }
+    let bar = Box4 { x: s.x, y: if a.mode == Mode.Copy && a.cursor.y == s.bottom() - 1 { s.y } else { s.bottom() - 1 }, w: s.w, h: 1 }
     fill(mut g, bar, terminal.Color.Default)
     if error != "" {
         let x = put(mut g, bar.x, bar.y, bar.w, " ERROR ", look.badge(look.accent))

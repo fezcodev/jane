@@ -100,6 +100,18 @@ def test_search_in_copy_mode(t):
     t.gone(r" COPY ")
 
 
+def test_a_match_in_the_last_row_shows(t):
+    t.ready()
+    t.send("seq 100\r")
+    t.see(r"^.{26}100")
+    t.send("lastword")
+    t.see(r"^.{26}ready> lastword")
+    t.act("[")
+    t.send("/lastword\r")
+    t.see(r"lastword \(1\)")
+    t.see(r"^.{26}ready> lastword")
+
+
 def test_copy_mode(t):
     t.ready()
     t.send("echo copy this\r")
