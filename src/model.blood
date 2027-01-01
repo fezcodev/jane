@@ -1,0 +1,175 @@
+/// What the sidebar, the tab bar and the switcher show, as rows, worked out once after a change.
+///
+/// Drawing and keys only read the rows, so that they cost the same with four agents and with a hundred. What changes
+/// them calls `App.rows_old`: the rows are worked out again before the next frame, and there is a frame only when one of
+/// them looks different. What is shown and focused is not in the rows, so that going somewhere else leaves them as they are.
+namespace jane
+
+/// What git says about a workspace's folder. Everything is empty outside of a checkout.
+struct Git { branch: str = "", ahead: u64 = 0, behind: u64 = 0, top: str = "", common: str = "", linked: bool = false }
+
+@derive(Copy, Eq)
+enum MachineStatus { Online, Connecting, Reconnecting, Attention, Disabled }
+
+/// A machine. The one that hc runs on has an empty name.
+struct MachineRow {
+    name: str = ""
+    label: str = ""
+    status: MachineStatus = .Online
+    /// It wants a login.
+    auth: bool = false
+    why: str = ""
+    target: str = ""
+    via: bool = false
+    temporary: bool = false
+    hidden: bool = false
+    version: str = ""
+    update: bool = false
+}
+
+struct SpaceRow {
+    id: str
+    machine: str
+    name: str
+    /// Whether somebody gave it that name.
+    custom: bool
+    mood: Mood
+    branch: str
+    ahead: u64
+    behind: u64
+    /// Worktrees of one repository share a number. 0 is no group.
+    group: u64
+    linked: bool
+    /// Its machine is away.
+    stale: bool
+}
+
+struct AgentRow {
+    pane: str
+    term: str
+    space: str
+    machine: str
+    workspace: str
+    /// Empty when the workspace has only this tab, and it has no name.
+    tab: str
+    title: str
+    agent: str
+    mood: Mood
+    /// The most urgent one among its children.
+    kids: Mood
+    since: u64
+    stale: bool
+    /// Its children in `Model.kids`: the first, and how many.
+    first_kid: u64
+    kid_count: u64
+}
+
+/// A terminal without a pane that an agent started, under the pane that it came from.
+struct KidRow { address: str, root: str, lead: str, name: str, title: str, mood: Mood }
+
+struct TabRow { id: str, label: str, custom: bool }
+
+struct Model {
+    old: bool = true
+    machines: Vec<MachineRow> = []
+    spaces: Vec<SpaceRow> = []
+    /// The names of the groups, as `SpaceRow.group` counts them, from 1.
+    groups: Vec<str> = []
+    /// In the order of the layout.
+    agents: Vec<AgentRow> = []
+    kids: Vec<KidRow> = []
+    /// Where each terminal is in `App.terms`.
+    at: Map<str, u64> = Map.new()
+}
+
+fn App.rows_old(mut a: App) { a.model.old = true }
+
+/// What is known about the folder of the workspace at `i`.
+fn App.git_of(a: App, i: u64) -> Git { Git { branch: a.branch(i) } }
+
+/// The machines to show, the one that hc runs on first. Empty when there is no other.
+fn App.machine_rows(_a: App) -> Vec<MachineRow> { [] }
+
+fn App.remodel(mut a: App) {
+    a.model.old = false
+    let m = Model { old: false, machines: a.machine_rows() }
+    for i in 0..a.terms.len() { m.at.insert(a.terms[i].address.clone(), i) }
+    let panes: Vec<(str, str)> = []
+    for i in 0..a.slot.doc.spaces.len() {
+        let g = a.git_of(i)
+        let machine = ""
+        let group: u64 = 0
+        if g.common != "" {
+            let key = if machine == "" { g.common.clone() } else { "$machine:${g.common}" }
+            if m.groups.find_index({ x => x == key }) is .Some(at) { group = at + 1 } else {
+                m.groups.push(key)
+                group = m.groups.len()
+            }
+        }
+        let stale = m.machines.any({ x => x.name == machine && x.status != MachineStatus.Online && machine != "" })
+        let named = a.slot.doc.spaces[i].name != ""
+        let name = if !named && g.top != "" { a.folder_name(g.top) } else { a.space_name(i) }
+        let id = a.slot.doc.spaces[i].id.clone()
+        let best = Mood.None
+        let tabs = a.slot.doc.spaces[i].tabs.len()
+        for j in 0..tabs {
+            let before = panes.len()
+            a.slot.doc.spaces[i].tabs[j].root.panes(mut panes)
+            let lone = tabs == 1 && a.slot.doc.spaces[i].tabs[j].name == ""
+            for p in before..panes.len() {
+                let .Some(k) = m.at.get_cloned(panes[p].1) else { continue }
+                let mood = a.terms[k].mood()
+                if mood.rank() > best.rank() { best = mood }
+                if mood == Mood.None { continue }
+                m.agents.push(AgentRow {
+                    pane: panes[p].0.clone(), term: panes[p].1.clone(), space: id.clone(), machine: machine.clone(), workspace: name.clone()
+                    tab: if lone { "" } else { a.tab_name(i, j) }, title: "", agent: a.terms[k].agent(), mood, kids: .None
+                    since: a.terms[k].status_ms, stale, first_kid: 0, kid_count: 0
+                })
+                // What the agent says it does, or else the name of its pane.
+                let last = m.agents.len() - 1
+                m.agents[last].title = if a.terms[k].doing != "" { a.terms[k].doing.clone() } else if a.slot.doc.spaces[i].tabs[j].root.find(panes[p].0) is .Some(n) { n.title.clone() } else { "" }
+            }
+        }
+        m.spaces.push(SpaceRow { id, machine, name, custom: named, mood: best, branch: g.branch.clone(), ahead: g.ahead, behind: g.behind, group, linked: g.linked, stale })
+    }
+    a.add_kids(mut m, panes)
+    a.model = move m
+}
+
+/// The tabs of the shown workspace.
+fn App.tab_rows(a: App) -> Vec<TabRow> {
+    let out: Vec<TabRow> = []
+    if a.space == "" || a.space_at >= a.slot.doc.spaces.len() { return out }
+    for j in 0..a.slot.doc.spaces[a.space_at].tabs.len() {
+        let t = a.slot.doc.spaces[a.space_at].tabs[j]
+        let label = a.tab_name(a.space_at, j)
+        if a.zoomed.len() > 0 && a.zoomed.contains(a.focus.get_cloned(t.id) ?? "") { label.push(" Z") }
+        out.push(TabRow { id: t.id.clone(), label, custom: t.name != "" })
+    }
+    out
+}
+
+/// Whether the sidebar has a row for each machine: there is another one, or hc is away.
+fn App.many_machines(a: App) -> bool { a.model.machines.any({ m => m.name != "" }) }
+
+/// How urgent an agent is, with its children.
+fn AgentRow.rank(x: AgentRow) -> u64 { std.num.max<u64>(x.mood.rank(), x.kids.rank()) }
+
+@derive(Copy)
+priv struct Place { at: u64, stale: bool, rank: u64, since: u64 }
+
+/// The agents as the list shows them, as places in `Model.agents`.
+fn App.agent_order(a: App) -> Vec<u64> {
+    let list: Vec<Place> = []
+    for i in 0..a.model.agents.len() { list.push(Place { at: i, stale: a.model.agents[i].stale, rank: a.model.agents[i].rank(), since: a.model.agents[i].since }) }
+    if a.sort() == Sort.Priority {
+        list.sort_by { (x: Place, y: Place) -> Ordering =>
+            if x.stale != y.stale { if x.stale { .Greater } else { .Less } }
+            else if x.rank != y.rank { y.rank.cmp(x.rank) }
+            else if x.since != y.since { y.since.cmp(x.since) }
+            else { x.at.cmp(y.at) }
+        }
+    }
+    list.map { p => p.at }
+}

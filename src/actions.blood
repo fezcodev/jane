@@ -67,7 +67,8 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .ResizeMode => { a.mode = .Resize }
         .OpenCard => a.open_card()
         .Sidebar => {
-            a.collapsed = !a.collapsed
+            a.side.collapsed = .Some(!a.collapsed())
+            a.save_side()
             a.stale = true
         }
     }

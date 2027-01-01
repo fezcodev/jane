@@ -58,6 +58,7 @@ fn App.laid_out(mut a: App) needs { Gh } {
         a.panes.push(move p)
     }
     a.fix_view()
+    a.rows_old()
     a.stale = true
     a.dirty = true
 }
@@ -130,7 +131,7 @@ fn App.show_space(mut a: App, id: str) {
     a.dirty = true
 }
 
-fn App.sidebar_width(a: App) -> u16 { if a.collapsed { COMPACT } else if a.cols <= 64 { 0 } else { a.config.sidebar } }
+fn App.sidebar_width(a: App) -> u16 { if a.collapsed() { COMPACT } else if a.cols <= 64 { 0 } else { if a.side.width > 0 { a.config.chrome.fit_width(a.side.width) } else { a.config.chrome.fit_width(a.config.chrome.sidebar_width) } } }
 
 /// Works out where everything goes, tells hc the new sizes, and attaches what is not attached yet.
 fn App.relayout(mut a: App) needs { Gh, Hooks } {

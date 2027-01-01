@@ -54,7 +54,7 @@ sidebar_width = 30
     assert c.keys_of(.NewTab) == "t / ctrl+alt+t"
     assert c.theme.accent == terminal.rgb(255, 128, 0)
     assert c.theme.red == terminal.ansi(9)
-    assert c.sidebar == 30
+    assert c.chrome.sidebar_width == 30
 }
 
 test "what makes no sense is told, and the rest still counts" {

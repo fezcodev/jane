@@ -51,6 +51,7 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
     while !a.quit {
         a.sync()
         if a.stale { a.relayout() }
+        if a.model.old { a.remodel() }
         let held = a.held_until()
         if a.dirty && held == 0 && now() >= shown.at + FRAME_NS && !show(mut a, mut h, mut u, mut shown) { break }
         if !a.dirty || held > 0 { a.pay() }

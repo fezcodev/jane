@@ -38,5 +38,6 @@ fn App.got_branch(mut a: App, folder: str, d: Done) {
     let name = if d.ok { d.out.trim().clone() } else { "" }
     if name == old.name { return }
     a.branches.insert(folder.clone(), Branch { name, asked_ns: old.asked_ns })
+    a.rows_old()
     a.dirty = true
 }

@@ -63,6 +63,7 @@ fn App.tell_seen(mut a: App) {
     if !a.terms[i].has_status || !a.terms[i].is_live() || seen > turn || (a.seen.get_cloned(address) ?? 0) == turn + 1 { return }
     a.seen.insert(address.clone(), turn + 1)
     a.terms[i].seen = turn + 1
+    a.rows_old()
     a.dirty = true
     a.ask("terminal.label", "{\"terminal\":${quote(address)},\"labels\":{\"herdr.seen\":\"$turn\"}}", .Quiet)
 }

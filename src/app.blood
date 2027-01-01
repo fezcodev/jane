@@ -62,6 +62,9 @@ struct App {
     places: Map<str, str> = Map.new()
     seen: Map<str, u64> = Map.new()
 
+    // model.blood
+    model: Model = Model {}
+
     // git.blood
     branches: Map<str, Branch> = Map.new()
 
@@ -77,7 +80,7 @@ struct App {
     last_pane: str = ""
     zoomed: Vec<str> = []
     host_focused: bool = true
-    collapsed: bool = false
+    side: SideState = SideState {}
     regions: Regions = Regions {}
     tiles: Tiles = Tiles {}
 

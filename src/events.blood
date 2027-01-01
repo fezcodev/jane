@@ -10,6 +10,7 @@ fn App.snapshot(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
         for i in 0..items.len() { a.terms.push(Term.read(items[i])) }
     }
     a.terms_ready = true
+    a.rows_old()
     // What happened while nobody listened is news too. An agent that counted a turn has worked meanwhile.
     for term in a.terms.map({ t => (t.address.clone(), t.turn) }) {
         if before.get_cloned(term.0) is .Some(was) { a.agent_changed(term.0, if term.1 > was.1 { .Working } else { was.0 }) }
@@ -78,6 +79,7 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
             a.agent_changed(address, mood)
         }
     }
+    a.rows_old()
     a.dirty = true
 }
 
