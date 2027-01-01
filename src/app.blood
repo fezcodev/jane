@@ -113,6 +113,8 @@ struct App {
     wall_columns: u64 = 1
 
     // surface.blood
+    /// The host terminal has left and right margins, so it can scroll one pane.
+    margins: bool = false
     /// The cursor of the focused pane, as it was last drawn.
     cursor: HostCursor = HostCursor {}
 

@@ -11,7 +11,7 @@ const EMPTY_NS: u64 = 1_000_000
 enum Draw { Nothing, Text, Whole }
 
 /// What the host terminal shows now.
-priv struct Shown { rev: u64 = 0, next: u64 = 0, shape: terminal.CursorShape = .Default, lanes: Lanes = Lanes {} }
+priv struct Shown { rev: u64 = 0, next: u64 = 0, shape: terminal.CursorShape = .Default, lanes: Lanes = Lanes {}, moves: Moves = Moves {} }
 
 /// Runs until the user leaves. Returns the exit code.
 fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
@@ -55,6 +55,7 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
     let keys: [u8; 65536] = [0; 65536]
     let shown = Shown {}
     let sink = Sink.new()
+    a.host_out.push_str("\x1b[?$MODE_MARGINS$$p")
     defer sink.finish(mut h)
     while !a.quit {
         a.sync()
@@ -126,11 +127,12 @@ priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Sh
             let _ = h.set_cursor_shape(c.shape)
         }
     }
+    let moved = a.move_text(mut u.grid, mut u.enc, mut s.moves)
     let n = u.present(s.rev)
     // This writes the modes that the host turned out to have. The cells take the way that does not wait.
     if !h.show(mut u, 0) { return false }
     if n > u.out.len() { a.dirty = true } else {
-        sink.add_frame(u.out.view_of()[0..n], a.frame_out.view_of(), u.enc.sync)
+        sink.add_frame(moved, u.out.view_of()[0..n], a.frame_out.view_of(), u.enc.sync)
     }
     a.frame_out.clear()
     s.next = now() + if n > 0 { FRAME_NS } else { EMPTY_NS }

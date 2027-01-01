@@ -18,19 +18,19 @@ fn Sink.is_empty(s: Sink) -> bool { s.rest.len() == 0 }
 
 fn Sink.add(mut s: Sink, data: [u8]) { s.rest.push_bytes(data) }
 
-/// Adds a frame: its cells, and after them `more`, inside the same synchronized update when the host has those.
-fn Sink.add_frame(mut s: Sink, cells: [u8], more: [u8], sync: bool) {
-    if more.len() == 0 {
+/// Adds a frame: its cells, and what goes before and after them, all in one synchronized update when the host has those.
+fn Sink.add_frame(mut s: Sink, before: [u8], cells: [u8], after: [u8], sync: bool) {
+    if before.len() + after.len() == 0 {
         s.add(cells)
         return
     }
-    let tail = std.bytes.ends_with(cells, FRAME_ENDS)
-    if tail { s.add(cells[0..cells.len() - FRAME_ENDS.len()]) } else {
-        if sync { s.add(FRAME_BEGINS) }
-        s.add(cells)
-    }
-    s.add(more)
-    if tail || sync { s.add(FRAME_ENDS) }
+    // The cells often come with an update of their own.
+    let own = std.bytes.starts_with(cells, FRAME_BEGINS) && std.bytes.ends_with(cells, FRAME_ENDS)
+    if sync { s.add(FRAME_BEGINS) }
+    s.add(before)
+    s.add(if own { cells[FRAME_BEGINS.len()..cells.len() - FRAME_ENDS.len()] } else { cells })
+    s.add(after)
+    if sync { s.add(FRAME_ENDS) }
 }
 
 /// Writes what the host takes now. False when it is gone.

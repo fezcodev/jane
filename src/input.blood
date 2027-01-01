@@ -13,6 +13,7 @@ fn App.host_event(mut a: App, ev: terminal.Event) needs { Gh, std.sys.Random } {
         .Resize { cols, rows, width, height, .. } => a.resized(cols.to_u16(), rows.to_u16(), width, height)
         .Background { rgb, .. } => { if rgb is .Some(c) { a.colored(a.fg.clone(), hex(c)) } }
         .Foreground { rgb } => a.colored(hex(rgb), a.bg.clone())
+        .Mode { mode, value } => { if mode == MODE_MARGINS { a.margins = value >= 1 && value <= 3 } }
         _ => ()
     }
 }

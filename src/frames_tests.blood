@@ -1,4 +1,5 @@
-/// The screen as the main loop keeps it, which draws as little as it can, against one that is drawn from nothing.
+/// The screen as the main loop keeps it, which draws as little as it can, against one that is drawn from nothing,
+/// and against a terminal that gets what the host gets.
 namespace jane
 
 const TABS: str = """
@@ -68,11 +69,20 @@ priv fn turn(mut a: App, mut g: terminal.Grid, mut l: Lanes, mut cursor: HostCur
     what
 }
 
+/// Nothing of the text color shows in such a cell, so the host may hear nothing of it.
+priv fn empty(text: str, s: terminal.Style) -> bool {
+    let shows = terminal.ATTR_UNDERLINE.bits | terminal.ATTR_UNDERCURL.bits | terminal.ATTR_STRIKE.bits | terminal.ATTR_OVERLINE.bits | terminal.ATTR_REVERSE.bits
+    text == " " && (s.attr.bits & shows) == 0
+}
+
 /// The first cell in which two screens differ, in words.
 priv fn differ(a: terminal.Grid, b: terminal.Grid) -> str {
     for y in 0..a.rows {
         for x in 0..a.cols {
             let (s, t) = (terminal.cell_style(a, x, y), terminal.cell_style(b, x, y))
+            if empty(terminal.cell_text(a, x, y), s) && empty(terminal.cell_text(b, x, y), t) && s.bg == t.bg { continue }
+            // The right half of a wide character has the colors of the left one, whatever its own are.
+            if terminal.cell_width(a, x, y) == 0 && terminal.cell_width(b, x, y) == 0 { continue }
             if terminal.cell_text(a, x, y) != terminal.cell_text(b, x, y) || terminal.cell_width(a, x, y) != terminal.cell_width(b, x, y) || s.fg != t.fg || s.bg != t.bg || s.attr.bits != t.attr.bits {
                 return "at $x,$y '${terminal.cell_text(a, x, y)}' ${terminal.pack_cell_b(s.fg, s.bg)} instead of '${terminal.cell_text(b, x, y)}' ${terminal.pack_cell_b(t.fg, t.bg)}"
             }
@@ -122,13 +132,29 @@ test "the kept screen is what a new one would be" (seed: u64) {
         let d = Dice.new(seed)
         let a = world(100, 24)
         let (kept, lanes, cursor) = (terminal.new_grid(100, 24), Lanes {}, HostCursor {})
+        let host = Vt.open(100, 24)
+        host.feed(b"\x1b[?1049h")
+        let (enc, moves) = (terminal.new_encoder(true), Moves {})
+        a.margins = true
         let log: Vec<str> = []
         let checked: u64 = 0
         for step in 0..150 {
             for _n in 0..d.below(3) + 1 { log.push(d.act(mut a)) }
             if a.panes.len() < 2 { break }
-            if kept.cols != a.cols.to_u64() || kept.rows != a.rows.to_u64() { terminal.resize(mut kept, a.cols.to_u64(), a.rows.to_u64()) }
+            if kept.cols != a.cols.to_u64() || kept.rows != a.rows.to_u64() {
+                terminal.resize(mut kept, a.cols.to_u64(), a.rows.to_u64())
+                host.resize(a.cols, a.rows, 9, 20)
+            }
             let what = turn(mut a, mut kept, mut lanes, mut cursor)
+            let moved = a.move_text(mut kept, mut enc, mut moves)
+            let bytes = std.bytes.Bytes.new()
+            let _ = terminal.diff(mut kept, mut enc, mut bytes)
+            host.feed(moved)
+            host.feed(bytes.view_of())
+            let seen = terminal.new_grid(a.cols.to_u64(), a.rows.to_u64())
+            let _ = host.draw(mut seen, ui.tokens.Area.new(0, 0, a.cols, a.rows), mut lanes, terminal.default_style(), 0)
+            let drift = differ(seen, kept)
+            if drift != "" { std.test.fail_msg("seed $seed step $step: the host shows $drift${if moved.len() > 0 { " after ${std.text.from_utf8_lossy(moved).replace("\u{1b}", "^")}" } else { "" }}") }
             if a.held_until() > 0 { continue }
             let fresh = terminal.new_grid(a.cols.to_u64(), a.rows.to_u64())
             let want = a.draw(mut fresh, mut lanes)
@@ -142,6 +168,26 @@ test "the kept screen is what a new one would be" (seed: u64) {
             }
         }
         a.free()
+        host.free()
         assert checked > 0
+    }
+}
+
+test "lines that a pane prints scroll on the host, and only the new ones are written" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(100, 24)
+        let (kept, lanes, cursor, enc, moves) = (terminal.new_grid(100, 24), Lanes {}, HostCursor {}, terminal.new_encoder(true), Moves {})
+        a.margins = true
+        for i in 0..40 {
+            a.output(0, std.bytes.of_str("$i is a line of its own\r\n"))
+            let _ = turn(mut a, mut kept, mut lanes, mut cursor)
+            let moved = a.move_text(mut kept, mut enc, mut moves)
+            let bytes = std.bytes.Bytes.new()
+            let _ = terminal.diff(mut kept, mut enc, mut bytes)
+            if i < 30 { continue }
+            assert moved == std.bytes.of_str("\x1b[0m\x1b[?69h\x1b[3;22r\x1b[28;61s\x1b[1S\x1b[r\x1b[?69l")
+            assert bytes.len() < 120
+        }
+        a.free()
     }
 }

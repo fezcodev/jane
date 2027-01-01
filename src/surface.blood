@@ -51,6 +51,13 @@ fn App.draw_text(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor n
     a.cursor
 }
 
+/// What the host has to do before the cells of this frame: scroll the panes in which text moved.
+fn App.move_text(a: App, mut g: terminal.Grid, mut e: terminal.Encoder, mut m: Moves) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if a.margins { for t in a.tiles.tiles { m.scroll(mut g, mut e, t.content, mut out) } }
+    out
+}
+
 /// What is inside the border of a pane. `here` says that it has the focus.
 priv fn App.draw_content(mut a: App, mut g: terminal.Grid, mut l: Lanes, x: Tile, i: u64, here: bool) needs { Gh } {
     let look = a.config.theme
