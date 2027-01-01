@@ -18,11 +18,11 @@ fn App.navigate(mut a: App) {
 /// Whether the rows of the machines are there to walk through.
 fn App.walks_machines(a: App) -> bool { !a.regions.narrow && a.regions.sidebar.w > 0 && a.many_machines() }
 
-/// The workspaces in the order of the list. The narrow layout folds nothing.
+/// The workspaces in the order of the list. The rail and the narrow layout gather and fold nothing.
 fn App.space_order(a: App) -> Vec<str> {
-    if a.collapsed() && !a.regions.narrow { return a.model.spaces.map { s => s.id.clone() } }
+    if a.collapsed() || a.regions.narrow { return a.model.spaces.map { s => s.id.clone() } }
     let out: Vec<str> = []
-    for l in a.list_spaces(a.regions.narrow) { if l.space != NOWHERE { out.push(a.model.spaces[l.space].id.clone()) } }
+    for l in a.list_spaces() { if l.space != NOWHERE { out.push(a.model.spaces[l.space].id.clone()) } }
     out
 }
 

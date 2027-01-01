@@ -162,7 +162,7 @@ fn App.remodel(mut a: App) {
     }
     a.add_kids(mut m, panes)
     a.model = move m
-    a.model.space_lines = a.list_spaces(false)
+    a.model.space_lines = a.list_spaces()
     a.model.agent_lines = a.list_agents()
 }
 
@@ -171,10 +171,9 @@ fn App.remodel(mut a: App) {
 priv struct Group { main: bool = false, linked: bool = false, done: bool = false, mood: Mood = .None }
 
 /// The lines of the workspaces. Worktrees gather under the workspace of their repository, where the first of them is.
-/// `flat` leaves out the lines of the machines and folds nothing.
-fn App.list_spaces(a: App, flat: bool) -> Vec<SpaceLine> {
+fn App.list_spaces(a: App) -> Vec<SpaceLine> {
     let out: Vec<SpaceLine> = []
-    let many = !flat && a.many_machines()
+    let many = a.many_machines()
     for h in 0..a.model.machines.len() {
         let name = a.model.machines[h].name.clone()
         if many {
@@ -200,7 +199,7 @@ fn App.list_spaces(a: App, flat: bool) -> Vec<SpaceLine> {
             if groups[g].done { continue }
             groups[g].done = true
             let key = a.model.groups[g - 1].clone()
-            let folded = !flat && a.side.folded.contains(key)
+            let folded = a.side.folded.contains(key)
             let leads = true
             for k in i..a.model.spaces.len() {
                 let s = a.model.spaces[k]

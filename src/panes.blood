@@ -122,7 +122,8 @@ priv fn App.show_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     if waits { return }
     if a.walled() { a.dirty = true }
     if a.panes[i].shown {
-        a.dirty = true
+        // The list of the narrow layout hides it.
+        if !a.switching() { a.dirty = true }
         if a.panes[i].vt.mode(MODE_SYNC) {
             if a.panes[i].synced_ns == 0 { a.panes[i].synced_ns = now() }
         } else {
