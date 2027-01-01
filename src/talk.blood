@@ -17,8 +17,15 @@ enum Ask {
     Attach { address: str, serial: u64 }
     Run { launch: Launch }
     Check { address: str }
+    Kill { address: str }
+    Probe
+    Upload { step: Sent }
+    Ran { what: Errand }
     Quiet
 }
+
+/// A request on its way, and when it went out.
+struct Asked { what: Ask, at: u64 }
 
 struct Early { channel: u32, kind: u8, data: Vec<u8> }
 
@@ -28,27 +35,27 @@ fn App.frame(mut a: App, channel: u32, kind: u8, data: [u8]) {
     a.out.push_byte(kind)
     a.out.push_u32_le(data.len().to_u32())
     a.out.push_bytes(data)
+    let at = now()
+    a.pulse.went(data.len(), channel == 0, a.next_id, at)
+    if channel != 0 && kind == KIND_DATA { a.pulse.input(at) }
 }
 
 fn App.ask(mut a: App, method: str, params: str, move what: Ask) {
     let id = a.next_id
     a.next_id += 1
-    a.asks.insert(id, move what)
     let body = "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}"
+    a.asks.insert(id, Asked { what: move what, at: now() })
     a.frame(0, KIND_DATA, std.bytes.of_str(body))
 }
 
-/// Starts the talk on a new connection.
-fn App.hello(mut a: App) {
-    a.out.clear()
-    a.out.push_str("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{\"generation\":1,\"framed\":true}}\n")
-}
-
-fn App.lost(mut a: App) {
+/// The line to hc is gone, and all that hung on it.
+fn App.lost(mut a: App) needs { Gh } {
     a.online = false
+    a.out.clear()
     a.terms_ready = false
     a.events_channel = 0
     a.asks.clear()
+    a.uploads_lost()
     a.early.clear()
     a.checking.clear()
     a.seen.clear()
@@ -56,14 +63,7 @@ fn App.lost(mut a: App) {
     a.slot.reading = false
     a.slot.sent = 0
     a.slot.stale = true
-    for p in mut a.panes {
-        if p.link != Link.Ended { p.link = .Idle }
-        p.channel = 0
-        p.load_channel = 0
-        p.load_serial = 0
-        p.led = 0
-        p.focus = 0
-    }
+    for p in mut a.panes { p.go_offline() }
     a.dirty = true
 }
 
@@ -80,7 +80,10 @@ fn App.greeted(mut a: App, line: [u8]) -> str {
         a.core_id = text_of(core, "id")
     }
     if r.get_view("features") is .Some(f) && f is .List { items } {
-        for i in 0..items.len() { if items[i].as_str_view() is .Some(s) && s == "automatic_input" { a.automatic = true } }
+        for i in 0..items.len() {
+            let .Some(s) = items[i].as_str_view() else { continue }
+            if s == "automatic_input" { a.automatic = true } else if s == "put_chunks" { a.pieces = true }
+        }
     }
     a.online = true
     a.ask("events.subscribe", "{}", .Events)
@@ -177,13 +180,19 @@ fn App.replay(mut a: App, channel: u32) needs { Gh, Hooks } {
 fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
     let v = std.json.Value.parse_bytes(data) catch { std.json.Bad { .. } => return }
     let .Some(id) = v.get_view("id") else { return }
-    let .Some(what) = a.asks.remove(id.as_u64() ?? 0) else { return }
+    let .Some(asked) = a.asks.remove(id.as_u64() ?? 0) else { return }
+    let Asked { what, at } = move asked
+    a.pulse.answered(id.as_u64() ?? 0, at, now())
     let failed = v.get_view("error")
     let why = if failed is .Some(e) { if text_of(e, "message") != "" { text_of(e, "message") } else { "hc said no" } } else { "" }
     let kind = if failed is .Some(e) && e.get_view("data") is .Some(d) { text_of(d, "kind") } else { "" }
     let r = if v.get_view("result") is .Some(x) { x.to_owned() } else { std.json.Value.Null }
     match what {
         .Quiet => ()
+        .Ran { what } => a.ran(what, r)
+        .Kill { address } => a.ending.retain { e => e != address }
+        .Probe => { a.pulse.probing = false }
+        .Upload { step } => a.uploaded(step, at, why, kind, text_of(r, "path"))
         .Events => {
             if why != "" { a.fail_with(why); return }
             a.events_channel = num_of(r, "channel").to_u32()
@@ -203,7 +212,7 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
             a.slot.ready = true
             a.slot.stale = a.slot.known > a.slot.version
             a.laid_out()
-            if first && a.slot.doc.spaces.len() == 0 { a.new_space(a.home.clone(), []) }
+            if first && a.slot.doc.spaces.len() == 0 { a.new_space(a.start_folder(), []) }
         }
         .DocSet => {
             if why == "" {

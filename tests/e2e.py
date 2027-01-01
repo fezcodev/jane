@@ -24,7 +24,8 @@ def run(path, name):
         t = bed.Bed()
         getattr(load(path), name)(t)
     except bed.Failed as e:
-        why = str(e)
+        lines = [f.lineno for f in traceback.extract_tb(e.__traceback__) if f.filename == path]
+        why = f"line {lines[-1] if lines else '?'}: {e}"
     except Exception:
         why = traceback.format_exc() + (t.app.text() if t and t.app else "")
     finally:

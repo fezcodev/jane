@@ -28,6 +28,7 @@ struct Pane {
     /// Attached without its history, which loads when the pane is first shown.
     partial: bool = false
     load: Vt = Vt {}
+    load_paint: Paint = Paint {}
     load_serial: u64 = 0
     load_channel: u32 = 0
     load_owed: u64 = 0
@@ -41,6 +42,10 @@ struct Pane {
     asked: bool = false
     /// Its scrollback may have pages that are not packed.
     loose: bool = false
+    /// `vt` still has the screen of a line that ended, and the current attach fills `next` if the pane is in view.
+    stale: bool = false
+    next: Vt = Vt {}
+    paint: Paint = Paint {}
 }
 
 fn App.pane_at(a: App, address: str) -> Option<u64> { a.panes.find_index { p => p.address == address } }
@@ -48,11 +53,9 @@ fn App.pane_at(a: App, address: str) -> Option<u64> { a.panes.find_index { p => 
 fn App.input(mut a: App, address: str, data: [u8]) {
     if data.len() == 0 { return }
     let .Some(i) = a.pane_at(address) else { return }
+    if a.drops(i) { return }
     match a.panes[i].link {
-        .Attached => {
-            let channel = a.panes[i].channel
-            a.frame(channel, KIND_DATA, data)
-        }
+        .Attached => a.send_input(i, KIND_DATA, data)
         .Idle | .Attaching => a.panes[i].queued.push_bytes(data)
         .Ended => ()
     }
@@ -61,23 +64,40 @@ fn App.input(mut a: App, address: str, data: [u8]) {
 fn App.kill(mut a: App, address: str) {
     if address == "" { return }
     a.killing.push(address.clone())
-    a.ask("terminal.kill", "{\"terminal\":${quote(address)}}", .Quiet)
+    a.ending.push(address.clone())
+    a.ask_kill(address)
+}
+
+priv fn App.ask_kill(mut a: App, address: str) { a.ask("terminal.kill", "{\"terminal\":${quote(address)}}", .Kill { address: address.clone() }) }
+
+/// Ends what the user closed just before a line was lost: nobody knows whether hc heard of it.
+fn App.kill_again(mut a: App) {
+    for address in std.mem.take(mut a.ending) {
+        if a.term_at(address) is .Some(i) && a.terms[i].is_live() {
+            a.ending.push(address.clone())
+            a.ask_kill(address)
+        }
+    }
 }
 
 fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     a.panes[i].owed += data.len()
-    a.panes[i].vt.feed(data)
-    let replies = a.panes[i].vt.take_replies()
+    let waits = a.panes[i].next.is_open()
+    if waits {
+        a.panes[i].paint.feed(data)
+        a.panes[i].next.feed(data)
+    } else { a.panes[i].vt.feed(data) }
+    let replies = if waits { a.panes[i].next.take_replies() } else { a.panes[i].vt.take_replies() }
     if replies.len() > 0 && a.panes[i].link == Link.Attached {
-        let channel = a.panes[i].channel
-        a.frame(channel, if a.automatic { KIND_AUTOMATIC } else { KIND_DATA }, replies)
+        a.send_input(i, if a.automatic { KIND_AUTOMATIC } else { KIND_DATA }, replies)
     }
     a.loosen(i)
-    let said = a.panes[i].vt.take_said()
+    let said = if waits { a.panes[i].next.take_said() } else { a.panes[i].vt.take_said() }
     if said.len() > 0 {
         let fresh = a.panes[i].twice.heard(said, a.panes[i].load_serial != 0, now())
         a.pass_on(a.panes[i].address.clone(), fresh)
     }
+    if waits { return }
     if a.walled() { a.dirty = true }
     if a.panes[i].shown {
         a.soak(i)
@@ -123,37 +143,17 @@ fn App.held_until(mut a: App) -> u64 needs { Gh } {
 /// The second attach of a pane fills a terminal of its own, which takes over once hc has painted all of it.
 fn App.load_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     a.panes[i].load_owed += data.len()
+    a.panes[i].load_paint.feed(data)
     a.panes[i].load.feed(data)
     let _ = a.panes[i].load.take_replies()
     let said = a.panes[i].load.take_said()
     a.panes[i].twice.loaded(said)
-    let n = data.len()
-    let painted = std.bytes.find(data, 0, n, b"\x1b[?9001l") < n || std.bytes.find(data, 0, n, b"\x1b[?9001h") < n
-    if !painted { return }
-    let (old, old_owed) = (a.panes[i].channel, a.panes[i].owed)
-    if old != 0 {
-        if old_owed > 0 { a.credit(old, old_owed) }
-        a.frame(old, KIND_CLOSE, b"")
-    }
-    a.panes[i].vt.become(std.mem.replace(mut a.panes[i].load, Vt.none()))
-    a.loosen(i)
-    a.panes[i].channel = a.panes[i].load_channel
-    a.panes[i].serial = a.panes[i].load_serial
-    a.panes[i].owed = a.panes[i].load_owed
-    a.panes[i].load_channel = 0
-    a.panes[i].load_serial = 0
-    a.panes[i].load_owed = 0
-    let late = a.panes[i].twice.swap(now())
-    a.pass_on(a.panes[i].address.clone(), late)
-    a.panes[i].led = 0
-    a.panes[i].focus = 0
-    a.stale = true
-    a.dirty = true
 }
 
 fn App.drop_load(mut a: App, i: u64) needs { Gh } {
     a.panes[i].load.free()
     a.panes[i].twice.reset()
+    a.panes[i].load_paint = Paint {}
     a.panes[i].load_channel = 0
     a.panes[i].load_serial = 0
     a.panes[i].load_owed = 0
@@ -190,15 +190,15 @@ fn App.attach(mut a: App, i: u64, again: bool) needs { Gh, Hooks } {
     if again {
         a.panes[i].partial = false
         a.panes[i].load.become(move fresh)
+        a.panes[i].load_paint = Paint {}
         a.panes[i].load_serial = serial
         a.panes[i].twice.reset()
     } else {
         a.drop_load(i)
-        a.panes[i].vt.become(move fresh)
+        a.panes[i].renew(move fresh)
         a.panes[i].serial = serial
         a.panes[i].link = .Attaching
         a.panes[i].partial = !shown
-        a.panes[i].alternate = false
         a.panes[i].led = 0
         a.panes[i].focus = 0
     }
@@ -233,7 +233,7 @@ fn App.attached(mut a: App, address: str, serial: u64, why: str, channel: u32) n
     a.panes[i].channel = channel
     a.panes[i].link = .Attached
     let queued = std.mem.take(mut a.panes[i].queued)
-    if queued.len() > 0 { a.frame(channel, KIND_DATA, queued) }
+    if queued.len() > 0 { a.send_input(i, KIND_DATA, queued) }
     a.replay(channel)
     a.stale = true
     a.dirty = true

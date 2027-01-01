@@ -37,12 +37,20 @@ struct App {
 
     // talk.blood
     next_id: u64 = 1
-    asks: Map<u64, Ask> = Map.new()
+    asks: Map<u64, Asked> = Map.new()
     early: Vec<Early> = []
     online: bool = false
     core: str = ""
     core_id: str = ""
     automatic: bool = false
+    pieces: bool = false
+
+    // pulse.blood and away.blood
+    pulse: Pulse = Pulse {}
+    away: Away = Away {}
+
+    // upload.blood
+    uploads: Uploads = Uploads {}
 
     // events.blood
     events_channel: u32 = 0
@@ -56,6 +64,8 @@ struct App {
     next_serial: u64 = 1
     panes: Vec<Pane> = []
     killing: Vec<str> = []
+    /// Those of them that hc has not answered for.
+    ending: Vec<str> = []
     /// What the host terminal said about itself. Programs hear it through hc.
     cell_w: u32 = 0
     cell_h: u32 = 0
@@ -173,6 +183,7 @@ fn App.free(mut a: App) needs { Gh } {
     for p in mut a.panes {
         p.vt.free()
         p.load.free()
+        p.next.free()
     }
     a.keys.free()
 }

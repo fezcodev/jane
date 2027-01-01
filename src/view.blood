@@ -2,6 +2,10 @@
 namespace jane
 
 fn App.edit(mut a: App, move e: Edit) needs { Gh } {
+    if !a.online {
+        a.fail_with("${a.place()} is not connected")
+        return
+    }
     a.slot.edit(move e)
     a.laid_out()
 }
@@ -42,6 +46,7 @@ fn App.laid_out(mut a: App) needs { Gh } {
         }
         a.drop_load(i)
         a.panes[i].vt.free()
+        a.panes[i].next.free()
         let _ = a.panes.try_remove(i)
         if a.picked.address == address {
             a.picked = Picked {}
@@ -168,6 +173,7 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
         if a.panes[i].shown && a.panes[i].vt.is_open() && (a.panes[i].vt.cols != cols || a.panes[i].vt.rows != rows) {
             a.panes[i].vt.resize(cols, rows, a.cell_w, a.cell_h)
             a.panes[i].load.resize(cols, rows, a.cell_w, a.cell_h)
+            a.panes[i].next.resize(cols, rows, a.cell_w, a.cell_h)
             a.loosen(i)
         }
         if !a.online || !a.terms_ready { continue }

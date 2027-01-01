@@ -53,7 +53,9 @@ priv fn world(cols: u16, rows: u16) -> App needs { Gh, Hooks, std.sys.Fs } {
 
 /// One turn of the main loop, with every frame on time. Returns what it drew.
 priv fn turn(mut a: App, mut g: terminal.Grid, mut l: Lanes, mut cursor: HostCursor) -> Draw needs { Gh, Hooks } {
+    a.take_screens()
     if a.stale { a.relayout() }
+    if a.is_away() { a.look_away(1) }
     let held = a.held_until()
     let what = a.to_draw(held > 0)
     if what == Draw.Text { cursor = a.draw_text(mut g, mut l) }
@@ -118,7 +120,7 @@ priv fn Dice.act(mut d: Dice, mut a: App) -> str needs { Gh, Hooks, std.sys.Rand
         a.event(std.json.Value.parse(text) ?? std.json.Value.Null)
         return text
     }
-    let what = d.below(11)
+    let what = d.below(15)
     if what == 0 { a.host_event(.Focus { gained: d.below(2) == 0 }) }
     else if what == 1 { a.fail_with("something broke") }
     else if what == 2 { a.pack() }
@@ -128,6 +130,30 @@ priv fn Dice.act(mut d: Dice, mut a: App) -> str needs { Gh, Hooks, std.sys.Rand
     else if what == 6 { a.note_gone() }
     else if what == 7 { a.card(Card { title: "an agent waits", body: d.of(["", "in a tab"]), pane: "p3" }) }
     else if what == 8 { a.card_gone() }
+    else if what == 11 {
+        a.lost()
+        a.gone_away(1)
+        a.cut("the line is gone", false)
+    }
+    else if what == 12 && !a.online {
+        a.online = true
+        a.terms_ready = true
+        a.slot.stale = false
+        a.back()
+        a.relayout()
+    }
+    else if what >= 12 {
+        // hc answers some of the attaches that are on their way, and paints.
+        for i in 0..a.panes.len() {
+            if d.below(2) == 0 { continue }
+            let (address, serial, load, channel) = (a.panes[i].address.clone(), a.panes[i].serial, a.panes[i].load_serial, a.next_serial.to_u32() * 10 + i.to_u32())
+            if a.panes[i].link == Link.Attaching { a.attached(address, serial, "", channel) }
+            if load != 0 && a.panes[i].load_channel == 0 { a.attached(address, load, "", channel + 5) }
+            let text = "${d.output()}\u{1b}[?9001l"
+            if a.panes[i].load_channel != 0 { a.load_output(i, std.bytes.of_str(text)) }
+            if a.panes[i].link == Link.Attached { a.output(i, std.bytes.of_str(text)) }
+        }
+    }
     else { a.banner(.Config, if what == 9 { "a setting is unknown" } else { "" }) }
     "number $what"
 }

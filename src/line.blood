@@ -1,0 +1,226 @@
+/// One connection to an hc: a socket to one on this machine, or an ssh that runs `herdr-core connect` on another.
+/// It knows how to start the talk and how far that came, but nothing of the program.
+namespace jane
+
+/// What the far side may say before hc answers, and how much of ssh's errors is kept.
+priv const MAX_BANNER: u64 = 65536
+priv const MAX_ERRORS: u64 = 8192
+
+/// What a line is for: the one that is used, one on its way, a second one on its way without compression, or one that
+/// waits to take over.
+@derive(Copy, Eq)
+enum Role { Now, First, Beside, Spare }
+
+/// How an ssh starts.
+@derive(Copy)
+struct Start {
+    /// Whether the far side packs what it sends.
+    packed: bool = false
+    /// Whether ssh may ask in the terminal. What it says then goes there too.
+    asks: bool = false
+}
+
+linear struct Line {
+    role: Role = .First
+    priv io: std.os.Fd
+    priv errors: Option<std.os.Fd> = .None
+    /// The ssh, until it is waited for. 0 for none.
+    priv pid: i32 = 0
+    how: Start = Start {}
+    began: u64
+    stage: Stage = .Dialing
+    /// Since when it is at this stage.
+    stage_at: u64
+    priv unpack: Unpack
+    priv unpacks: bool = false
+    /// The start of the talk, until it is sent.
+    priv hello: std.bytes.Bytes
+    /// What came and was not used yet.
+    inbox: std.bytes.Bytes
+    priv skipped: u64 = 0
+    /// The answer of hc to the hello.
+    answer: str = ""
+    priv said: std.bytes.Bytes
+    /// When nothing more comes, since when. 0 before.
+    over: u64 = 0
+    /// How ssh ended, or -1.
+    status: i32 = -1
+}
+
+/// What came of reading.
+@derive(Copy, Eq)
+enum Read { Nothing, Some, Over }
+
+priv fn Line.on(move io: std.os.Fd, move errors: Option<std.os.Fd>, pid: i32, at: u64) -> Line {
+    let l = Line { io: move io, errors: move errors, pid, began: at, stage_at: at, hello: std.bytes.Bytes.new(), inbox: std.bytes.Bytes.new(), said: std.bytes.Bytes.new(), unpack: Unpack.new() }
+    l.hello.push_str("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{\"generation\":1,\"framed\":true}}\n")
+    l
+}
+
+fn Line.local(path: str, at: u64) -> Result<Line, str> needs { std.os.Libc } {
+    let got = try std.os.unix_connect_nonblocking(path)
+    if move got is .Ok(fd) { return .Ok(Line.on(move fd, .None, 0, at)) }
+    .Err("cannot connect to $path")
+}
+
+fn Line.remote(argv: Vec<str>, how: Start, at: u64) -> Result<Line, str> needs { std.os.Libc } {
+    match move spawn(argv) {
+        .Err(why) => .Err(why)
+        .Ok(c) => {
+            let Child { pid, io, errors } = move c
+            let l = Line.on(move io, .Some(move errors), pid, at)
+            l.how = how
+            .Ok(move l)
+        }
+    }
+}
+
+fn Line.raw(l: Line) -> i32 { l.io.borrow().raw_fd() }
+
+fn Line.raw_errors(l: Line) -> i32 { if l.errors is .Some(e) { e.borrow().raw_fd() } else { -1 } }
+
+/// The process id of the far side, or 0.
+fn Line.bridge(l: Line) -> i32 { says_bridge(l.errors_said()) }
+
+fn Line.errors_said(l: Line) -> str { std.text.from_utf8_lossy(l.said.view_of()) }
+
+/// Sends the start of the talk, then `out`, as much as goes without waiting. False when the line is broken.
+fn Line.send(mut l: Line, mut out: std.bytes.Bytes) -> bool needs { std.os.Libc } {
+    if !pour(l.io, mut l.hello) { return false }
+    l.hello.len() > 0 || pour(l.io, mut out)
+}
+
+fn Line.waits_for_room(l: Line) -> bool { l.hello.len() > 0 }
+
+priv fn pour(fd: std.os.Fd, mut from: std.bytes.Bytes) -> bool needs { std.os.Libc } {
+    while from.len() > 0 {
+        let n = std.os.send(fd, from.view_of()) catch { std.os.Errno { code } => return code == std.os.EINTR || code == std.os.EAGAIN }
+        from.consume(n)
+    }
+    true
+}
+
+priv fn Line.reached(mut l: Line, s: Stage, at: u64) {
+    l.stage = s
+    l.stage_at = at
+}
+
+/// Reads what is there, at most once. It lands in `inbox`, unpacked, as far as `step` takes it.
+fn Line.read(mut l: Line, at: u64) -> Read needs { std.os.Libc } {
+    l.hear_errors()
+    if l.over > 0 { return .Over }
+    let got = if l.unpacks { try l.unpack.packed.read_from_fd(l.io, 262144) } else { try l.inbox.read_from_fd(l.io, 262144) }
+    match got {
+        .Ok(0) => {
+            l.end(at)
+            .Over
+        }
+        .Ok(_) => .Some
+        .Err(e) => {
+            if e.code == std.os.EINTR || e.code == std.os.EAGAIN { return .Nothing }
+            l.end(at)
+            .Over
+        }
+    }
+}
+
+/// Unpacks the next step into `inbox`. False when there is nothing more to unpack, also when it is damaged.
+fn Line.step(mut l: Line, at: u64) -> bool {
+    if !l.unpacks { return false }
+    if l.unpack.step(mut l.inbox) is .Some(more) { return more }
+    l.reached(if l.stage == Stage.Open { .Damaged } else { l.stage }, at)
+    l.over = at
+    false
+}
+
+/// What came makes no sense.
+fn Line.damaged(mut l: Line, at: u64) {
+    if l.unpacks { l.reached(.Damaged, at) }
+    l.over = at
+}
+
+priv fn Line.end(mut l: Line, at: u64) {
+    l.over = at
+    if l.stage != Stage.Open { return }
+    l.reached(if !l.unpacks || l.unpack.ended() { .Ended } else { .Cut }, at)
+}
+
+/// Takes the lines before hc's answer, and that answer. Call it until the stage is `Open`. False when what comes
+/// makes no sense.
+fn Line.greet(mut l: Line, at: u64) -> bool {
+    loop {
+        if l.stage == Stage.Open { return true }
+        let all = l.inbox.view_of()
+        let end = std.bytes.find_byte(all, 0, all.len, '\n')
+        if end >= all.len {
+            let held = all.len
+            if l.step(at) { continue }
+            return l.skipped + held <= MAX_BANNER
+        }
+        let text = std.text.from_utf8_lossy(all[0..end]).trim()
+        l.inbox.consume(end + 1)
+        if l.how.packed && l.stage == Stage.Dialing && text == HANDED { l.reached(.Handed, at) }
+        else if l.stage == Stage.Handed && text == PACKED {
+            l.reached(.Packing, at)
+            l.unpack.packed.push_bytes(l.inbox.view_of())
+            l.inbox.clear()
+            l.unpacks = true
+        } else if is_answer(text) {
+            l.answer = text
+            l.reached(.Open, at)
+        } else {
+            l.skipped += end + 1
+            if l.skipped > MAX_BANNER { return false }
+        }
+    }
+}
+
+priv fn is_answer(text: str) -> bool {
+    if !text.starts_with("{") { return false }
+    let v = std.json.Value.parse_bytes(std.bytes.of_str(text)) ?? std.json.Value.Null
+    v.get_view("id") is .Some(id) && id.as_u64() is .Some(0)
+}
+
+/// Reads what ssh says. A login that asks shows it at once.
+priv fn Line.hear_errors(mut l: Line) needs { std.os.Libc } {
+    let buf: [u8; 4096] = [0; 4096]
+    loop {
+        let n = if l.errors is .Some(e) { std.os.recv(e, mut buf) ?? 0 } else { 0 }
+        if n == 0 { return }
+        let room = less64(MAX_ERRORS, l.said.len())
+        l.said.push_bytes(buf[0..std.num.min<u64>(n, room)])
+        if !l.how.asks || l.stage == Stage.Open { continue }
+        let lines = std.text.from_utf8_lossy(buf[0..n]).split("\n")
+        for i in 0..lines.len() { if !lines[i].starts_with(BRIDGE) { std.os.write_stderr(std.bytes.of_str("${lines[i]}${if i + 1 < lines.len() { "\n" } else { "" }}")) } }
+    }
+}
+
+priv fn less64(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+/// Whether ssh has ended, and how. Without an ssh it has.
+fn Line.ended(mut l: Line) -> bool needs { std.os.Libc } {
+    if l.pid == 0 { return true }
+    let status = std.sys.SpawnStatus { value: 0 }
+    if !waited(l.pid, mut status) { return false }
+    l.pid = 0
+    l.status = if (status.value & 127) == 0 { (status.value >> 8) & 255 } else { -1 }
+    l.hear_errors()
+    true
+}
+
+/// Takes the status of a program that has ended. True also when somebody else took it.
+priv fn waited(pid: i32, mut status: std.sys.SpawnStatus) -> bool needs { std.os.Libc } {
+    provide { std.sys.ProcSys } { (std.sys.ProcSys.wait(pid, mut status, std.sys.WNOHANG) catch { std.os.Errno { .. } => pid }) == pid }
+}
+
+fn reap(pid: i32) -> bool needs { std.os.Libc } { waited(pid, mut std.sys.SpawnStatus { value: 0 }) }
+
+/// Closes it and ends its ssh. Returns the process to wait for, or 0.
+fn Line.close(move l: Line) -> i32 needs { std.os.Libc } {
+    let Line { io, errors, pid, .. } = move l
+    std.os.close_quiet(move io)
+    if move errors is .Some(e) { std.os.close_quiet(move e) }
+    if pid == 0 { return 0 }
+    provide { std.sys.ProcSys } { let _ = std.sys.ProcSys.kill(pid, 9) }
+    if reap(pid) { 0 } else { pid }
+}
