@@ -1,7 +1,8 @@
 /// Blocks without a terminal: what is in a folder, and a note in place of what only Herdr's app can draw.
 namespace jane
 
-const LIST_EVERY_NS: u64 = 5_000_000_000
+/// Five seconds, as `GIT_EVERY_NS` counts them.
+const LIST_EVERY_NS: u64 = 4_500_000_000
 const LIST_S: u64 = 5
 /// More names than any screen shows. hc would send all of them.
 const LIST_MOST: u64 = 1000

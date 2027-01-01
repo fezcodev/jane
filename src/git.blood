@@ -5,7 +5,9 @@
 /// does not hold them up. One without an answer keeps what was known.
 namespace jane
 
-const GIT_EVERY_NS: u64 = 10_000_000_000
+/// Ten seconds from question to question. It counts from the answer, and a little less lands on the right beat of
+/// an idle jane, which wakes every 2.5 s.
+const GIT_EVERY_NS: u64 = 9_500_000_000
 const GIT_QUICK_S: u64 = 2
 const GIT_SLOW_S: u64 = 5
 
