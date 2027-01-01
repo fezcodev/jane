@@ -1,5 +1,5 @@
 """Worktrees of a git repository, from the menu of a workspace and by keys."""
-import os, subprocess
+import os, signal, subprocess
 from bed import Failed, same
 
 ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@b.c", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@b.c", "GIT_CONFIG_GLOBAL": "/dev/null"}
@@ -135,3 +135,29 @@ def test_slow_git_holds_nothing_up(t):
     t.send("echo st''ill\r")
     t.see("^.*still")
     same("slow-one" in str(t.client().layout()[0]), False)
+
+
+def test_a_machine_that_hangs_holds_only_its_window_up(t):
+    far = t.link("box")
+    path = repository(far)
+    c = t.client("box")
+    t.ready()
+    space_in(c, path)
+    t.see("app-space")
+    t.click(*t.find("app-space"))
+    pid = c.call("server.status")["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        t.act("G")
+        t.see("asking git on box")
+        t.send("\x1b")
+        t.gone("asking git")
+        t.act("w")
+        t.send("\x1b[A\x1b[A\r")
+        t.see(r"ready>$")
+        t.send("echo st''ill\r")
+        t.see("still", 1)
+    finally:
+        os.kill(pid, signal.SIGCONT)
+    t.wait(1)
+    t.gone("new worktree")

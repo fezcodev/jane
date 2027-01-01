@@ -34,23 +34,40 @@ class Bed:
             with open(f"{self.root}/bin/{name}", "w") as f:
                 f.write(f'#!/bin/sh\nline=$(printf "|%s" "$@")\necho "{name}$line" >>"{self.root}/told"\nfor f; do :; done\n[ ! -f "$f" ] || cp "$f" "{self.root}/played"\n[ ! -e "{self.root}/no-{name}" ]\n')
                 os.fchmod(f.fileno(), 0o755)
+        # And nothing dials a real machine.
+        with open(self.root + "/bin/ssh", "w") as f:
+            f.write('#!/bin/sh\necho "no network in a test" >&2\nexit 255\n')
+            os.fchmod(f.fileno(), 0o755)
         self.far = {}
 
     def link(self, name, slow=0):
         """Starts a second core and links the first to it, as another machine. Returns its folder.
 
         With `slow`, everything on the line takes so many milliseconds each way."""
+        far, where = self.other(name)
+        via = f"env -i {where} sh -c"
+        if slow:
+            via = f"env -i {where} {sys.executable} {HERE}/tests/slow.py 1e9 {slow / 1000}"
+        self.hc("machine", "add", "--via", via, "--session", "t", "--name", name)
+        return far
+
+    def other(self, name):
+        """Another core that stands for another machine, and is not linked. Returns its folder and its environment."""
         far = self.core("start")
         self.far[name] = far
         os.mkdir(far + "/bin")
         for program in ("hc", "herdr-core"):
             os.symlink(os.environ["HC_BIN"], f"{far}/bin/{program}")
-        where = " ".join([f"HOME={far}", f"PATH={far}/bin:/usr/local/bin:/usr/bin:/bin", "SHELL=/bin/bash", "HC_SETTLE_MS=0", "LANG=C.UTF-8", "BASH_SILENCE_DEPRECATION_WARNING=1"]
-            + [f"XDG_{x}={far}/{y}" for x, y in (("RUNTIME_DIR", "run"), ("STATE_HOME", "state"), ("CONFIG_HOME", "config"))])
-        via = f"env -i {where} sh -c"
-        if slow:
-            via = f"env -i {where} {sys.executable} {HERE}/tests/slow.py 1e9 {slow / 1000}"
-        self.hc("machine", "add", "--via", via, "--session", "t", "--name", name)
+        where = [f"HOME={far}", f"PATH={far}/bin:/usr/local/bin:/usr/bin:/bin", "SHELL=/bin/bash", "HC_SETTLE_MS=0", "LANG=C.UTF-8", "BASH_SILENCE_DEPRECATION_WARNING=1"]
+        return far, " ".join(where + [f"XDG_{x}={far}/{y}" for x, y in (("RUNTIME_DIR", "run"), ("STATE_HOME", "state"), ("CONFIG_HOME", "config"))])
+
+    def ssh_to(self, name):
+        """A core that hc here reaches as `ssh name`, by a stand-in for ssh. Nobody has added it yet."""
+        far, where = self.other(name)
+        os.symlink(os.environ["HC_BIN"], self.root + "/bin/herdr-core")
+        with open(self.root + "/bin/ssh", "w") as f:
+            f.write(f'#!/bin/sh\nwhile [ $# -gt 2 ]; do shift; done\n[ "$1" = {name} ] || {{ echo "no host $1" >&2; exit 255; }}\nexec env -i {where} sh -c "$2"\n')
+            os.fchmod(f.fileno(), 0o755)
         return far
 
     def kill_line(self, far):
@@ -223,3 +240,12 @@ class Bed:
 def same(got, want):
     if got != want:
         raise Failed(f"got {got!r}, want {want!r}")
+
+
+def far_space(t, name="box", folder="/usr"):
+    """A workspace on the linked machine, made by another program there."""
+    c = t.client(name)
+    term = c.call("terminal.run", argv=["/bin/sh", "-c", "echo I am $0 in $PWD; exec cat", name], cwd=folder, keep=True, size={"cols": 80, "rows": 24})["address"]
+    c.change(lambda d: d["spaces"].append({"id": "sp1", "name": "far-work", "folder": folder, "tabs": [{"id": "tb1", "name": "", "root": {"id": "tb1", "type": "row", "children": [
+        {"id": "p1", "type": "block", "content": {"terminal": term}}]}}]}))
+    return c, term

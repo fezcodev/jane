@@ -1,19 +1,10 @@
 """Workspaces on machines that hc links to, each a second core on this host."""
 import os, signal, time
-from bed import Failed, same
+from bed import Failed, far_space, same
 
 
 def shells(t, name):
     return [x for x in t.client(name).call("terminal.list")["terminals"] if x["state"] == "live"]
-
-
-def far_space(t, name="box", folder="/usr"):
-    """A workspace on the linked machine, made by another program there."""
-    c = t.client(name)
-    term = c.call("terminal.run", argv=["/bin/sh", "-c", "echo I am $0 in $PWD; exec cat", name], cwd=folder, keep=True, size={"cols": 80, "rows": 24})["address"]
-    c.change(lambda d: d["spaces"].append({"id": "sp1", "name": "far-work", "folder": folder, "tabs": [{"id": "tb1", "name": "", "root": {"id": "tb1", "type": "row", "children": [
-        {"id": "p1", "type": "block", "content": {"terminal": term}}]}}]}))
-    return c, term
 
 
 def test_workspaces_of_a_linked_machine_show_and_work(t):
@@ -190,3 +181,17 @@ def test_a_slow_machine(t):
     same((len(value["spaces"]), panes), (1, 5))
     t.wait(3)
     same(c.layout()[1], version)
+
+
+def test_a_restart_goes_back_to_a_linked_machine(t):
+    t.link("box")
+    far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.act("z")
+    t.see("I am box")
+    t.act("q")
+    t.wait(1)
+    t.start()
+    t.see("far-work", 15)
+    t.see("I am box", 5)

@@ -177,7 +177,7 @@ priv fn App.machine_menu(a: App, m: MachineRow) -> Vec<Entry> {
         ("reconnect", 'c', .Connect), ("log in again", 'l', .Login), (if m.update { "● update hc there" } else { "update hc there" }, 'u', .Update)
         (if a.hides(m.name) { "show" } else { "hide" }, 'h', .Hide), ("rename", 'r', .Rename), ("remove", 'x', .Remove)
     ]
-    for x in all { if !(m.temporary && x.1 == 'h') { out.push(Entry { label: x.0.clone(), key: x.1, does: .Machine { task: x.2.clone(), name: m.name.clone() } }) } }
+    for x in all { if !(m.temporary && x.1 == 'h') { out.push(Entry { label: x.0.clone(), key: x.1, does: .Machine { task: x.2, name: m.name.clone() } }) } }
     out
 }
 

@@ -4,7 +4,10 @@ namespace jane
 fn App.host_event(mut a: App, ev: terminal.Event) needs { Gh, std.sys.Random } {
     match ev {
         .Key { code, mods, kind, key, .. } => a.key(Press { code, mods, kind, key })
-        .Mouse { kind, button, col, row, mods, .. } => { if kind != terminal.MOUSE_LEAVE { a.mouse(kind, button, mods, col.to_u16(), row.to_u16()) } }
+        .Mouse { kind, button, col, row, mods, .. } => {
+            if kind == terminal.MOUSE_PRESS { a.machines.wanted = "" }
+            if kind != terminal.MOUSE_LEAVE { a.mouse(kind, button, mods, col.to_u16(), row.to_u16()) }
+        }
         .Focus { gained } => {
             a.host_focused = gained
             a.hover = .None
@@ -26,6 +29,7 @@ fn App.host_event(mut a: App, ev: terminal.Event) needs { Gh, std.sys.Random } {
 }
 
 fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
+    if a.machines.wanted != "" { a.machines.wanted = "" }
     if p.kind == terminal.KEY_RELEASE {
         if types_text(p.code) { return }
         if a.overlays.len() == 0 && a.popup_key(p) { return }

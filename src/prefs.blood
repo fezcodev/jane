@@ -39,13 +39,14 @@ fn App.remembered(mut a: App) needs { std.sys.Fs } {
     a.left = kept<View>(a.files.view)
 }
 
-/// Goes back to what was on the screen, once the layout is there.
-fn App.go_back(mut a: App) {
-    let .Some(v) = std.mem.take(mut a.left) else { return }
+/// Goes back to what was on the screen, once the layout is there. False when that was done before.
+fn App.go_back(mut a: App) -> bool {
+    let .Some(v) = std.mem.take(mut a.left) else { return false }
     a.space = v.space ?? ""
     a.zoomed = v.zoomed.clone()
     a.tabs = v.tabs.clone()
     a.focus = v.focus.clone()
+    true
 }
 
 priv fn kept<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } {
