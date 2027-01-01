@@ -1,0 +1,65 @@
+/// Every terminal at once, live.
+namespace jane
+
+fn App.wall_key(mut a: App, at: u64, p: Press) needs { Gh, std.sys.Random } {
+    let all = a.everything()
+    let n = all.len()
+    if n == 0 || p.code == 'q' || a.config.is_prefix(p) { return }
+    if p.code == terminal.KEY_ENTER {
+        if at < n { a.show_pane(all[at].pane) }
+        return
+    }
+    let step = a.wall_columns
+    let next = at
+    if p.code == terminal.KEY_RIGHT || p.code == 'l' || p.code == terminal.KEY_TAB { next = (at + 1) % n }
+    else if p.code == terminal.KEY_LEFT || p.code == 'h' { next = (at + n - 1) % n }
+    else if p.code == terminal.KEY_DOWN || p.code == 'j' { if at + step < n { next = at + step } }
+    else if p.code == terminal.KEY_UP || p.code == 'k' { if at >= step { next = at - step } }
+    a.open(.Wall { at: next })
+    if p.code == '?' { a.run(.Help) }
+}
+
+/// Whether the wall is open, so that output of any terminal needs a new frame.
+fn App.walled(a: App) -> bool { a.overlays.any({ o => o is .Wall { .. } }) }
+
+/// Every terminal at once, live, each as large as fits. The border says how its agent is doing.
+fn App.draw_wall(mut a: App, mut g: terminal.Grid, mut l: Lanes, at: u64) -> HostCursor needs { Gh } {
+    let look = a.config.theme
+    let s = a.regions.surface
+    let s2 = Box4 { x: s.x, y: a.regions.tabs.y, w: s.w, h: s.bottom() - a.regions.tabs.y }
+    fill(mut g, s2, terminal.Color.Default)
+    a.window = s2
+    let all = a.everything()
+    let n = all.len()
+    if n == 0 || s2.w < 8 || s2.h < 3 { return HostCursor {} }
+    // As many columns as rows, but none so small that nothing can be read.
+    let columns: u64 = 1
+    while columns * columns < n && s2.w.to_u64() / (columns + 1) >= 24 { columns += 1 }
+    a.wall_columns = columns
+    let fit = std.num.max<u64>(s2.h.to_u64() / 6, 1)
+    let lines = std.num.min<u64>((n + columns - 1) / columns, fit)
+    let first = if at / columns >= lines { (at / columns + 1 - lines) * columns } else { 0 }
+    let (w, h) = (s2.w.to_u64() / columns, s2.h.to_u64() / lines)
+    for i in first..n {
+        let (column, line) = ((i - first) % columns, (i - first) / columns)
+        if line >= lines { break }
+        let area = Box4 {
+            x: s2.x + (column * w).to_u16(), y: s2.y + (line * h).to_u16()
+            w: (if column + 1 == columns { s2.w.to_u64() - column * w } else { w }).to_u16()
+            h: (if line + 1 == lines { s2.h.to_u64() - line * h } else { h }).to_u16()
+        }
+        let m = all[i]
+        let color = if i == at { look.accent } else if m.mood.rank() > Mood.Idle.rank() { m.mood.color(look) } else { look.overlay0 }
+        let inner = frame(mut g, area, ink(color))
+        let x = put(mut g, area.x + 1, area.y, less(area.w, 2), " ${m.mood.icon()} ", ink(m.mood.color(look)))
+        let _ = put(mut g, x, area.y, less(area.right(), x + 1), if m.name == "" { "${m.space} / ${m.tab} " } else { "${m.space} / ${m.tab}  ${m.name} " }, if i == at { bold(look.accent) } else { ink(look.subtext0) })
+        a.hit(area, .Pane { id: m.pane.clone() })
+        if a.pane_at(m.term) is .Some(p) && a.panes[p].vt.is_open() && inner.h > 0 {
+            // The part with the cursor says the most.
+            let c = a.panes[p].vt.cursor_now()
+            let skip = if c.y >= inner.h { c.y + 1 - inner.h } else { 0 }
+            let _ = a.panes[p].vt.draw(mut g, inner.area(), mut l, look.badge(look.accent), skip)
+        }
+    }
+    HostCursor {}
+}

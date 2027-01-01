@@ -26,20 +26,23 @@ jobs:
           - { name: macOS Apple Silicon, os: macos-15 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    env:
-      JANE_TOOLS: ${{ github.workspace }}/.tools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tools
         with:
-          path: |
-            .tools
-            !.tools/blood-cache-*
+          path: ~/.cache/jane-tools
           key: tools-${{ matrix.os }}-${{ hashFiles('tools/pins.sh', 'tools/setup.sh') }}
       - name: Tools
         run: ./dev setup
+      # Saved at once, so that a failing test does not cost the next run its download.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.tools.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/jane-tools
+          key: ${{ steps.tools.outputs.cache-primary-key }}
       - name: Types and lint
         run: ./dev check
       - name: Unit tests
@@ -50,3 +53,6 @@ jobs:
         run: ./dev e2e
       - name: Random keys, clicks and sizes
         run: ./dev fuzz 30
+      - name: Use of freed memory
+        if: runner.os == 'Linux'
+        run: ./dev asan 30

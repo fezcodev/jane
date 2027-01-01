@@ -1,0 +1,37 @@
+/// The windows that ask for a name or a yes.
+namespace jane
+
+enum Naming { Tab { id: str }, Space { id: str }, Pane { id: str } }
+
+fn App.rename_key(mut a: App, move what: Naming, text: str, p: Press) needs { Gh } {
+    if p.code != terminal.KEY_ENTER {
+        a.open(.Rename { what, text: edited(text, p) })
+        return
+    }
+    match what {
+        .Tab { id } => a.edit(.RenameTab { tab: id, name: text.clone() })
+        .Space { id } => a.edit(.RenameSpace { space: id, name: text.clone() })
+        .Pane { id } => a.edit(.RenamePane { pane: id, name: text.clone() })
+    }
+}
+
+fn App.draw_rename(mut a: App, mut g: terminal.Grid, what: Naming, text: str) -> HostCursor {
+    let look = a.config.theme
+    let title = match what { .Tab { .. } => "rename tab", .Space { .. } => "rename workspace", .Pane { .. } => "rename pane" }
+    let inner = a.draw_window(mut g, 52, 5, title)
+    let x = put(mut g, inner.x, inner.y + 2, less(inner.w, 1), text, on(ink(look.text), look.panel_bg))
+    HostCursor { x, y: inner.y + 2, shown: true, shape: .BarBlink }
+}
+
+fn App.confirm_key(mut a: App, space: str, name: str, p: Press) needs { Gh, std.sys.Random } {
+    if p.code == terminal.KEY_ENTER || p.code == 'y' { a.close_space(space) } else if p.code != 'n' && p.code != 'q' { a.open(.Confirm { space: space.clone(), name: name.clone() }) }
+}
+
+fn App.draw_confirm(mut a: App, mut g: terminal.Grid, name: str) -> HostCursor {
+    let look = a.config.theme
+    let inner = a.draw_window(mut g, 52, 6, "close workspace $name?")
+    let _ = put(mut g, inner.x, inner.y + 2, inner.w, "Its terminals end, with what runs in them.", on(ink(look.overlay1), look.panel_bg))
+    let x = put(mut g, inner.x, inner.y + 3, inner.w, "enter", on(bold(look.accent), look.panel_bg))
+    let _ = put(mut g, x + 1, inner.y + 3, less(inner.right(), x + 1), "close it", on(ink(look.overlay0), look.panel_bg))
+    HostCursor {}
+}

@@ -1,0 +1,65 @@
+# How jane works
+
+jane is one program with one thread that matters. It talks to `hc` over a socket, keeps a terminal emulator for each pane, and draws a grid of cells.
+
+```
+host terminal  <-- frames --  loop  <-- frames of bytes -->  hc
+      --- keys, mouse, pastes -->  |
+                                   +-- jobs: two threads that run other programs
+```
+
+## The main loop
+
+`loop.blood` waits for four things at once: the host terminal, the connection, the next timer, and a finished job. Each turn handles what is there, and draws when something changed (`App.dirty`), at most once in 8 ms. When nothing happens, it sleeps; a quarter-second tick does the few things that must be looked at regularly.
+
+What keeps it fast, and should stay that way:
+
+- **Drawing never asks and never waits.** All that a frame needs is already in `App`.
+- **Nothing slow in the loop.** Programs run through `jobs.blood`. Writing to `hc` never blocks: what does not fit waits in `App.out`.
+- **A flood is paid for once per frame.** `hc` sends only as much as jane has paid for (`App.pay`). Paying after a frame instead of after each piece lets `hc` skip what would have scrolled past unseen.
+- **Hidden panes cost little.** A pane that is not shown attaches without its history, keeps its size, and loads the history when it is first shown.
+- **Programs that change much at once are not shown halfway** (synchronized updates), for at most one second.
+- Scrollback that nobody looks at is packed a little at a time, on the tick.
+
+`./dev bench` measures this.
+
+## State
+
+`App` (`app.blood`) holds everything; the comments in it name the file each part belongs to. Two flags say what is due: `dirty` for a new frame, `stale` for working out again where everything goes (`App.relayout`).
+
+## The talk with hc
+
+- `wire.blood`: the connection itself. How it is made is a `Target`. When it breaks, a timer makes a new one.
+- `talk.blood`: frames with a channel, a kind and a length. Requests are JSON-RPC on channel 0; `Ask` remembers what each was for. Each attached terminal and the events have a channel of their own.
+- `events.blood`: terminals that come, go, or change their state or title.
+- `panes.blood`: a pane's stream goes into its terminal emulator. What the emulator answers by itself goes back as automatic input, so that `hc` does not take it for typing.
+
+## The layout
+
+The layout is one JSON document in `hc` that all clients share (`doc.blood`). A change is an `Edit`: applied here at once, queued, and sent with the version that it builds on. When somebody else was faster, jane reads the new version and applies its queue again. So an edit names things by id and does nothing when they are gone.
+
+`layout.blood` turns the tree of a tab into rectangles. `view.blood` knows which workspace, tab and pane are shown, which is private to this client.
+
+## Ghostty
+
+`ghostty.blood` declares the C functions of `libghostty-vt`. `vt.blood` wraps a terminal, `keys.blood` the encoders for keys and the mouse. Nothing else calls C.
+
+- A `Vt` can be moved but not copied, so each has one owner, and `free` empties it. An empty one does nothing.
+- C calls back into jane for answers and for the bell (`jane_on_reply`, `jane_on_bell`). They only store; the loop picks it up.
+- `vt_tests.blood` and `keys_tests.blood` use every call, because neither Blood nor C checks that a declaration fits the library.
+- A row that Ghostty does not mark as changed stays old on the screen. Erasing the scrollback does that, so `Vt.feed` then starts with a fresh view.
+
+## Windows over the screen
+
+`overlays.blood` keeps a stack. The top one gets all keys and clicks, and escape takes it away.
+
+## Tests
+
+- **Unit** (`./dev unit`): beside the code, in `*_tests.blood`.
+- **End to end** (`./dev e2e`): `tests/screen.py` is a terminal around the real program, `tests/bed.py` adds an `hc` core that belongs to the test alone. Each file in `tests/e2e/` is found by itself.
+- **Random actions** (`./dev fuzz`): keys, clicks, pastes and sizes down to one cell. It prints its seed.
+- **Freed memory** (`./dev asan`): the unit tests and the random actions with Clang's address sanitizer, which also watches the calls to C.
+
+## Moving to a newer Blood
+
+Blood changes often. A new version ships `UPGRADE.md` and a list of changed functions. Change the version and the checksums in `tools/pins.sh` and the `toolchain` in `package.blood`, run `./dev blood pkg update`, then `./dev all` and `./dev bench` against the old build. On Linux the Clang version matters too: 23.1.0 to 23.1.6 compile some loops wrongly.

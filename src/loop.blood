@@ -1,0 +1,129 @@
+/// The main loop: it waits for the keyboard, for hc, for the clock and for finished jobs, all on one thread.
+namespace jane
+
+/// The shortest time between two frames.
+const FRAME_NS: u64 = 8_000_000
+
+/// What the host terminal shows now.
+priv struct Shown { rev: u64 = 0, at: u64 = 0, shape: terminal.CursorShape = .Default, lanes: Lanes = Lanes {} }
+
+/// Runs until the user leaves. Returns the exit code.
+fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
+    let h = terminal.Host.open_options(terminal.HostOptions {})
+    if !h.is_tty() {
+        let _ = h.close()
+        say("needs a terminal")
+        return 1
+    }
+    let wake = terminal.WakeChannel.open()
+    let (todo, done) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Done>())
+    let why = ""
+    let code: i32 = 0
+    scope {
+        let waker = wake.waker()
+        let one = fork { work(todo, done, waker) }
+        let two = fork { work(todo, done, waker) }
+        why = live(mut a, mut w, mut h, wake, todo, done)
+        // The host gets its screen back before a slow job can hold things up.
+        code = h.close()
+        todo.close()
+        one.join_ok()
+        two.join_ok()
+    }
+    todo.release()
+    done.release()
+    wake.close()
+    if why != "" {
+        say(why)
+        return 1
+    }
+    code.to_u8()
+}
+
+/// Returns why it had to end, or nothing.
+priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeChannel, todo: std.sync.Channel<Job>, done: std.sync.Channel<Done>) -> str needs { Gh, Hooks, std.sys.Env, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+    let ws = h.size()
+    let u = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, ws.ws_col, ws.ws_row)
+    a.resized(ws.ws_col, ws.ws_row, ws.ws_xpixel.to_u32(), ws.ws_ypixel.to_u32())
+    a.timers.set(.Tick, now() + TICK_NS)
+    let keys: [u8; 65536] = [0; 65536]
+    let shown = Shown {}
+    while !a.quit {
+        a.sync()
+        if a.stale { a.relayout() }
+        let held = a.held_until()
+        if a.dirty && held == 0 && now() >= shown.at + FRAME_NS && !show(mut a, mut h, mut u, mut shown) { break }
+        if !a.dirty || held > 0 { a.pay() }
+        if a.host_out.len() > 0 {
+            let _ = h.write(a.host_out)
+            a.host_out.clear()
+        }
+        for j in std.mem.take(mut a.jobs.todo) { let _ = todo.send(j.clone()) }
+        let ok = w.send(mut a.out)
+        // Wait for the host, hc, a job, or the next thing that is due.
+        let until = a.timers.next(now() + TICK_NS)
+        if a.dirty { until = std.num.min<u64>(until, if held > 0 { held } else { shown.at + FRAME_NS }) }
+        if a.out.len() > 0 { until = std.num.min<u64>(until, now() + 2_000_000) }
+        // A lone Escape byte becomes a key once nothing follows it for 25 ms.
+        until = u.wait_deadline(until)
+        let t = now()
+        let ready: i32 = if ok { wake.wait_host(mut h, w.raw(), if until > t { (until - t).to_i64() } else { 0 }) } else { 0 }
+        if ready < 0 { break }
+        if (ready & terminal.WAIT_RESIZE) != 0 {
+            let s = h.size()
+            u.fit(s.ws_col, s.ws_row)
+            a.resized(s.ws_col, s.ws_row, s.ws_xpixel.to_u32(), s.ws_ypixel.to_u32())
+        }
+        if ((ready & terminal.WAIT_INPUT) != 0 || u.wait_deadline(0) != 0) && !hear(mut a, mut h, mut u, mut keys, (ready & terminal.WAIT_INPUT) != 0) { break }
+        let heard = if !ok { Heard.Gone } else if (ready & terminal.WAIT_EXTRA) != 0 { w.read(mut a) } else { Heard.Fine }
+        match heard {
+            .Fine => ()
+            .Gone => w.broke(mut a)
+            .Refused { why } => return why
+        }
+        loop {
+            let got = done.try_recv()
+            if move got is .Ok(d) { a.finished(move d) } else { break }
+        }
+        for what in a.timers.take(now()) { a.due(mut w, what) }
+    }
+    ""
+}
+
+/// Draws a frame. False when the host is gone.
+priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Shown) -> bool needs { Gh, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    a.dirty = false
+    s.rev += 1
+    let c = a.draw(mut u.grid, mut s.lanes)
+    if c.shown {
+        terminal.set_cursor(mut u.grid, c.x.to_u64(), c.y.to_u64(), true)
+        if c.shape != s.shape {
+            s.shape = c.shape
+            let _ = h.set_cursor_shape(c.shape)
+        }
+    }
+    let n = u.present(s.rev)
+    if !h.show(mut u, n) { return false }
+    s.at = now()
+    true
+}
+
+/// Takes what the host sent: keys, the mouse, pasted text, its colors. False when the host is gone.
+priv fn hear(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut keys: [u8; 65536], readable: bool) -> bool needs { Gh, Hooks, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    let got: i64 = 0
+    if readable {
+        got = h.read(1, mut keys)
+        if got < 0 { return false }
+        u.keys_from_host(h)
+    }
+    loop {
+        let ev = u.read_event(keys[0..got.to_u64()])
+        if ev is terminal.Event.None { return true }
+        // The event before may have moved the focus; this one belongs to the pane that has it now.
+        if a.stale { a.relayout() }
+        if ev is terminal.Event.Paste { span } {
+            let text = u.rx.view_span(span).to_vec()
+            a.paste(text)
+        } else { a.host_event(ev) }
+    }
+}

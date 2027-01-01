@@ -1,0 +1,44 @@
+/// Runs other programs without holding up the screen.
+///
+/// `App.start` hands a command to one of a few threads, and its answer comes back to `App.finished` in the main
+/// loop. A new use needs a variant in `Errand` and its line there.
+namespace jane
+
+/// What a program was run for, so that its answer finds its way.
+enum Errand { Branch { folder: str } }
+
+struct Job { id: u64, cmd: std.sys.Command }
+
+/// How it went: `ok` when it ran and ended with 0.
+struct Done { id: u64, ok: bool, out: str }
+
+struct Jobs { priv next: u64 = 1, priv errands: Map<u64, Errand> = Map.new(), todo: Vec<Job> = [] }
+
+/// Runs `program` with `args`, for at most so many seconds.
+fn App.start(mut a: App, move what: Errand, program: str, args: [str], seconds: u64) {
+    let cmd = std.sys.command(program)
+    for x in args { std.sys.arg(mut cmd, x) }
+    std.sys.timeout(mut cmd, seconds * 1_000_000_000)
+    let id = a.jobs.next
+    a.jobs.next += 1
+    a.jobs.errands.insert(id, move what)
+    a.jobs.todo.push(Job { id, cmd: move cmd })
+}
+
+fn App.finished(mut a: App, move d: Done) {
+    let .Some(what) = a.jobs.errands.remove(d.id) else { return }
+    match what {
+        .Branch { folder } => a.got_branch(folder, d)
+    }
+}
+
+/// What each of the threads does until the list of jobs is closed.
+fn work(todo: std.sync.Channel<Job>, done: std.sync.Channel<Done>, waker: terminal.Waker) needs { std.sys.Process, terminal.TermWakeSys } {
+    loop {
+        let job = todo.recv() catch { std.sync.ChannelClosed => return }
+        let ran = try std.sys.Process.run_status(job.cmd)
+        let d = if ran is .Ok(o) { Done { id: job.id, ok: o.status == std.sys.Exit.Code { code: 0 } && !o.timed_out, out: o.stdout.clone() } } else { Done { id: job.id, ok: false, out: "" } }
+        let _ = done.send(move d)
+        let _ = waker.wake()
+    }
+}

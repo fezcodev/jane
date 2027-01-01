@@ -88,8 +88,8 @@ fn Mood.word(m: Mood) -> str {
     match m { .Blocked => "blocked", .Done => "done", .Working => "working", _ => "idle" }
 }
 
-fn Mood.color(m: Mood) -> terminal.Color {
-    match m { .Blocked => RED, .Done => TEAL, .Working => YELLOW, .Idle => GREEN, _ => OVERLAY0 }
+fn Mood.color(m: Mood, look: Theme) -> terminal.Color {
+    match m { .Blocked => look.red, .Done => look.teal, .Working => look.yellow, .Idle => look.green, _ => look.overlay0 }
 }
 
 fn Term.mood(t: Term) -> Mood {
@@ -109,13 +109,4 @@ fn Term.agent(t: Term) -> str {
     if !t.has_status { return "" }
     if t.app != "" { return if t.app == "claude-code" { "claude" } else { t.app.clone() } }
     if t.live_name != "" { t.live_name.clone() } else { base_name(t.program) }
-}
-
-fn folder_name(path: str, home: str) -> str {
-    let end = path.len()
-    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
-    let short = path[0..end].clone()
-    if short == "" || short == home { return "~" }
-    let last = base_name(short)
-    if last == "" { "/" } else { last }
 }

@@ -1,0 +1,101 @@
+namespace jane
+
+priv fn press(code: u32, mods: u8) -> Press { Press { code, mods, kind: terminal.KEY_PRESS, key: 0 } }
+priv fn shifted(code: u32, key: u32) -> Press { Press { code, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS, key } }
+
+test "the defaults" {
+    let c = Config.standard()
+    assert c.is_prefix(press('b', terminal.MOD_CTRL))
+    assert !c.is_prefix(press('b', 0))
+    assert c.act(press('c', 0), true) == Act.NewTab
+    assert c.act(press('c', 0), false) == Act.None
+    // Terminals say a shifted letter in two ways.
+    assert c.act(press('X', 0), true) == Act.CloseTab
+    assert c.act(press('X', terminal.MOD_SHIFT), true) == Act.CloseTab
+    assert c.act(press('x', terminal.MOD_SHIFT), true) == Act.CloseTab
+    assert c.act(press('?', terminal.MOD_SHIFT), true) == Act.Help
+    assert c.act(press(terminal.KEY_TAB, terminal.MOD_SHIFT), true) == Act.CyclePrevious
+    assert c.act(press('3', 0), true) == Act.TabNumber { n: 2 }
+    assert c.act(press('y', 0), true) == Act.None
+    assert c.keys_of(.SplitDown) == "minus"
+    assert c.keys_of(.TabNumber { n: 0 }) == "1..9"
+}
+
+test "every action has its own name and its default key" {
+    let c = Config.standard()
+    let names: Vec<str> = []
+    for k in all_known() {
+        assert !names.contains(k.name)
+        names.push(k.name.clone())
+        assert (c.keys_of(k.act) != "") == (k.keys != "")
+    }
+}
+
+test "a config changes keys and colors" {
+    let text = "
+[keys]
+prefix = \"backtick\"
+new_tab = [\"prefix+t\", \"ctrl+alt+t\"]
+zoom = \"\"
+help = \"prefix+c\"
+[theme]
+name = \"terminal\"
+custom = { accent = \"#ff8000\", red = \"lightred\" }
+[ui]
+sidebar_width = 30
+"
+    let c = Config.read(std.bytes.of_str(text))
+    assert c.problems.len() == 0
+    assert c.is_prefix(press('`', 0))
+    assert c.act(press('t', 0), true) == Act.NewTab
+    assert c.act(press('t', terminal.MOD_CTRL | terminal.MOD_ALT), false) == Act.NewTab
+    assert c.act(press('z', 0), true) == Act.None
+    assert c.act(press('c', 0), true) == Act.Help
+    assert c.keys_of(.NewTab) == "t / ctrl+alt+t"
+    assert c.theme.accent == terminal.rgb(255, 128, 0)
+    assert c.theme.red == terminal.ansi(9)
+    assert c.sidebar == 30
+}
+
+test "what makes no sense is told, and the rest still counts" {
+    let c = Config.read(std.bytes.of_str("
+[keys]
+new_tab = \"t\"
+fly = \"prefix+f\"
+zoom = \"prefix+nonsense\"
+detach = \"prefix+d\"
+[theme]
+name = \"pink\"
+custom = { accent = \"#12\" }
+"))
+    assert c.problems.len() == 5
+    assert c.act(press('d', 0), true) == Act.Detach
+    assert Config.read(std.bytes.of_str("[keys")).problems.len() == 1
+}
+
+test "a range of digits that would never reach a program again is refused" {
+    let c = Config.read(std.bytes.of_str("[keys]\nswitch_tab = \"1..9\""))
+    assert c.problems.len() == 1
+    assert c.act(press('1', 0), false) == Act.None
+    let alt = Config.read(std.bytes.of_str("[keys]\nswitch_tab = \"alt+1..9\""))
+    assert alt.problems.len() == 0
+    assert alt.act(press('2', terminal.MOD_ALT), false) == Act.TabNumber { n: 1 }
+}
+
+test "a binding on the prefix key is told, also when the prefix comes later in the file" {
+    let c = Config.read(std.bytes.of_str("[keys]\nzoom = \"ctrl+a\"\nlast_pane = \"prefix+ctrl+a\"\nhelp = \"ctrl+b\"\nprefix = \"ctrl+a\""))
+    assert c.problems.len() == 2
+    assert c.keys_of(.Zoom) == ""
+    assert c.act(press('b', terminal.MOD_CTRL), false) == Act.Help
+}
+
+test "a character that needs shift on another keyboard is still that character" {
+    let c = Config.read(std.bytes.of_str("[keys]\ngoto = \"prefix+/\""))
+    // German: / is shift and 7. French: 1 is shift and &.
+    assert c.act(shifted('/', '7'), true) == Act.Goto
+    assert c.act(shifted('1', '&'), true) == Act.TabNumber { n: 0 }
+    assert c.act(shifted('?', '/'), true) == Act.Help
+    assert c.act(shifted('X', 'x'), true) == Act.CloseTab
+    // A terminal that says only the key and shift.
+    assert c.act(shifted('/', '/'), true) == Act.Help
+}

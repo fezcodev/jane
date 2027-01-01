@@ -1,0 +1,87 @@
+/// The colors. Everything that draws takes them from `App.config.theme`, by the names that Herdr's themes use.
+namespace jane
+
+@derive(Copy)
+struct Theme {
+    accent: terminal.Color
+    panel_bg: terminal.Color
+    sidebar_bg: terminal.Color
+    active_row_bg: terminal.Color
+    surface0: terminal.Color
+    surface_dim: terminal.Color
+    overlay0: terminal.Color
+    overlay1: terminal.Color
+    text: terminal.Color
+    subtext0: terminal.Color
+    mauve: terminal.Color
+    green: terminal.Color
+    yellow: terminal.Color
+    red: terminal.Color
+    teal: terminal.Color
+}
+
+/// The colors of the terminal that jane runs in, whatever those are.
+fn Theme.terminal() -> Theme {
+    let none = terminal.Color.Default
+    Theme {
+        accent: terminal.ansi(4), panel_bg: none, sidebar_bg: none, active_row_bg: terminal.ansi(8), surface0: none, surface_dim: terminal.ansi(0)
+        overlay0: terminal.ansi(7), overlay1: terminal.ansi(15), text: none, subtext0: terminal.ansi(7), mauve: terminal.ansi(5)
+        green: terminal.ansi(2), yellow: terminal.ansi(3), red: terminal.ansi(9), teal: terminal.ansi(6)
+    }
+}
+
+/// The theme of this name.
+fn Theme.named(name: str) -> Option<Theme> {
+    match name {
+        "terminal" => .Some(Theme.terminal())
+        _ => .None
+    }
+}
+
+/// Changes one color. False when there is none of that name.
+fn Theme.set(mut t: Theme, name: str, color: terminal.Color) -> bool {
+    match name {
+        "accent" => { t.accent = color }
+        "panel_bg" => { t.panel_bg = color }
+        "sidebar_bg" => { t.sidebar_bg = color }
+        "active_row_bg" => { t.active_row_bg = color }
+        "surface0" => { t.surface0 = color }
+        "surface_dim" => { t.surface_dim = color }
+        "overlay0" => { t.overlay0 = color }
+        "overlay1" => { t.overlay1 = color }
+        "text" => { t.text = color }
+        "subtext0" => { t.subtext0 = color }
+        "mauve" => { t.mauve = color }
+        "green" => { t.green = color }
+        "yellow" => { t.yellow = color }
+        "red" => { t.red = color }
+        "teal" => { t.teal = color }
+        _ => return false
+    }
+    true
+}
+
+/// A color as the config writes it: `#rrggbb`, `#rgb`, or a name such as `blue`, `lightblue` or `default`.
+fn read_color(text: str) -> Option<terminal.Color> {
+    let s = std.text.ascii_lower_str(text.trim())
+    let names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "gray", "darkgray", "lightred", "lightgreen", "lightyellow", "lightblue", "lightmagenta", "lightcyan", "white"]
+    for i in 0..names.len() { if names[i] == s { return .Some(terminal.ansi(i.to_u8())) } }
+    match s {
+        "default" | "reset" | "none" | "transparent" => return .Some(terminal.Color.Default)
+        "purple" => return .Some(terminal.ansi(5))
+        "grey" => return .Some(terminal.ansi(7))
+        "darkgrey" => return .Some(terminal.ansi(8))
+        _ => ()
+    }
+    if (s.len() != 4 && s.len() != 7) || s.byte(0) != '#' { return .None }
+    let digits: Vec<u8> = []
+    for i in 1..s.len() {
+        let c = s.byte(i)
+        if c >= '0' && c <= '9' { digits.push(c - '0') } else if c >= 'a' && c <= 'f' { digits.push(c - 'a' + 10) } else { return .None }
+    }
+    if digits.len() == 3 { return .Some(terminal.rgb(digits[0] * 17, digits[1] * 17, digits[2] * 17)) }
+    .Some(terminal.rgb(digits[0] * 16 + digits[1], digits[2] * 16 + digits[3], digits[4] * 16 + digits[5]))
+}
+
+/// Dark text on a colored ground, for what must stand out.
+fn Theme.badge(t: Theme, bg: terminal.Color) -> terminal.Style { terminal.style_full(t.surface_dim, bg, terminal.ATTR_BOLD) }

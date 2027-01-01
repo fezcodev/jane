@@ -1,0 +1,42 @@
+/// The git branch of each workspace's folder, for the sidebar.
+namespace jane
+
+const BRANCH_AGAIN_NS: u64 = 10_000_000_000
+
+struct Branch { name: str = "", asked_ns: u64 = 0 }
+
+/// The folder that a workspace is in now.
+fn App.space_folder(a: App, i: u64) -> str {
+    for t in a.slot.doc.spaces[i].tabs {
+        let terms = terms_in(t.root)
+        if terms.len() > 0 && a.term_at(terms[0]) is .Some(k) && a.terms[k].folder() != "" { return a.terms[k].folder() }
+    }
+    a.slot.doc.spaces[i].folder.clone()
+}
+
+fn App.branch(a: App, i: u64) -> str { (a.branches.get_cloned(a.space_folder(i)) ?? Branch {}).name }
+
+/// Asks git about every folder that it was not asked about for a while.
+fn App.ask_branches(mut a: App) {
+    let at = now()
+    let folders: Vec<str> = []
+    for i in 0..a.slot.doc.spaces.len() {
+        let f = a.space_folder(i)
+        if f != "" && !folders.contains(f) { folders.push(f) }
+    }
+    a.branches.retain { folder, _b => folders.contains(folder) }
+    for f in folders {
+        let old = a.branches.get_cloned(f) ?? Branch {}
+        if old.asked_ns != 0 && at < old.asked_ns + BRANCH_AGAIN_NS { continue }
+        a.branches.insert(f.clone(), Branch { name: old.name, asked_ns: at })
+        a.start(.Branch { folder: f.clone() }, "git", ["-C", f.clone(), "symbolic-ref", "--short", "-q", "HEAD"], 3)
+    }
+}
+
+fn App.got_branch(mut a: App, folder: str, d: Done) {
+    let .Some(old) = a.branches.get_cloned(folder) else { return }
+    let name = if d.ok { d.out.trim().clone() } else { "" }
+    if name == old.name { return }
+    a.branches.insert(folder.clone(), Branch { name, asked_ns: old.asked_ns })
+    a.dirty = true
+}

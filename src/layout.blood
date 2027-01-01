@@ -1,7 +1,6 @@
 /// Where the sidebar, the tab bar and each pane of a tab go on the screen.
 namespace jane
 
-const SIDEBAR: u16 = 26
 const COMPACT: u16 = 4
 
 @derive(Copy)

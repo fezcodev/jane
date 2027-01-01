@@ -1,0 +1,253 @@
+/// The terminals of the layout: each has a stream from hc and a screen of its own.
+namespace jane
+
+const HISTORY: u64 = 2000
+const SYNC_LIMIT_NS: u64 = 1_000_000_000
+
+@derive(Copy, Eq)
+enum Link { Idle, Attaching, Attached, Ended }
+
+/// One terminal of the layout, attached to hc for as long as the program runs.
+struct Pane {
+    address: str
+    vt: Vt
+    link: Link = .Idle
+    why: str = ""
+    /// The attach this pane listens to: its number here, and its channel once hc answered.
+    serial: u64 = 0
+    channel: u32 = 0
+    /// Bytes read since the last credit went to hc.
+    owed: u64 = 0
+    want_cols: u16 = 80
+    want_rows: u16 = 24
+    shown: bool = false
+    /// The size hc last heard, as cols * 65536 + rows. 0 for none.
+    led: u64 = 0
+    /// 0 hc was not told, 1 without focus, 2 with focus.
+    focus: u8 = 0
+    /// Attached without its history, which loads when the pane is first shown.
+    partial: bool = false
+    load: Vt = Vt {}
+    load_serial: u64 = 0
+    load_channel: u32 = 0
+    load_owed: u64 = 0
+    queued: Vec<u8> = []
+    synced_ns: u64 = 0
+    alternate: bool = false
+}
+
+fn App.pane_at(a: App, address: str) -> Option<u64> { a.panes.find_index { p => p.address == address } }
+
+fn App.input(mut a: App, address: str, data: [u8]) {
+    if data.len() == 0 { return }
+    let .Some(i) = a.pane_at(address) else { return }
+    match a.panes[i].link {
+        .Attached => {
+            let channel = a.panes[i].channel
+            a.frame(channel, KIND_DATA, data)
+        }
+        .Idle | .Attaching => a.panes[i].queued.push_bytes(data)
+        .Ended => ()
+    }
+}
+
+fn App.kill(mut a: App, address: str) {
+    if address == "" { return }
+    a.killing.push(address.clone())
+    a.ask("terminal.kill", "{\"terminal\":${quote(address)}}", .Quiet)
+}
+
+fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
+    a.panes[i].owed += data.len()
+    a.panes[i].vt.feed(data)
+    let replies = a.panes[i].vt.take_replies()
+    if replies.len() > 0 && a.panes[i].link == Link.Attached {
+        let channel = a.panes[i].channel
+        a.frame(channel, if a.automatic { KIND_AUTOMATIC } else { KIND_DATA }, replies)
+    }
+    if a.panes[i].vt.take_bell() { a.host_out.push(7) }
+    if a.walled() { a.dirty = true }
+    if a.panes[i].shown {
+        a.dirty = true
+        if a.panes[i].vt.mode(MODE_SYNC) {
+            if a.panes[i].synced_ns == 0 { a.panes[i].synced_ns = now() }
+        } else {
+            a.panes[i].synced_ns = 0
+        }
+        let alternate = a.panes[i].vt.alternate()
+        if alternate != a.panes[i].alternate {
+            a.panes[i].alternate = alternate
+            a.stale = true
+        }
+    }
+}
+
+/// When the next frame may be drawn: 0 for now. A program that changes a lot asks to wait.
+fn App.held_until(mut a: App) -> u64 needs { Gh } {
+    let until: u64 = 0
+    for p in mut a.panes {
+        if !p.shown || p.synced_ns == 0 { continue }
+        let end = p.synced_ns + SYNC_LIMIT_NS
+        if end <= now() {
+            p.vt.set_mode(MODE_SYNC, false)
+            p.synced_ns = 0
+        } else if until == 0 || end < until {
+            until = end
+        }
+    }
+    until
+}
+
+/// The second attach of a pane fills a terminal of its own, which takes over once hc has painted all of it.
+fn App.load_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
+    a.panes[i].load_owed += data.len()
+    a.panes[i].load.feed(data)
+    let _ = a.panes[i].load.take_replies()
+    let _ = a.panes[i].load.take_bell()
+    let n = data.len()
+    let painted = std.bytes.find(data, 0, n, b"\x1b[?9001l") < n || std.bytes.find(data, 0, n, b"\x1b[?9001h") < n
+    if !painted { return }
+    let (old, old_owed) = (a.panes[i].channel, a.panes[i].owed)
+    if old != 0 {
+        if old_owed > 0 { a.credit(old, old_owed) }
+        a.frame(old, KIND_CLOSE, b"")
+    }
+    a.panes[i].vt.become(std.mem.replace(mut a.panes[i].load, Vt.none()))
+    a.panes[i].channel = a.panes[i].load_channel
+    a.panes[i].serial = a.panes[i].load_serial
+    a.panes[i].owed = a.panes[i].load_owed
+    a.panes[i].load_channel = 0
+    a.panes[i].load_serial = 0
+    a.panes[i].load_owed = 0
+    a.panes[i].led = 0
+    a.panes[i].focus = 0
+    a.stale = true
+    a.dirty = true
+}
+
+fn App.drop_load(mut a: App, i: u64) needs { Gh } {
+    a.panes[i].load.free()
+    a.panes[i].load_channel = 0
+    a.panes[i].load_serial = 0
+    a.panes[i].load_owed = 0
+}
+
+fn App.closed(mut a: App, i: u64, data: [u8]) needs { Gh, Hooks } {
+    a.panes[i].channel = 0
+    a.panes[i].led = 0
+    a.panes[i].focus = 0
+    a.panes[i].owed = 0
+    let v = std.json.Value.parse_bytes(data) ?? std.json.Value.Null
+    let reason = text_of(v, "reason")
+    if reason == "" {
+        a.panes[i].link = .Idle
+    } else {
+        a.panes[i].link = .Ended
+        a.panes[i].why = reason.clone()
+        if reason is "exited" | "killed" | "finished" {
+            let term = a.panes[i].address.clone()
+            a.edit(.Gone { term })
+        }
+    }
+    a.stale = true
+    a.dirty = true
+}
+
+/// Attaches a pane. `again` loads the history of a pane that came without it.
+fn App.attach(mut a: App, i: u64, again: bool) needs { Gh, Hooks } {
+    let serial = a.next_serial
+    a.next_serial += 1
+    let (cols, rows, shown, address) = (std.num.max<u16>(a.panes[i].want_cols, 2), std.num.max<u16>(a.panes[i].want_rows, 1), a.panes[i].shown, a.panes[i].address.clone())
+    let fresh = Vt.open(cols, rows)
+    fresh.resize(cols, rows, a.cell_w, a.cell_h)
+    if again {
+        a.panes[i].partial = false
+        a.panes[i].load.become(move fresh)
+        a.panes[i].load_serial = serial
+    } else {
+        a.drop_load(i)
+        a.panes[i].vt.become(move fresh)
+        a.panes[i].serial = serial
+        a.panes[i].link = .Attaching
+        a.panes[i].partial = !shown
+        a.panes[i].alternate = false
+        a.panes[i].led = 0
+        a.panes[i].focus = 0
+    }
+    let extra = if again || shown { "\"history\":$HISTORY" } else { "\"resumed\":true" }
+    let params = "{\"terminal\":${quote(address)},\"cols\":$cols,\"rows\":$rows,$extra,\"display\":${a.display()}}"
+    a.ask("terminal.attach", params, .Attach { address, serial })
+}
+
+fn App.attached(mut a: App, address: str, serial: u64, why: str, channel: u32) needs { Gh, Hooks } {
+    let .Some(i) = a.pane_at(address) else {
+        if channel != 0 { a.frame(channel, KIND_CLOSE, b"") }
+        return
+    }
+    if a.panes[i].load_serial == serial {
+        if why != "" { a.drop_load(i) } else {
+            a.panes[i].load_channel = channel
+            a.replay(channel)
+        }
+        return
+    }
+    if a.panes[i].serial != serial {
+        if channel != 0 { a.frame(channel, KIND_CLOSE, b"") }
+        return
+    }
+    if why != "" {
+        a.panes[i].link = .Ended
+        a.panes[i].why = why.clone()
+        a.checking.retain { c => c != address }
+        a.dirty = true
+        return
+    }
+    a.panes[i].channel = channel
+    a.panes[i].link = .Attached
+    let queued = std.mem.take(mut a.panes[i].queued)
+    if queued.len() > 0 { a.frame(channel, KIND_DATA, queued) }
+    a.replay(channel)
+    a.stale = true
+    a.dirty = true
+}
+
+fn size_bytes(cols: u16, rows: u16) -> Vec<u8> {
+    let b: Vec<u8> = []
+    b.push_u16_le(cols)
+    b.push_u16_le(rows)
+    b
+}
+
+fn App.display(a: App) -> str {
+    let parts: Vec<str> = []
+    if a.fg != "" { parts.push("\"fg\":\"${a.fg}\"") }
+    if a.bg != "" { parts.push("\"bg\":\"${a.bg}\"") }
+    if a.cell_w > 0 && a.cell_h > 0 { parts.push("\"cell\":[${a.cell_w},${a.cell_h}]") }
+    let out = "{"
+    for i in 0..parts.len() {
+        if i > 0 { out.push(",") }
+        out.push(parts[i])
+    }
+    out.push("}")
+    out
+}
+
+/// The host said what its colours are: hc answers programs that ask with them.
+fn App.colored(mut a: App, fg: str, bg: str) {
+    if a.fg == fg && a.bg == bg { return }
+    a.fg = fg.clone()
+    a.bg = bg.clone()
+    let facts = a.display()
+    for i in 0..a.panes.len() {
+        if a.panes[i].channel != 0 {
+            let channel = a.panes[i].channel
+            a.frame(channel, KIND_FACTS, std.bytes.of_str(facts))
+        }
+    }
+}
+
+fn hex(rgb: u32) -> str {
+    let out = "#"
+    for i in 0..6 { out.push_scalar("0123456789abcdef".byte(((rgb >> ((5 - i) * 4).to_u32()) & 15).to_u64()).to_u32()) }
+    out
+}

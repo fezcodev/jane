@@ -1,4 +1,4 @@
-/// Keys and mouse from the host, turned into what a program in a terminal expects, and jane's key bindings.
+/// Keys and the mouse, as bytes for the program in a terminal.
 namespace jane
 
 /// Ghostty's encoders, one set for all terminals. Like a `Vt`, it has one owner, who calls `free`.
@@ -114,60 +114,4 @@ fn Keys.mouse(k: Keys, v: Vt, kind: u8, button: u8, mods: u8, x: u16, y: u16, ce
     if Gh.mice_encode(k.mouse_enc, k.mouse_ev, mut out, mut written) != 0 { return [] }
     out.truncate(written)
     out
-}
-
-@derive(Copy, Eq)
-enum Act {
-    None, Help, Wall, Detach, NewSpace, RenameSpace, CloseSpace, Navigate, Goto, PreviousSpace, NextSpace, PreviousAgent, NextAgent
-    NewTab, RenameTab, PreviousTab, NextTab, CloseTab, TabNumber { n: u64 }
-    SplitRight, SplitDown, ClosePane, RenamePane, Zoom, CopyMode, FocusLeft, FocusDown, FocusUp, FocusRight
-    SwapLeft, SwapDown, SwapUp, SwapRight, CycleNext, CyclePrevious, LastPane, ResizeMode, Sidebar
-}
-
-/// The prefix, ctrl+b.
-const PREFIX: u32 = 'b'
-
-fn is_prefix(p: Press) -> bool { p.code == PREFIX && (p.mods & 63) == terminal.MOD_CTRL }
-
-@derive(Copy)
-struct Bind { code: u32, act: Act, mods: u8 = 0 }
-
-/// What the keys after the prefix do: Herdr's defaults, and `a` for the wall.
-fn binds() -> Vec<Bind> {
-    [
-        Bind { code: '?', act: .Help }, Bind { code: 'q', act: .Detach }, Bind { code: 'a', act: .Wall }, Bind { code: 'N', act: .NewSpace }, Bind { code: 'W', act: .RenameSpace }
-        Bind { code: 'D', act: .CloseSpace }, Bind { code: 'w', act: .Navigate }, Bind { code: 'g', act: .Goto }
-        Bind { code: 'c', act: .NewTab }, Bind { code: 'T', act: .RenameTab }, Bind { code: 'p', act: .PreviousTab }, Bind { code: 'n', act: .NextTab }
-        Bind { code: 'X', act: .CloseTab }, Bind { code: 'v', act: .SplitRight }, Bind { code: '-', act: .SplitDown }
-        Bind { code: 'x', act: .ClosePane }, Bind { code: 'P', act: .RenamePane }, Bind { code: 'z', act: .Zoom }, Bind { code: '[', act: .CopyMode }
-        Bind { code: 'h', act: .FocusLeft }, Bind { code: 'j', act: .FocusDown }, Bind { code: 'k', act: .FocusUp }, Bind { code: 'l', act: .FocusRight }
-        Bind { code: 'H', act: .SwapLeft }, Bind { code: 'J', act: .SwapDown }, Bind { code: 'K', act: .SwapUp }, Bind { code: 'L', act: .SwapRight }
-        Bind { code: terminal.KEY_TAB, act: .CycleNext }, Bind { code: terminal.KEY_TAB, act: .CyclePrevious, mods: 1 }
-        Bind { code: 'r', act: .ResizeMode }, Bind { code: 'b', act: .Sidebar }
-    ]
-}
-
-/// What a key does after the prefix, or alone in navigate mode.
-fn find_act(p: Press) -> Act {
-    let mods = p.mods & 63
-    if mods == 0 && p.code >= '1' && p.code <= '9' { return .TabNumber((p.code - '1').to_u64()) }
-    for b in binds() {
-        if b.code != p.code { continue }
-        // A character says itself whether shift was down.
-        let same = if types_text(p.code) { (mods & ~terminal.MOD_SHIFT) == 0 } else { mods == b.mods }
-        if same { return b.act }
-    }
-    .None
-}
-
-/// The lines of the help window: a heading when the key is empty. The keys follow the prefix.
-fn help_lines() -> Vec<(str, str)> {
-    [
-        ("", "after ctrl+b"), ("?", "this help"), ("q", "leave (the terminals keep running)"), ("a", "all terminals at once, live"), ("g", "go to a pane"), ("b", "narrow or wide sidebar"), ("ctrl+b", "type a ctrl+b")
-        ("", "workspaces"), ("w", "pick a workspace"), ("shift+n", "new workspace"), ("shift+w", "rename workspace"), ("shift+d", "close workspace")
-        ("", "tabs"), ("c", "new tab"), ("shift+t", "rename tab"), ("n / p", "next or previous tab"), ("1..9", "go to tab"), ("shift+x", "close tab")
-        ("", "panes"), ("v", "split to the right"), ("minus", "split below"), ("x", "close pane"), ("h/j/k/l", "focus another pane")
-        ("shift+h/j/k/l", "swap with another pane"), ("tab / shift+tab", "next or previous pane"), ("z", "zoom"), ("r", "resize"), ("[", "copy mode"), ("shift+p", "name the pane")
-        ("", "mouse"), ("drag", "select and copy, or move a border"), ("wheel", "scroll back"), ("double click", "copy a word")
-    ]
 }
