@@ -53,3 +53,6 @@ jobs:
         run: ./dev e2e
       - name: Random keys, clicks and sizes
         run: ./dev fuzz 30
+      - name: Use of freed memory
+        if: runner.os == 'Linux'
+        run: ./dev asan 30

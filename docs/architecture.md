@@ -58,6 +58,7 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 - **Unit** (`./dev unit`): beside the code, in `*_tests.blood`.
 - **End to end** (`./dev e2e`): `tests/screen.py` is a terminal around the real program, `tests/bed.py` adds an `hc` core that belongs to the test alone. Each file in `tests/e2e/` is found by itself.
 - **Random actions** (`./dev fuzz`): keys, clicks, pastes and sizes down to one cell. It prints its seed.
+- **Freed memory** (`./dev asan`): the unit tests and the random actions with Clang's address sanitizer, which also watches the calls to C.
 
 ## Moving to a newer Blood
 
