@@ -1,42 +1,158 @@
-/// The git branch of each workspace's folder, for the sidebar.
+/// What git says about the folders of the workspaces.
+///
+/// hc runs one command on each machine for all of its folders together, every ten seconds and when a workspace is in
+/// another folder. A folder that needs longer than the others is asked about in a command of its own kind, so that it
+/// does not hold them up. One without an answer keeps what was known.
 namespace jane
 
-const BRANCH_AGAIN_NS: u64 = 10_000_000_000
+const GIT_EVERY_NS: u64 = 10_000_000_000
+const GIT_QUICK_S: u64 = 2
+const GIT_SLOW_S: u64 = 5
 
-struct Branch { name: str = "", asked_ns: u64 = 0 }
+/// What git says about a workspace's folder. Everything is empty outside of a checkout.
+@derive(Eq)
+struct Git { branch: str = "", ahead: u64 = 0, behind: u64 = 0, top: str = "", common: str = "", linked: bool = false }
+
+/// A folder that git is asked about.
+struct Checkout {
+    machine: str
+    folder: str
+    git: Git = Git {}
+    /// 0 for never.
+    read_ns: u64 = 0
+    asked: bool = false
+    /// It took too long the last time.
+    slow: bool = false
+}
+
+/// Looks at each argument's folder side by side, and prints six fields for each as it is done: its number, the top
+/// folder, the branch, the shared git folder, its own, and the commits ahead and behind. A record has no newline,
+/// because bash writes line by line, which would mix them up. Git before 2.31, which prints `--path-format` back, and
+/// a branch without commits take the second way.
+const GIT_SCRIPT: str = r#"nl='
+'
+IFS=$nl
+set -f
+look() {
+  n=$1 dir=$2 top= branch= common= own= count=
+  out=$(exec git -C "$dir" rev-parse --path-format=absolute --show-toplevel --git-common-dir --git-dir --abbrev-ref=loose HEAD 2>/dev/null)
+  code=$?
+  set -- $out
+  if [ "$code" = 0 ] && [ $# = 4 ]; then
+    top=$1 common=$2 own=$3 branch=$4
+  elif [ -n "$out" ] && cd "$dir" 2>/dev/null && top=$(git rev-parse --show-toplevel 2>/dev/null); then
+    branch=$(git symbolic-ref --short -q HEAD 2>/dev/null)
+    common=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)
+    own=$(cd "$(git rev-parse --git-dir 2>/dev/null)" 2>/dev/null && pwd -P)
+    case $top$branch$common$own in *"$nl"*) top= branch= common= own= ;; esac
+  fi
+  [ -z "$top" ] || count=$(exec git -C "$dir" rev-list --left-right --count 'HEAD...@{upstream}' 2>/dev/null)
+  printf '%s\0%s\0%s\0%s\0%s\0%s\0' "$n" "$top" "$branch" "$common" "$own" "$count"
+}
+i=0
+for dir; do
+  look "$i" "$dir" &
+  i=$((i + 1))
+done
+wait"#
 
 /// The folder that a workspace is in now.
 fn App.space_folder(a: App, i: u64) -> str {
     for t in a.doc.spaces[i].tabs {
         let terms = terms_in(t.root)
-        if terms.len() > 0 && a.term_at(terms[0]) is .Some(k) && a.terms[k].folder() != "" { return a.terms[k].folder() }
+        if terms.len() > 0 { return if a.term_at(terms[0]) is .Some(k) && a.terms[k].folder() != "" { a.terms[k].folder() } else { a.doc.spaces[i].folder.clone() } }
     }
     a.doc.spaces[i].folder.clone()
 }
 
-fn App.branch(a: App, i: u64) -> str { (a.branches.get_cloned(a.space_folder(i)) ?? Branch {}).name }
+/// What is known about the folder of the workspace at `i`.
+fn App.git_of(a: App, i: u64) -> Git {
+    let folder = a.space_folder(i)
+    for c in a.checkouts { if c.folder == folder && c.machine == a.doc.spaces[i].machine { return c.git.clone() } }
+    Git {}
+}
 
-/// Asks git about every folder that it was not asked about for a while.
-fn App.ask_branches(mut a: App) {
+/// Asks about the folders that it is time for.
+fn App.ask_git(mut a: App) {
     let at = now()
-    let folders: Vec<str> = []
+    let wanted: Vec<(str, str)> = []
     for i in 0..a.doc.spaces.len() {
-        let f = a.space_folder(i)
-        if f != "" && !folders.contains(f) { folders.push(f) }
+        let (machine, folder) = (a.doc.spaces[i].machine.clone(), a.space_folder(i))
+        if folder != "" && !wanted.any({ w => w.1 == folder && w.0 == machine }) { wanted.push((machine, folder)) }
     }
-    a.branches.retain { folder, _b => folders.contains(folder) }
-    for f in folders {
-        let old = a.branches.get_cloned(f) ?? Branch {}
-        if old.asked_ns != 0 && at < old.asked_ns + BRANCH_AGAIN_NS { continue }
-        a.branches.insert(f.clone(), Branch { name: old.name, asked_ns: at })
-        a.start(.Branch { folder: f.clone() }, "git", ["-C", f.clone(), "symbolic-ref", "--short", "-q", "HEAD"], 3)
+    a.checkouts.retain { c => wanted.any({ w => w.1 == c.folder && w.0 == c.machine }) }
+    for w in wanted { if !a.checkouts.any({ c => c.folder == w.1 && c.machine == w.0 }) { a.checkouts.push(Checkout { machine: w.0.clone(), folder: w.1.clone() }) } }
+    for m in 0..a.machines.list.len() {
+        let machine = a.machines.list[m].name.clone()
+        if !a.is_up(machine) || !a.checkouts.any({ c => c.machine == machine && c.is_due(at, GIT_EVERY_NS) }) { continue }
+        for slow in [false, true] {
+            // Those that are due soon come along, so that all end up in one round.
+            let folders: Vec<str> = []
+            for c in mut a.checkouts {
+                if c.machine != machine || c.slow != slow || !c.is_due(at, GIT_EVERY_NS / 2) { continue }
+                c.asked = true
+                folders.push(c.folder.clone())
+            }
+            if folders.len() == 0 { continue }
+            let argv = "\"sh\",\"-c\",${quote(GIT_SCRIPT)},\"sh\""
+            for f in folders { argv.push(",${quote(f)}") }
+            // Without a UTF-8 locale some shells garble names that are not ASCII.
+            let there = if machine == "" { "" } else { ",\"on\":${quote(machine)}" }
+            a.ask("machine.exec", "{\"argv\":[$argv],\"env\":{\"LC_ALL\":\"C.UTF-8\"},\"timeout\":${if slow { GIT_SLOW_S } else { GIT_QUICK_S }}$there}", .Git { machine: machine.clone(), folders, slow })
+        }
     }
 }
 
-fn App.got_branch(mut a: App, folder: str, d: Done) {
-    let .Some(old) = a.branches.get_cloned(folder) else { return }
-    let name = if d.ok { d.out.trim().clone() } else { "" }
-    if name == old.name { return }
-    a.branches.insert(folder.clone(), Branch { name, asked_ns: old.asked_ns })
-    a.dirty = true
+priv fn Checkout.is_due(c: Checkout, at: u64, every: u64) -> bool { !c.asked && (c.read_ns == 0 || at >= c.read_ns + every) }
+
+/// What hc's answer to `machine.exec` says that the program printed.
+fn printed(r: std.json.Value) -> str { std.text.from_utf8_lossy(std.enc.base64_decode_vec(std.bytes.of_str(text_of(r, "stdout")), .Standard) ?? []) }
+
+fn App.got_git(mut a: App, machine: str, folders: Vec<str>, slow: bool, r: std.json.Value) {
+    let at = now()
+    let late = flag_of(r, "timed_out")
+    let quick = num_of(r, "ms") < GIT_QUICK_S * 1000
+    let read = read_git(printed(r), folders.len())
+    for i in 0..folders.len() {
+        for c in mut a.checkouts {
+            if c.machine != machine || c.folder != folders[i] { continue }
+            c.asked = false
+            if read[i] is .Some(g) {
+                c.slow = c.slow && (late || !quick)
+                c.read_ns = at
+                if c.git != g {
+                    c.git = g.clone()
+                    a.dirty = true
+                }
+            } else {
+                c.slow = c.slow || late
+                // One that ran into the short limit is asked about again at once, with the long one.
+                if slow || !late { c.read_ns = at }
+            }
+        }
+    }
+}
+
+/// What the script printed, for each of `n` folders. One that has no answer is none.
+fn read_git(out: str, n: u64) -> Vec<Option<Git>> {
+    let all: Vec<Option<Git>> = []
+    for _i in 0..n { all.push(.None) }
+    let f: Vec<str> = []
+    for x in out.split("\0") { f.push(x.clone()) }
+    let at: u64 = 0
+    while at + 6 < f.len() {
+        let i = f[at].parse_u64() ?? n
+        if i < n {
+            let g = Git { top: f[at + 1].clone(), branch: if f[at + 2] == "HEAD" { "" } else { f[at + 2].clone() }, common: f[at + 3].clone(), linked: f[at + 3] != "" && f[at + 4] != "" && f[at + 3] != f[at + 4] }
+            let count: Vec<str> = []
+            for x in f[at + 5].trim().split("\t") { count.push(x.clone()) }
+            if count.len() == 2 {
+                g.ahead = count[0].parse_u64() ?? 0
+                g.behind = count[1].parse_u64() ?? 0
+            }
+            all[i] = .Some(g)
+        }
+        at += 6
+    }
+    all
 }

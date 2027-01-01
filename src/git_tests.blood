@@ -1,0 +1,11 @@
+namespace jane
+
+test "what the script prints" {
+    let out = "1\0/d\0HEAD\0/d/.git\0/d/.git\0\00\0/w/repo\0main\0/w/repo/.git\0/w/repo/.git\02\t1\n\03\0\0\0\0\0\02\0/w/x\0feat\0/w/repo/.git\0/w/repo/.git/worktrees/x\0\04\0/w/cut"
+    let all = read_git(out, 5)
+    assert all[0] is .Some(a) && a == Git { top: "/w/repo", branch: "main", common: "/w/repo/.git", ahead: 2, behind: 1 }
+    assert all[1] is .Some(b) && b.branch == "" && b.top == "/d"
+    assert all[2] is .Some(c) && c.linked && c.branch == "feat"
+    assert all[3] is .Some(d) && d == Git {}
+    assert all[4] is .None
+}

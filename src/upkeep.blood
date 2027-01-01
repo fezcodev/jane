@@ -41,7 +41,7 @@ fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
     a.watch_machines()
     a.tell_places()
     a.tell_seen()
-    a.ask_branches()
+    a.ask_git()
 }
 
 fn App.tell_places(mut a: App) {

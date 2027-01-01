@@ -15,6 +15,7 @@ enum Ask {
     DocGet { machine: str, turn: u64 }
     DocSet { machine: str, turn: u64 }
     Machines
+    Git { machine: str, folders: Vec<str>, slow: bool }
     Attach { address: str, serial: u64 }
     Run { launch: Launch }
     Check { address: str }
@@ -58,6 +59,7 @@ fn App.lost(mut a: App) needs { Gh } {
     a.event_text.clear()
     a.machines.asked = false
     a.launching.clear()
+    for c in mut a.checkouts { c.asked = false }
     for m in mut a.machines.list { m.slot.lost() }
     a.unsettle()
     for p in mut a.panes {
@@ -195,6 +197,7 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
         }
         .DocGet { machine, turn } => a.got_layout(machine, turn, why, kind, r)
         .DocSet { machine, turn } => a.wrote_layout(machine, turn, why, kind, r)
+        .Git { machine, folders, slow } => a.got_git(machine, folders, slow, r)
         .Machines => a.got_machines(why, r)
         .Attach { address, serial } => a.attached(address, serial, why, num_of(r, "channel").to_u32())
         .Run { launch } => a.launched(launch, why, r)

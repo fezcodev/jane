@@ -13,7 +13,7 @@ fn App.draw_sidebar(mut a: App, mut g: terminal.Grid) {
     let n = a.doc.spaces.len()
     // A workspace has a second line when its folder is on a git branch. The shown one must fit.
     let branches: Vec<str> = []
-    for i in 0..n { branches.push(a.branch(i)) }
+    for i in 0..n { branches.push(a.git_of(i).branch.clone()) }
     let first: u64 = 0
     loop {
         let used: u16 = 2
