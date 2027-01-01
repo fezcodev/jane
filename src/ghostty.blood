@@ -12,6 +12,8 @@ const SET_MODE_DEFAULT: i32 = 34
 const SET_MODE: i32 = 35
 
 // Keys of ghostty_terminal_get.
+const GET_CURSOR_X: i32 = 3
+const GET_CURSOR_Y: i32 = 4
 const GET_SCREEN: i32 = 6
 const GET_SCROLLBAR: i32 = 9
 const GET_MOUSE_TRACKING: i32 = 11
@@ -102,6 +104,7 @@ extern service Gh {
     fn term_scroll(t: u64, move to: ScrollTo) -> i32 = "ghostty_terminal_scroll_viewport"
     fn term_compress(t: u64, mode: i32, mut out: i32) -> i32 = "ghostty_terminal_compress"
     fn get_i32(t: u64, key: i32, mut out: i32) -> i32 = "ghostty_terminal_get"
+    fn get_u16(t: u64, key: i32, mut out: u16) -> i32 = "ghostty_terminal_get"
     fn get_bool(t: u64, key: i32, mut out: bool) -> i32 = "ghostty_terminal_get"
     fn get_color(t: u64, key: i32, @ptr mut out: [u8]) -> i32 = "ghostty_terminal_get"
     fn get_bar(t: u64, key: i32, mut out: Scrollbar) -> i32 = "ghostty_terminal_get"

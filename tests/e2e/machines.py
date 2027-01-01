@@ -216,20 +216,6 @@ def test_a_slow_machine(t):
     same(c.layout()[1], version)
 
 
-def test_a_restart_goes_back_to_a_linked_machine(t):
-    t.link("box")
-    far_space(t)
-    t.ready()
-    t.click(*t.find("far-work"))
-    t.act("z")
-    t.see("I am box")
-    t.act("q")
-    t.wait(1)
-    t.start()
-    t.see("far-work", 15)
-    t.see("I am box", 5)
-
-
 def test_a_hidden_tab_first_shown_while_its_machine_is_away_loads_later(t):
     far = t.link("box")
     c, _ = far_space(t)
@@ -293,3 +279,24 @@ def test_after_the_last_shell_here_ends_its_row_still_makes_a_new_one(t):
     t.act("N")
     t.until("one here", lambda: len(t.client().layout()[0]["spaces"]) == 1)
     same(len(c.layout()[0]["spaces"]), 1)
+
+
+def test_jane_opens_on_the_linked_workspace_that_was_left(t):
+    t.link("box")
+    far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    t.act("v")
+    t.see("┐┌")
+    t.act("h")
+    t.act("z")
+    t.gone("┐┌")
+    t.see("I am box")
+    t.act("q")
+    t.wait(1)
+    t.start()
+    t.see("I am box", 15)
+    t.gone("┐┌")
+    t.act("z")
+    t.see("┐┌")

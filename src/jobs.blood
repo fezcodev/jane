@@ -36,7 +36,7 @@ priv fn App.over(mut a: App, move what: Errand, d: Done) {
     match what {
         .Forget => ()
         .Host => { if d.ok && d.out.trim() != "" { a.popup_owner = "${d.out.trim()}:${std.os.current_pid()}" } }
-        .Owner { popup } => { if !d.ok { a.kill(popup) } }
+        .Owner { popup } => { if d.ok && d.out.trim() == "gone" { a.kill(popup) } }
         .JaneNews => a.got_news(false, d)
         .HcNews => a.got_news(true, d)
         .HcUpdate => a.hc_updated(d)

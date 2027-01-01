@@ -61,8 +61,6 @@ struct Machines {
     last: Map<str, str> = Map.new()
     /// A machine without spaces that the user picked, for new work.
     picked: Option<str> = .None
-    /// The space that was shown when jane ended, on a machine whose layout is not there yet. A key or a click forgets it.
-    wanted: str = ""
     asked: bool = false
     asked_ns: u64 = 0
     /// Counts the questions for the list. Only the answer to the last one counts.
@@ -159,6 +157,9 @@ fn App.home_of(a: App, id: str) -> str {
 
 /// Whether the layout of the machine where hc is was read at least once.
 fn App.is_loaded(a: App) -> bool { a.machines.list[0].slot.ready }
+
+/// Whether the layout of a linked machine was not read yet.
+fn App.is_to_come(a: App, name: str) -> bool { name != "" && !(a.machine_at(name) is .Some(i) && a.machines.list[i].slot.ready) }
 
 fn App.edited(a: App, e: Edit) -> str {
     if e is .Gone { term } {
@@ -317,7 +318,6 @@ fn App.got_layout(mut a: App, machine: str, turn: u64, why: str, kind: str, r: s
     if !a.machines.list[i].slot.read(machine, move value, num_of(r, "version")) { return }
     if a.machines.list[i].slot.trouble != "" { a.fail_with(a.refusal(machine)) }
     a.gather()
-    if a.machines.wanted != "" && a.doc.space_index(a.machines.wanted) is .Some(_) { a.show_space(std.mem.take(mut a.machines.wanted)) }
     if first && machine == "" && a.machines.list[i].slot.ready && a.doc.spaces.len() == 0 && !a.hides("") { a.new_space_on("", a.home_on(""), "") }
 }
 

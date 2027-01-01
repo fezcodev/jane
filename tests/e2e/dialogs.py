@@ -310,7 +310,7 @@ def test_menus_by_keys_and_mouse(t):
     t.see("copied to clipboard")
     right(t, 40, 10)
     press(t, "Swap with focused pane")
-    t.see(r"[$#%] *││ready>")
+    t.see(r"││(?!ready>)[^│ ][^│]*││ready>")
     right(t, 100, 10)
     press(t, "Close pane")
     t.gone("┐┌")

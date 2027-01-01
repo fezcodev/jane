@@ -17,6 +17,8 @@ struct App {
     prefs: Prefs = Prefs {}
     /// What was on the screen last time, until the layout is there.
     left: Option<View> = .None
+    /// The workspace of `left`, while the layout of its linked machine is still to come.
+    homing: str = ""
     chores: Vec<Chore> = []
 
     // loop.blood

@@ -38,14 +38,11 @@ fn App.laid_out(mut a: App) needs { Gh } {
     }
     a.fix_view()
     for z in std.mem.take(mut a.zoomed_for) { if a.doc.place(z.1) is .Some(_) { a.zoomed_for.push(z.clone()) } else { a.zoomed.retain { t => t != z.0 } } }
-    for z in std.mem.take(mut a.zoomed) { if a.doc.tab_place(z) is .Some(_) || a.may_come(z) { a.zoomed.push(z.clone()) } }
+    for z in std.mem.take(mut a.zoomed) { if a.doc.tab_place(z) is .Some(_) || a.is_to_come(machine_of(z)) || a.hides(machine_of(z)) { a.zoomed.push(z.clone()) } }
     a.rows_old()
     a.stale = true
     a.dirty = true
 }
-
-/// Whether something that is not there is on a linked machine whose layout nobody has read yet, or which is hidden.
-fn App.may_come(a: App, id: str) -> bool { id.contains("/") && !(a.machine_at(machine_of(id)) is .Some(i) && a.machines.list[i].slot.ready && !a.hides(machine_of(id))) }
 
 /// Keeps the shown space, tab and pane among those that exist.
 fn App.fix_view(mut a: App) {
@@ -55,9 +52,8 @@ fn App.fix_view(mut a: App) {
         a.space_at = 0
         return
     }
-    let back = a.go_back()
+    a.go_back()
     if a.doc.space_index(a.space) is .Some(i) { a.space_at = i } else {
-        if back && a.may_come(a.space) { a.machines.wanted = a.space.clone() }
         a.space_at = std.num.min<u64>(a.space_at, n - 1)
         a.space = a.doc.spaces[a.space_at].id.clone()
     }
