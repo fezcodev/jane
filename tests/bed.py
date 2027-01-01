@@ -34,7 +34,8 @@ class Bed:
         """Starts jane. The one before, if any, is closed."""
         self.leave()
         jane = os.environ.get("JANE", HERE + "/jane")
-        self.app = Screen([CORE, "run", self.root, "env", f"HOME={home or self.root}", jane, "--socket", self.socket, *args], cols, rows)
+        self.command = [CORE, "run", self.root, "env", f"HOME={home or self.root}", jane, "--socket", self.socket, *args]
+        self.app = Screen(self.command, cols, rows)
         return self.app
 
     def ready(self, **size):

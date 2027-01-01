@@ -4,9 +4,10 @@ actor.py echo MARK          answers every key with the next glyph of a long row,
 actor.py full LINES MARK    fills its scrollback, and again at every Enter
 actor.py eat MARK           takes pasted text, and says how much it was
 actor.py stream MARK        prints 200 lines of text a second, as an agent does when it answers
+actor.py noise MARK SEED     prints random text and terminal commands, a round for every Enter
 actor.py agent MARK         draws like a busy coding agent: a spinner, a title that turns and text that streams
 """
-import os, sys, termios, time, tty
+import os, random, sys, termios, time, tty
 
 # One cell wide, and in no text that a program around the terminal would draw itself.
 GLYPHS, GLYPH_COUNT = 0x1401, 350
@@ -92,6 +93,24 @@ def stream(own):
         time.sleep(max(0, at - time.perf_counter()))
 
 
+def noise(own, seed):
+    """Random output in rounds. Each ends with a mark in the last row and goes on after a key."""
+    rng = random.Random(seed)
+    n = lambda most: rng.randint(1, most)
+    text = lambda: rng.choice(["a few words ", "x", "漢字", "é", "── ", "a longer piece of text that may well wrap ", "\t", "   "])
+    move = lambda: rng.choice([f"\x1b[{n(30)};{n(60)}H", f"\x1b[{n(9)}{rng.choice('ABCDEFG')}", "\r", "\b", "\r\n", "\r\n", "\n", "\x1bM"])
+    edit = lambda: rng.choice([f"\x1b[{n(5)}{rng.choice('LMPX@ST')}", f"\x1b[{rng.randrange(3)}{rng.choice('JK')}"])
+    turn = lambda: rng.choice([f"\x1b[{n(9)};{n(30) + 3}r", "\x1b[r", "\x1b[3J", "\x1b[?2026h", "\x1b[?2026l", "\x1b7", "\x1b8"])
+    lines_ = lambda: "".join(lines(n(1000), n(60)))
+    while True:
+        for _ in range(40):
+            write("".join(rng.choices([text, move, edit, turn, lines_], [50, 25, 8, 3, 1])[0]() for _ in range(n(40))))
+            time.sleep(rng.choice([0, 0, 0.002, 0.01, 0.03]))
+        write(f"\x1b[?2026l\x1b[r\x1b[999;1H\x1b[2K{mark(own)}")
+        while b"\r" not in os.read(0, 64):
+            pass
+
+
 if __name__ == "__main__":
     tty.setraw(0, termios.TCSANOW)
-    {"echo": echo, "full": full, "agent": agent, "eat": eat, "stream": stream}[sys.argv[1]](*map(int, sys.argv[2:]))
+    {"echo": echo, "full": full, "agent": agent, "eat": eat, "stream": stream, "noise": noise}[sys.argv[1]](*map(int, sys.argv[2:]))
