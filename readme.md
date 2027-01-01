@@ -19,9 +19,10 @@ jane is unofficial and not affiliated with Herdr.
 - The mouse: select and copy, scroll back, move borders, click tabs and agents
 - Copy mode, a finder for panes, and a list of agents with what each is doing
 - `ctrl+b a`: all terminals at once, live, with those that wait for you marked
+- Tells you when an agent waits for you or is done, with a sound, and as a notification if you turn that on
 - hc goes away and comes back: jane connects again
 
-**Not yet:** a settings window, more themes, other machines (`--remote`), images, notifications and sounds, worktrees. [docs/parity.md](docs/parity.md) has the whole list.
+**Not yet:** a settings window, more themes, other machines (`--remote`), images, worktrees. [docs/parity.md](docs/parity.md) has the whole list.
 
 ## Install
 
@@ -84,7 +85,21 @@ accent = "#ff8000"
 
 [ui]
 sidebar_width = 30
+window_title = "{hostname}: {workspace}"  # also {tab}, {pane}, {terminal_title}; "" leaves the title alone
+
+[ui.toast]
+delivery = "system"                       # when an agent waits or is done: off, herdr (a card in jane), terminal, system
+delay_seconds = 1                         # it has to last this long
+
+[ui.sound]
+enabled = true
+request_path = "waits.mp3"                # your own sounds, beside this file
+
+[ui.sound.agents]
+codex = "off"
 ```
+
+`ctrl+b o` opens the pane that the card on the screen is about.
 
 ## Credits
 

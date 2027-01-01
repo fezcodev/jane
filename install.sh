@@ -65,6 +65,7 @@ main() {
 
   # The new file takes the name of the old one at once, so a jane that runs keeps its own.
   mkdir -p "$bin"
+  [ ! -d "$bin/jane" ] || die "$bin/jane is a folder; nothing was changed"
   new=$(mktemp "$bin/.jane.XXXXXX") || die "cannot write to $bin"
   cat "$tmp/jane" >"$new"
   chmod 755 "$new"

@@ -1,0 +1,217 @@
+/// What programs say to the terminal around them: the bell, a text for the clipboard, a notification.
+///
+/// Each `Vt` listens for these in what it is fed, and `App.pass_on` hands them to the host. Anything that has a
+/// `Vt` of its own, such as a popup, calls it with `Vt.take_said`.
+namespace jane
+
+/// The longest text for the clipboard, in base64, and the longest notification.
+const CLIP_MOST: u64 = 4 << 20
+const NOTICE_MOST: u64 = 64 << 10
+const PARTS_MOST: u64 = 16
+/// How long a copy of something may come after the original. See `Twice`.
+const ECHO_NS: u64 = 1_000_000_000
+
+@derive(Eq)
+enum Said {
+    Bell
+    /// `text` stays in base64, as it goes on.
+    Clip { primary: bool, text: str }
+    Notice { title: str, body: str }
+}
+
+@derive(Copy, Eq)
+priv enum Reading { Nothing, Escape, Text }
+
+priv struct Part { id: str, title: str = "", body: str = "" }
+
+/// Finds OSC 9, 52, 99 and 777 in a stream that comes in pieces. Ghostty reads some of these too, but it drops
+/// notifications over 2 KB.
+struct Scan { priv state: Reading = .Nothing, priv held: Vec<u8> = [], priv parts: Vec<Part> = [], said: Vec<Said> = [], replies: Vec<u8> = [] }
+
+/// Whether `held` begins with something that counts, or may still become that.
+priv fn counts(held: [u8], whole: bool) -> bool {
+    for p in ["9;", "52;", "99;", "777;notify;"] {
+        let n = std.num.min<u64>(p.len(), held.len())
+        if std.bytes.of_str(p)[0..n] == held[0..n] && (n == p.len() || !whole) { return true }
+    }
+    false
+}
+
+fn Scan.read(mut s: Scan, data: [u8]) {
+    let (i, n): (u64, u64) = (0, data.len())
+    if n == 0 { return }
+    if s.state == Reading.Escape {
+        s.state = .Nothing
+        if data[0] == ']' {
+            s.state = .Text
+            i = 1
+        }
+    }
+    while i < n {
+        if s.state != Reading.Text {
+            i = std.bytes.find(data, i, n, b"\x1b]") + 2
+            if i >= n + 2 {
+                if data[n - 1] == 27 { s.state = .Escape }
+                return
+            }
+            s.state = .Text
+            continue
+        }
+        let from = i
+        while i < n && !(data[i] is 7 | 24 | 26 | 27) && (i - from < 16 || s.held.len() > 0) { i += 1 }
+        s.held.push_bytes(data[from..i])
+        if !counts(s.held, false) || s.held.len() > CLIP_MOST {
+            s.held.clear()
+            s.state = .Nothing
+            continue
+        }
+        if i == n { return }
+        let b = data[i]
+        if !(b is 7 | 24 | 26 | 27) { continue }
+        s.state = .Nothing
+        if b is 7 | 27 && counts(s.held, true) { s.close(b) }
+        s.held.clear()
+        // An escape ends the text, and may begin the next one.
+        if b != 27 { i += 1 }
+        if i == n - 1 && b == 27 {
+            s.state = .Escape
+            return
+        }
+    }
+}
+
+priv fn Scan.close(mut s: Scan, end: u8) {
+    let held = std.mem.take(mut s.held)
+    if held[0] == '5' {
+        let at = std.bytes.find_byte(held, 3, held.len(), ';')
+        if at >= held.len() { return }
+        for b in held[at + 1..held.len()] {
+            if !((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b is '+' | '/' | '=') { return }
+        }
+        let to = std.text.from_utf8_lossy(held[3..at])
+        s.said.push(.Clip { primary: to.contains("p") && !to.contains("c"), text: std.text.from_utf8_lossy(held[at + 1..held.len()]) })
+        return
+    }
+    if held.len() > NOTICE_MOST { return }
+    let text = std.text.from_utf8_lossy(held)
+    if text.starts_with("99;") { s.part(text[3..text.len()], end) } else if text.starts_with("9;") {
+        if !is_command(text[2..text.len()]) { s.notice("", text[2..text.len()].clone()) }
+    } else {
+        let rest = text[11..text.len()]
+        let at = rest.find(";") catch { NotFound => rest.len() }
+        s.notice(rest[0..at].clone(), if at < rest.len() { rest[at + 1..rest.len()].clone() } else { "" })
+    }
+}
+
+priv fn Scan.notice(mut s: Scan, move title: str, move body: str) {
+    // A program that does nothing else cannot fill the memory.
+    if (title != "" || body != "") && s.said.len() < 64 { s.said.push(.Notice { title, body }) }
+}
+
+/// OSC 9 is also the prefix of ConEmu's commands, such as `9;4;1;50` for progress.
+priv fn is_command(text: str) -> bool {
+    let end = text.find(";") catch { NotFound => text.len() }
+    let n = text[0..end].parse_u64() ?? 0
+    n >= 1 && n <= 12 && (end < text.len() || n is 5 | 10 | 12)
+}
+
+/// Kitty's notifications come in parts: `key=value:key=value;text`.
+priv fn Scan.part(mut s: Scan, text: str, end: u8) {
+    let at = text.find(";") catch { NotFound => text.len() }
+    let (id, kind, whole, coded) = ("", "title", true, false)
+    let rest = text[0..at].clone()
+    while rest != "" {
+        let cut = rest.find(":") catch { NotFound => rest.len() }
+        let pair = rest[0..cut].clone()
+        rest = if cut < rest.len() { rest[cut + 1..rest.len()].clone() } else { "" }
+        if pair.starts_with("i=") { id = pair[2..pair.len()].clone() }
+        else if pair.starts_with("p=") { kind = pair[2..pair.len()].clone() }
+        else if pair == "d=0" { whole = false }
+        else if pair == "e=1" { coded = true }
+    }
+    if kind == "?" {
+        s.replies.push_str("\u{1b}]99;i=${clean(id, 64)}:p=?;p=title,body")
+        if end == 7 { s.replies.push(7) } else { s.replies.push_bytes(b"\x1b\\") }
+        return
+    }
+    let data = if at < text.len() { text[at + 1..text.len()].clone() } else { "" }
+    if coded {
+        let raw = std.enc.base64_decode_vec(std.bytes.of_str(data.trim()), .Standard) catch { std.Malformed { .. } => return }
+        data = std.text.from_utf8_lossy(raw)
+    }
+    let p = s.parts.find_index({ x => x.id == id }) ?? s.parts.len()
+    if p == s.parts.len() {
+        if !(kind is "title" | "body") { return }
+        if p == PARTS_MOST {
+            let _ = s.parts.try_remove(0)
+            p -= 1
+        }
+        s.parts.push(Part { id })
+    }
+    if kind == "title" && s.parts[p].title.len() + data.len() <= NOTICE_MOST { s.parts[p].title.push(data) }
+    if kind == "body" && s.parts[p].body.len() + data.len() <= NOTICE_MOST { s.parts[p].body.push(data) }
+    if !whole { return }
+    let done = s.parts[p].clone()
+    let _ = s.parts.try_remove(p)
+    s.notice(done.title, done.body)
+}
+
+/// Everything since the last call.
+fn Vt.take_said(mut v: Vt) -> Vec<Said> {
+    let out = std.mem.take(mut v.scan.said)
+    let bells: u64 = 0
+    let _ = std.hot.try_with_box_mut<Effects, ()>(v.effects) { mut e =>
+        bells = e.bells
+        e.bells = 0
+    }
+    for _i in 0..std.num.min<u64>(bells, 16) { out.push(.Bell) }
+    out
+}
+
+/// A pane that loads its history has two streams for a moment, and each carries what the program says. The one
+/// that shows passes it on at once. This keeps what only one of them had so far, so that everything counts once.
+struct Twice { priv shown: Vec<Said> = [], priv loading: Vec<Said> = [], priv echoes: Vec<Said> = [], priv until: u64 = 0 }
+
+priv fn pair(said: [Said], mut own: Vec<Said>, mut other: Vec<Said>) {
+    for s in said {
+        if other.find_index({ x => x == s }) is .Some(i) { let _ = other.try_remove(i) } else if own.len() < 64 { own.push(s.clone()) }
+    }
+}
+
+fn Twice.reset(mut t: Twice) {
+    t.shown.clear()
+    t.loading.clear()
+}
+
+/// What the stream that shows said. Returns what is new of it.
+fn Twice.heard(mut t: Twice, said: [Said], loads: bool, at: u64) -> Vec<Said> {
+    if loads { pair(said, mut t.shown, mut t.loading) }
+    if at >= t.until { t.echoes.clear() }
+    let out: Vec<Said> = []
+    for s in said {
+        if t.echoes.find_index({ x => x == s }) is .Some(i) { let _ = t.echoes.try_remove(i) } else { out.push(s.clone()) }
+    }
+    out
+}
+
+fn Twice.loaded(mut t: Twice, said: [Said]) { pair(said, mut t.loading, mut t.shown) }
+
+/// The loaded stream takes over. Returns what the other one had not said yet.
+fn Twice.swap(mut t: Twice, at: u64) -> Vec<Said> {
+    t.echoes = std.mem.take(mut t.shown)
+    t.until = at + ECHO_NS
+    std.mem.take(mut t.loading)
+}
+
+/// Gives what a program said to the host.
+fn App.pass_on(mut a: App, address: str, said: [Said]) {
+    let rang = false
+    for s in said {
+        match s {
+            .Bell => { rang = true }
+            .Clip { primary, text } => a.host_out.push_str("\u{1b}]52;${if primary { "p" } else { "c" }};$text\u{7}")
+            .Notice { title, body } => a.program_says(address, title, body)
+        }
+    }
+    if rang { a.host_out.push(7) }
+}

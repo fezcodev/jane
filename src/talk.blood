@@ -54,6 +54,7 @@ fn App.lost(mut a: App) {
     a.asks.clear()
     a.early.clear()
     a.checking.clear()
+    a.seen.clear()
     a.event_text.clear()
     a.slot.reading = false
     a.slot.sent = 0
@@ -79,7 +80,10 @@ fn App.greeted(mut a: App, line: [u8]) -> str {
     if num_of(r, "generation") > 1 { return "this hc is newer than this jane understands; run `jane update`" }
     if num_of(r, "generation") != 1 || !flag_of(r, "framed") { return "this hc is too old for jane; run `hc update`" }
     a.hc_is(text_of(r, "version"))
-    if r.get_view("core") is .Some(core) { a.core = text_of(core, "name") }
+    if r.get_view("core") is .Some(core) {
+        a.core = text_of(core, "name")
+        a.core_id = text_of(core, "id")
+    }
     if r.get_view("features") is .Some(f) && f is .List { items } {
         for i in 0..items.len() { if items[i].as_str_view() is .Some(s) && s == "automatic_input" { a.automatic = true } }
     }

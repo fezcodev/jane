@@ -16,12 +16,16 @@ struct Config {
     sidebar: u16 = 26
     experimental: Experimental = Experimental {}
     update: Updating = Updating {}
+    /// Notifications, sounds and the title of the window: `telling.blood` and `titles.blood`.
+    toasts: Toasts = Toasts {}
+    sounds: Sounds = Sounds {}
+    window_title: WindowTitle
     /// What is wrong in the file, in the words that the user sees.
     problems: Vec<str> = []
 }
 
 fn Config.standard() -> Config {
-    let c = Config { theme: Theme.terminal(), prefix: Chord { code: 'b', mods: terminal.MOD_CTRL }, binds: [] }
+    let c = Config { theme: Theme.terminal(), prefix: Chord { code: 'b', mods: terminal.MOD_CTRL }, binds: [], window_title: WindowTitle.read(WINDOW_TITLE) }
     c.bind_rest([])
     c
 }
@@ -78,6 +82,7 @@ priv fn Config.read_theme(mut c: Config, v: toml.Value) {
 
 priv fn Config.read_ui(mut c: Config, v: toml.Value) {
     if v.get_int("sidebar_width") is .Some(n) { c.sidebar = std.num.min<i64>(std.num.max<i64>(n, 18), 60).to_u16() }
+    c.read_telling(v)
 }
 
 /// What the user binds comes first; a default that wants the same key gives way.

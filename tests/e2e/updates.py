@@ -67,3 +67,23 @@ def test_an_update_of_hc_that_fails_says_why(t):
     t.click(*t.find("u update hc"))
     t.see(r"That failed: no room left \(make some\)")
     t.see("u try again")
+
+
+def test_ctrl_u_does_not_update_hc(t):
+    start(t, hc="99.0.0", line="exit 1")
+    open_notice(t)
+    t.send("\x15")
+    t.wait(1)
+    same(os.path.exists(t.root + "/asked"), False)
+
+
+def test_leaving_during_an_update_still_tells_that_it_failed(t):
+    start(t, hc="99.0.0", line='sleep 3; echo \'{"error": {"kind": "refused", "message": "no room left"}}\' >&2; exit 1')
+    open_notice(t)
+    t.send("u")
+    t.see("Updating hc")
+    t.send("\x1b")
+    t.gone("update ready")
+    t.act("q")
+    t.see("waiting until hc is updated")
+    t.see("hc was not updated: no room left", 10)

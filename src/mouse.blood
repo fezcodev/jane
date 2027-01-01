@@ -36,6 +36,10 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
     }
     if kind != terminal.MOUSE_PRESS { return }
     if a.error != "" { a.error = "" }
+    if button == 0 && a.on_card(x, y) {
+        a.open_card()
+        return
+    }
     if a.picked.address != "" && a.mode != Mode.Copy { a.unpick() }
     if tile is .Some(t) {
         let id = a.tiles.tiles[t].id.clone()

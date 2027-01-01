@@ -22,6 +22,7 @@ fn all_known() -> Vec<Known> {
         known("wall", .Wall, "prefix+a", g, "all terminals at once, live")
         known("goto", .Goto, "prefix+g", g, "go to a pane")
         known("toggle_sidebar", .Sidebar, "prefix+b", g, "narrow or wide sidebar")
+        known("open_notification_target", .OpenCard, "prefix+o", g, "go to the pane of the last notification")
         known("previous_agent", .PreviousAgent, "", g, "previous agent")
         known("next_agent", .NextAgent, "", g, "next agent")
         known("workspace_picker", .Navigate, "prefix+w", w, "pick a workspace")

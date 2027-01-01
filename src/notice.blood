@@ -66,7 +66,8 @@ priv fn App.notice_lines(a: App, w: u16) -> Vec<Line> {
 }
 
 fn App.notice_key(mut a: App, top: u64, p: Press) {
-    if p.code == 'u' { a.update_hc() }
+    // ctrl+u scrolls elsewhere, and this one cannot be taken back.
+    if p.code == 'u' && (p.mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)) == 0 { a.update_hc() }
     if p.code == 'q' || p.code == terminal.KEY_ENTER { return }
     let to = if p.code == 'j' || p.code == terminal.KEY_DOWN { top + 1 }
         else if p.code == 'k' || p.code == terminal.KEY_UP { if top > 0 { top - 1 } else { 0 } }

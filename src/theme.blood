@@ -17,6 +17,7 @@ struct Theme {
     green: terminal.Color
     yellow: terminal.Color
     red: terminal.Color
+    blue: terminal.Color
     teal: terminal.Color
 }
 
@@ -26,7 +27,7 @@ fn Theme.terminal() -> Theme {
     Theme {
         accent: terminal.ansi(4), panel_bg: none, sidebar_bg: none, active_row_bg: terminal.ansi(8), surface0: none, surface_dim: terminal.ansi(0)
         overlay0: terminal.ansi(7), overlay1: terminal.ansi(15), text: none, subtext0: terminal.ansi(7), mauve: terminal.ansi(5)
-        green: terminal.ansi(2), yellow: terminal.ansi(3), red: terminal.ansi(9), teal: terminal.ansi(6)
+        green: terminal.ansi(2), yellow: terminal.ansi(3), red: terminal.ansi(9), blue: terminal.ansi(4), teal: terminal.ansi(6)
     }
 }
 
@@ -55,6 +56,7 @@ fn Theme.set(mut t: Theme, name: str, color: terminal.Color) -> bool {
         "green" => { t.green = color }
         "yellow" => { t.yellow = color }
         "red" => { t.red = color }
+        "blue" => { t.blue = color }
         "teal" => { t.teal = color }
         _ => return false
     }

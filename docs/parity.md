@@ -55,7 +55,8 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `split_vertical`, `split_horizontal`, `close_pane`, `rename_pane`, `zoom`, `copy_mode`, `resize_mode` | done | Bindable. |
 | `focus_pane_*`, `swap_pane_*`, `cycle_pane_*` | done | Bindable. |
 | `navigate_*` | missing | Fixed keys for now. |
-| `settings`, `machines`, `reload_config`, `open_notification_target` | missing | |
+| `open_notification_target` | done | Bindable. |
+| `settings`, `machines`, `reload_config` | missing | |
 | `new_worktree`, `open_worktree`, `remove_worktree` | missing | |
 | `move_tab_previous`, `move_tab_next`, `switch_workspace`, `focus_agent` | missing | |
 | `edit_scrollback`, `clear_pane`, `resize_pane_*`, `remote_image_paste` | missing | |
@@ -81,7 +82,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | Marked text, cursor of copy mode | done | |
 | Links: hover and click | missing | |
 | Popup terminals | missing | |
-| Toasts and banners | part | Errors show in the line at the bottom. |
+| Toasts and banners | done | Cards for news, short notes, and lines at the top right for what lasts, such as a problem in the config. Errors show in the line at the bottom. |
 | Images in panes | missing | Programs hear that there are none. |
 | No connection | done | A note, and jane connects again by itself. |
 
@@ -118,11 +119,14 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 
 | | Status | Notes |
 |---|---|---|
-| Titles of terminals | part | The finder shows them. Missing: the title of jane's own window. |
-| Notifications | missing | |
-| Sounds | missing | |
-| Bell | done | |
-| Light and dark themes by the host's background | missing | Programs hear the host's colors through `hc`. |
+| Title of jane's window (`ui.window_title`) | done | `{hostname}` is the name of the core. |
+| Titles of terminals | done | A spinner that turns in front of a title draws nothing. |
+| Agents that need somebody or are done: `off`, `herdr`, `terminal`, `system` | done | Also for what happened while the connection was gone. A click on a notification of the system does not open the pane. |
+| Programs that notify by OSC 9, 99 or 777 | done | They go the same way, without a sound. Agents are told by their state instead. |
+| Sounds per state and per agent (`ui.sound`) | done | jane computes its own two sounds. `path`, `done_path` and `request_path` name others, as MP3. `JANE_DISABLE_SOUND` or `HERDR_DISABLE_SOUND` turns them off. |
+| Several clients on one machine | done | Of those that share a core, one plays the sounds and asks the system. |
+| Bell, and OSC 52 for the clipboard | done | Programs cannot read the clipboard. |
+| Light and dark themes by the host's background | part | jane knows the mode of the host. Missing: themes that follow it. |
 
 ## Config
 
@@ -133,7 +137,8 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `[keys]` | part | See above. |
 | `[theme]` `name`, `custom` | part | One theme, `terminal`, which uses the colors of your terminal. Each color can be changed. Missing: the other 17 themes, light and dark. |
 | `ui.sidebar_width` | done | |
-| The rest of `[ui]`, with sidebar, toast and sound | missing | |
+| `ui.toast`, `ui.sound`, `ui.window_title` | done | |
+| The rest of `[ui]`, with the sidebar | missing | |
 | `[terminal]`: shell, folder of new terminals, images | missing | New terminals start in the folder of the focused one. |
 | `[update]` | done | `version_check`. `channel` and `manifest_check` have no meaning here and are accepted. |
 | `worktrees.directory`, `advanced.scrollback_limit_bytes` | missing | The scrollback holds 10 MB for each pane. |

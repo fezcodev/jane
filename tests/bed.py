@@ -1,5 +1,5 @@
 """A test bed: an hc core of its own, and jane on it in a terminal of its own."""
-import base64, json, os, re, subprocess
+import base64, json, os, re, socket, subprocess
 from screen import Screen
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -16,6 +16,12 @@ class Bed:
         self.root = self.core("start")
         self.socket = self.root + "/run/herdr-core/t.sock"
         self.app = None
+        # Nothing in a test plays a sound or shows a notification on the machine. These only write down their arguments.
+        os.mkdir(self.root + "/bin")
+        for name in ("afplay", "paplay", "terminal-notifier", "osascript", "notify-send", "gdbus"):
+            with open(f"{self.root}/bin/{name}", "w") as f:
+                f.write(f'#!/bin/sh\nline=$(printf "|%s" "$@")\necho "{name}$line" >>"{self.root}/told"\nfor f; do :; done\n[ ! -f "$f" ] || cp "$f" "{self.root}/played"\n[ ! -e "{self.root}/no-{name}" ]\n')
+                os.fchmod(f.fileno(), 0o755)
 
     def core(self, *args):
         done = subprocess.run([CORE, *args], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
@@ -27,8 +33,34 @@ class Bed:
         """Runs hc against the test core and returns what it prints."""
         return self.core("hc", self.root, *args)
 
+    def told(self):
+        """What jane had the system play and show, as `program|argument|...`."""
+        if not os.path.exists(self.root + "/told"):
+            return []
+        with open(self.root + "/told") as f:
+            return f.read().splitlines()
+
+    def config(self, text):
+        os.makedirs(self.root + "/config/jane", exist_ok=True)
+        with open(self.root + "/config/jane/config.toml", "w") as f:
+            f.write(text)
+
     def terminals(self):
         return json.loads(self.hc("ls"))["terminals"]
+
+    def call(self, method, **params):
+        """Asks the core directly, as jane does."""
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(5)
+            s.connect(self.socket)
+            hello = {"jsonrpc": "2.0", "id": 0, "method": "hello", "params": {"generation": 1}}
+            with s.makefile("rw") as f:
+                f.write(json.dumps(hello) + "\n" + json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n")
+                f.flush()
+                while True:
+                    answer = json.loads(f.readline())
+                    if answer.get("id") == 1:
+                        return answer["result"]
 
     def start(self, cols=120, rows=34, args=(), home=None, env=()):
         """Starts jane. The one before, if any, is closed."""
@@ -36,6 +68,11 @@ class Bed:
         jane = os.environ.get("JANE", HERE + "/jane")
         self.app = Screen([CORE, "run", self.root, "env", f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args], cols, rows)
         return self.app
+
+    def another(self, cols=120, rows=34):
+        """One more jane on the same core, beside `app`. The caller closes it."""
+        jane = os.environ.get("JANE", HERE + "/jane")
+        return Screen([CORE, "run", self.root, jane, "--socket", self.socket], cols, rows)
 
     def ready(self, **size):
         """Starts jane and waits for a shell with the prompt `ready> `."""

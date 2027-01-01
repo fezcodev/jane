@@ -31,9 +31,19 @@ fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Cl
         one.join_ok()
         two.join_ok()
     }
+    // An update of hc that failed while we left still has to be told.
+    let waited = a.updates.busy
+    loop {
+        let got = done.try_recv()
+        if move got is .Ok(d) { a.finished(move d) } else { break }
+    }
     todo.release()
     done.release()
     wake.close()
+    if waited && a.updates.why != "" {
+        say("hc was not updated: ${a.updates.why}")
+        return 1
+    }
     if why != "" {
         say(why)
         return 1
@@ -118,6 +128,8 @@ priv fn hear(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut keys:
         if got < 0 { return false }
         u.keys_from_host(h)
     }
+    a.telling.host = u.caps.notify
+    a.telling.in_tmux = u.caps.mux is .Tmux
     loop {
         let ev = u.read_event(keys[0..got.to_u64()])
         if ev is terminal.Event.None { return true }

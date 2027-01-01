@@ -36,7 +36,9 @@ grep -q "nothing was changed" "$home/err" || fail "it did not say why: $(cat "$h
 is "$old" "a broken download changes nothing"
 
 [ "$(ls -A "$home/.local/bin")" = jane ] || fail "more than one file: $(ls -A "$home/.local/bin")"
-mkdir "$home/else where"
+mkdir -p "$home/else where" "$home/folder/jane"
+! script | JANE_BIN="$home/folder" sh >/dev/null 2>"$home/err" || fail "it says that it installed over a folder"
+[ -z "$(ls -A "$home/folder/jane")" ] || fail "it left something in that folder"
 script | JANE_BIN="$home/else where" sh >/dev/null
 [ "$("$home/else where/jane" --version)" = "jane $new" ] || fail "another folder"
 echo "ok: one file, and another folder"

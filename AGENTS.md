@@ -33,6 +33,7 @@ One file for each part, all in the namespace `jane`. Put something new into a fi
 | action | a line in `all_known` (`bindings.blood`), a variant in `Act` and a line in `App.run` (`actions.blood`) |
 | window | `..._key` and `draw_...`, a variant and two lines in `overlays.blood` |
 | setting | a field in `Config` and its reading (`config.blood`) |
+| message to the user | a call from `messages.blood`; something that lasts is a variant of `Banner` there |
 | something that is due later | a variant and a line in `timers.blood` |
 | program to run | a variant and a line in `jobs.blood`; never run one in the main loop |
 | argument | a variant or field and a line in `USAGE` (`cli.blood`), and a line in `start` (`main.blood`) |
