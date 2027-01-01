@@ -31,7 +31,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # GitHub hides the whole address. An error from the network names only the host, so hide that by itself too.
+      - name: Hide the gateway's host
+        env:
+          GATEWAY: ${{ secrets.CLIPROXYAPI_BASE_URL }}
+        run: |
+          host="${GATEWAY#*://}"
+          host="${host%%[:/]*}"
+          if [ -n "$host" ]; then echo "::add-mask::$host"; fi
       - uses: fezcodev/pi-action/pr-review-fusion@7b94da06e8823c68a8c04c103d7fc431118fe3ca # v1.7.0
         with:
           cliproxyapi-api-key: ${{ secrets.CLIPROXYAPI_API_KEY }}
           cliproxyapi-base-url: ${{ secrets.CLIPROXYAPI_BASE_URL }}
+          # Anybody can download artifacts here, and nothing hides the address in them.
+          upload-transcript: 'false'
