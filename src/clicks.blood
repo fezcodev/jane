@@ -75,6 +75,7 @@ fn App.drag_around(mut a: App, x: u16, y: u16, done: bool) needs { Gh, std.sys.R
             let w = a.config.chrome.fit_width(x + 1)
             if w != a.sidebar_width() {
                 a.side.width = w
+                a.side.edge_ns = 0
                 a.stale = true
                 a.dirty = true
             }

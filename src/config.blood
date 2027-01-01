@@ -102,21 +102,17 @@ priv fn Config.read_over(old: Config, text: [u8], again: bool) -> (Config, bool)
 
     s = file.table("ui")
     let ui = Ui.read(mut s)
-    // What is around the panes reads the table by itself.
-    let around = Config.standard()
-    around.read_chrome(.Table { entries: s.entries.clone() })
-    s.wrong.append_cloned(around.problems)
+    let chrome = Chrome.read(mut s)
     let (toast, sound) = (s.table("toast"), s.table("sound"))
     let (toasts, sounds, title) = (Toasts.read(mut toast), Sounds.read(mut sound), s.window_title())
     s.join(move toast)
     s.join(move sound)
-    for name in around_names() { let _ = s.value(name) }
     if f.takes(mut s) {
         c.ui = move ui
         c.toasts = toasts
         c.sounds = move sounds
         c.window_title = move title
-        c.chrome = around.chrome.clone()
+        c.chrome = move chrome
     }
 
     s = file.table("worktrees")
@@ -177,15 +173,6 @@ priv fn Findings.takes(mut f: Findings, mut s: Section) -> bool {
     f.wrong.append_cloned(s.wrong)
     f.notes.append_cloned(s.notes)
     good
-}
-
-/// The settings of `[ui]` that `chrome.blood` reads.
-priv fn around_names() -> Vec<str> {
-    [
-        "sidebar_width", "sidebar_min_width", "sidebar_max_width", "sidebar_start_collapsed", "sidebar_collapsed_mode", "mobile_width_threshold", "pane_borders"
-        "pane_outer_borders", "pane_scrollbars", "pane_gaps", "show_agent_labels_on_pane_borders", "hide_tab_bar_when_single_tab", "tab_bar_position"
-        "tab_bar_right", "tab_bar_right_separator", "agent_panel_sort", "agent_panel_scope", "status_indicators", "sidebar", "logo_motion"
-    ]
 }
 
 /// Some editors put a mark at the start of a file that says how it is encoded.

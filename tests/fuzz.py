@@ -15,6 +15,8 @@ COMMANDS = "".join(f'[[keys.command]]\nkey = "prefix+{k}"\ntype = "{kind}"\ncomm
 EDITOR = ["EDITOR=head -3"]
 CONFIGS = ['[theme]\nname = "nord"\n', '[theme]\nname = "terminal"\nauto_switch = true\n', '[keys]\nprefix = 1\n[ui]\nsidebar_width = 40\n', "[keys", ""]
 SIZES = [(1, 1), (2, 2), (10, 3), (27, 20), (30, 8), (65, 5), (80, 24), (100, 30), (200, 60)]
+AROUND = ['tab_bar_position = "bottom"', 'tab_bar_right = [{ type = "zoom" }, { type = "command", command = "date", interval_seconds = 1 }]', "pane_gaps = false", "pane_outer_borders = false",
+          "hide_tab_bar_when_single_tab = true", 'sidebar_collapsed_mode = "hidden"', "sidebar_width = 36", 'agent_panel_sort = "priority"', 'status_indicators = "symbols"']
 
 
 def hurt(t, rng):
@@ -43,7 +45,8 @@ def main():
     seconds, seed = float(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
     print("seed", seed, flush=True)
     rng, log, starts, t = random.Random(seed), [], 1, Bed()
-    t.config('[ui.toast]\ndelivery = "%s"\ndelay_seconds = 0\n' % rng.choice(["herdr", "terminal", "system"]) + COMMANDS)
+    around = [x for x in AROUND if rng.random() < .3] + [f'pane_borders = "{rng.choice(["auto", "always", "off"])}"']
+    t.config("[ui]\n" + "\n".join(around) + '\n[ui.toast]\ndelivery = "%s"\ndelay_seconds = 0\n' % rng.choice(["herdr", "terminal", "system"]) + COMMANDS)
     try:
         app, t.ended = begin(t, starts, 100, 30), set()
         over = 0

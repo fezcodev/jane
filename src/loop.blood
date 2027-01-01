@@ -41,7 +41,7 @@ fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs
             code = h.close()
             if a.quit || why != "" || !w.wants_terminal { break }
             why = w.ask(mut a, wake)
-            if why != "" && !a.has_layout() { break }
+            if why != "" && !a.is_loaded() { break }
             h = terminal.Host.open_options(terminal.HostOptions { mouse: a.config.ui.mouse_capture })
         }
         todo.close()

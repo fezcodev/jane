@@ -53,6 +53,8 @@ jobs:
         run: ./dev e2e
       - name: Random keys, clicks and sizes
         run: ./dev fuzz 30
+      - name: Two programs on one layout
+        run: ./dev twins 20
       # Its numbers mean nothing on a shared machine. This only shows that it runs.
       - name: A short bench
         run: ./dev bench --runs 1 --only keys,idle,history

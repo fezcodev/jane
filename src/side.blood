@@ -71,7 +71,7 @@ fn App.switching(a: App) -> bool { a.regions.narrow && a.mode == Mode.Navigate &
 fn App.has_chosen(a: App) -> bool { a.target_machine() != a.active_machine() }
 
 /// Whether the mouse does anything around the panes.
-fn App.takes_mouse(_a: App) -> bool { true }
+fn App.takes_mouse(a: App) -> bool { a.config.ui.mouse_capture }
 
 /// Folds a group of worktrees, or shows all of it.
 fn App.fold(mut a: App, group: str) {

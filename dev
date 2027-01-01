@@ -10,6 +10,7 @@ usage() {
 ./dev unit [ARGS]         the unit tests (arguments go to `blood test`)
 ./dev e2e [-j N] [NAME]   the program in a terminal, each test on an hc core of its own
 ./dev fuzz SECONDS [SEED] random keys, clicks and window sizes
+./dev twins SECONDS [SEED] two janes and another client change one layout at random
 ./dev asan SECONDS         the unit tests and random actions again, with every use of freed memory caught (Linux)
 ./dev bench [PROGRAM..]   how fast it is, in turns with other programs
 ./dev picture             draws the pictures of the readme again
@@ -25,7 +26,7 @@ USAGE
 what="${1:-help}"
 [ $# -eq 0 ] || shift
 case "$what" in
-  setup | build | check | unit | e2e | fuzz | asan | bench | picture | all | try | blood)
+  setup | build | check | unit | e2e | fuzz | twins | asan | bench | picture | all | try | blood)
     tools/setup.sh
     . tools/env.sh
     export JANE_TOOLS GHOSTTY_VT_VERSION PYTHONDONTWRITEBYTECODE=1
@@ -41,6 +42,7 @@ case "$what" in
   unit) blood test "$@" ;;
   e2e) build && python3 tests/e2e.py "$@" ;;
   fuzz) build && python3 tests/fuzz.py "$@" ;;
+  twins) build && python3 tests/twins.py "$@" ;;
   asan)
     blood test --asan
     out="$(mktemp -d)"
@@ -50,7 +52,7 @@ case "$what" in
     ;;
   bench) build && python3 tests/bench.py "$@" ;;
   picture) build && python3 tests/picture.py "$@" ;;
-  all) blood check && blood lint && blood test && build && python3 tests/e2e.py && python3 tests/fuzz.py 20 ;;
+  all) blood check && blood lint && blood test && build && python3 tests/e2e.py && python3 tests/fuzz.py 20 && python3 tests/twins.py 15 ;;
   try)
     build
     root="$(tools/core.sh start)"

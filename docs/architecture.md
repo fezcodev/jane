@@ -78,7 +78,22 @@ When there is no line, the same happens as with a core on this machine that went
 
 The layout is one JSON document in `hc` that all clients share (`doc.blood`). A change is an `Edit`: applied here at once, queued, and sent with the version that it builds on. When somebody else was faster, jane reads the new version and applies its queue again. So an edit names things by id and does nothing when they are gone.
 
+Doing an edit twice must be the same as doing it once, because the answer to a write can get lost: then jane reads the layout, makes its edits again, and writes only if that still changes something. A layout that it cannot read it never writes. Closing ends programs, so `Doc.keeps` refuses it for an id that the layout has twice.
+
+A new pane is there before its terminal: the edit has a name in place of the address, and waits in the queue until `hc` has started it (`App.launch`, `App.settle`). What is typed meanwhile goes to the new terminal.
+
+`machines.blood` does this for each machine that `hc` links to, one request at a time for each, so that a machine that hangs holds up nothing else. `App.doc` puts the layouts of all shown machines together. In it the ids of a linked machine have its name in front, `box/p1`, as `hc` has it for terminals; `Doc.read` and `Doc.write` add and remove that.
+
 `layout.blood` turns the tree of a tab into rectangles. `view.blood` knows which workspace, tab and pane are shown, which is private to this client.
+
+`git.blood` asks git on each machine with one command for all folders there, through `hc`.
+
+## Around the panes
+
+- `model.blood` works out the rows of the sidebar, the agents with their children, and the tabs, once after something changed (`App.rows_old`). Drawing and keys only read them, so they cost the same with four agents and with a hundred.
+- `picture.blood`: everything around the panes is a list of texts with their places. `App.freshen` works it out again before a frame when something in it may have changed, and asks for a frame only when it looks different. Whatever changes what is drawn there, but not the rows, calls `App.pictures_old`.
+- `sidebar.blood`, `tabs.blood`, `borders.blood` and `narrow.blood` paint these pictures, with what a click on each place does. `pieces.blood` has the rows that the config describes, `side.blood` what the user changes by mouse, `clicks.blood` the mouse, `nav.blood` the keys of navigate mode.
+- `chrome.blood` reads the settings for all of this.
 
 ## Ghostty
 
@@ -108,6 +123,7 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 - **End to end** (`./dev e2e`): `tests/screen.py` is a terminal around the real program, `tests/bed.py` adds an `hc` core that belongs to the test alone. Each file in `tests/e2e/` is found by itself.
 - **The kept screen** (`frames_tests.blood`): after random output, keys, mouse and events, the screen must be what a new one would be, and a terminal that got all the bytes for the host must show the same. `blood test --release -k "kept screen" --seeds 0:3000` runs more of it.
 - **The real program** (`tests/e2e/drawing.py`): random output, and then every cell against a jane that has just started and the text against what `hc` has. `SEED` and `ROUNDS` set how much.
+- **Several programs at once** (`./dev twins`): two janes and another client change one layout at random, and must agree in the end.
 - **Random actions** (`./dev fuzz`): keys, clicks, pastes and sizes down to one cell, and lines that stall and break. It prints its seed.
 - **Freed memory** (`./dev asan`): the unit tests and the random actions with Clang's address sanitizer, which also watches the calls to C.
 

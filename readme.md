@@ -13,11 +13,17 @@ jane is unofficial and not affiliated with Herdr.
 
 ![All terminals at once](docs/wall.svg)
 
+In a window as narrow as a phone's, one list leads everywhere:
+
+<img src="docs/narrow.svg" width="280" alt="The list of agents and workspaces in a narrow window">
+
 ## What works
 
 - Terminals in workspaces, tabs and split panes, drawn with Ghostty's terminal library
 - The mouse: select and copy, scroll back, move borders, click tabs and agents
-- Copy mode with search in the scrollback, a finder for panes, and a list of agents with what each is doing
+- Copy mode with search in the scrollback, and a finder for panes
+- A sidebar with workspaces, and with every agent, its state and the agents that it started. You choose what its rows say
+- A layout for phones and other narrow windows
 - `ctrl+b a`: all terminals at once, live, with those that wait for you marked
 - Tells you when an agent waits for you or is done, with a sound, and as a notification if you turn that on
 - `jane --remote HOST`: the terminals on another machine, over ssh. A dead line is left after about 2.5 seconds, and the last screen stays until the new one is there
@@ -73,7 +79,13 @@ accent = "#ff8000"
 
 [ui]
 sidebar_width = 30
+agent_panel_sort = "priority"             # the agents that wait for you come first
+status_indicators = "symbols"             # states differ by shape, and not only by color
+tab_bar_right = [{ type = "zoom" }, { type = "datetime", format = "%H:%M" }, { type = "command", command = "uptime -p" }]
 window_title = "{hostname}: {workspace}"  # also {tab}, {pane}, {terminal_title}; "" leaves the title alone
+
+[ui.sidebar.agents]                       # the rows for each agent; [ui.sidebar.spaces] has those of a workspace
+rows = [["state_icon", "workspace", "tab"], [{ token = "state_text", rules = [{ equals = "blocked", fg = "#ff5555" }] }, "terminal_title_stripped"]]
 
 [ui.toast]
 delivery = "system"                       # when an agent waits or is done: off, herdr (a card in jane), terminal, system

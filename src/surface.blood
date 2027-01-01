@@ -77,9 +77,9 @@ fn App.draw_content(mut a: App, mut g: terminal.Grid, mut l: Lanes, x: Tile, i: 
 
 /// What to say in the place of the panes.
 priv fn App.why_empty(a: App) -> Vec<str> {
+    if !a.online || !a.is_loaded() && a.machines.list[0].slot.trouble == "" { return a.no_line() }
     let slot = a.machines.list[0].slot
-    if a.online && slot.trouble != "" { return ["cannot read the layout", slot.trouble.clone()] }
-    if !a.online || !slot.ready || a.away.paused { return a.no_line() }
+    if slot.trouble != "" { return ["cannot read the layout", slot.trouble.clone()] }
     ["${a.config.keys.prefix.label()} ${a.config.keys_of(.NewSpace)}  new workspace"]
 }
 

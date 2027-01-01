@@ -14,11 +14,8 @@ fn App.folder_name(a: App, path: str) -> str {
 fn App.space_name(a: App, i: u64) -> str {
     let s = a.doc.spaces[i]
     if s.name != "" { return s.name.clone() }
-    for t in s.tabs {
-        let terms = terms_in(t.root)
-        if terms.len() > 0 && a.term_at(terms[0]) is .Some(k) && a.terms[k].folder() != "" { return a.folder_name(a.terms[k].folder()) }
-    }
-    a.folder_name(s.folder)
+    let top = a.git_of(i).top
+    a.folder_name(if top != "" { top } else { a.space_folder(i) })
 }
 
 fn App.tab_name(a: App, i: u64, j: u64) -> str {

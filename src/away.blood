@@ -35,7 +35,7 @@ fn App.cut(mut a: App, why: str, stops: bool) needs { Gh } {
 }
 
 /// hc went out of reach while it was in use.
-fn App.gone_away(mut a: App, wall: u64) { if a.away.since == 0 && a.has_layout() { a.away.since = wall } }
+fn App.gone_away(mut a: App, wall: u64) { if a.away.since == 0 && a.is_loaded() { a.away.since = wall } }
 
 /// A line works again. The old screen stays until the new one is there.
 fn App.back(mut a: App) {
@@ -46,9 +46,6 @@ fn App.back(mut a: App) {
 
 fn App.is_away(a: App) -> bool { a.away.since > 0 || a.pulse.unsure > 0 }
 
-/// Whether the layout of the machine where hc is was read once.
-fn App.has_layout(a: App) -> bool { a.machines.list[0].slot.ready }
-
 fn App.place(a: App) -> str { a.away.label.clone() }
 
 /// Whether the last screen shows, until the fresh one is there.
@@ -58,7 +55,17 @@ fn App.keeps_screen(a: App) -> bool { a.away.since > 0 && !a.away.paused && a.ti
 fn Pane.waits(p: Pane) -> bool { p.stale && p.link != Link.Ended }
 
 /// Whether keys and pastes for a pane are dropped.
-fn App.drops(a: App, i: u64) -> bool { a.panes[i].waits() || a.away.since > 0 && !a.online || a.away.paused }
+fn App.drops(a: App, i: u64) -> bool { a.panes[i].waits() || a.away.since > 0 && !a.online || a.away.paused || a.is_cut_off(a.panes[i].address) }
+
+/// Whether a terminal is on a linked machine that the hc here does not reach.
+priv fn App.is_cut_off(a: App, address: str) -> bool { address.contains("/") && !a.is_up(machine_of(address)) }
+
+/// The same for something that the user typed, who hears why when no line on the screen says so.
+fn App.refuses(mut a: App, i: u64) -> bool {
+    if !a.drops(i) { return false }
+    if a.online && a.is_cut_off(a.panes[i].address) { a.fail_with("${machine_of(a.panes[i].address)} is not connected, and keys do not reach it") }
+    true
+}
 
 /// Looks whether everything is fresh again, and keeps the line at the top right true. Called before each frame.
 fn App.look_away(mut a: App, wall: u64) {
@@ -67,10 +74,10 @@ fn App.look_away(mut a: App, wall: u64) {
     // A second line took over unseen, but what the user copies holds the old screen.
     if here && focused is .Some(f) && a.panes[f].is_painted() { a.gone_away(wall) }
     if a.away.since == 0 {
-        if a.online && !here && a.pulse.unsure > 0 && a.has_layout() { a.tell_unsure() }
+        if a.online && !here && a.pulse.unsure > 0 && a.is_loaded() { a.tell_unsure() }
         return
     }
-    let kept = !a.online || a.machines.list[0].slot.stale || a.machines.list[0].slot.reading
+    let kept = !a.online || !a.is_current("")
     let old = kept
     for p in a.panes { if p.waits() && (p.shown || p.is_painted()) { old = true } }
     if !old {
@@ -111,7 +118,7 @@ priv fn App.tell_unsure(mut a: App) {
 /// What stands in the middle when there is no screen to keep.
 fn App.no_line(a: App) -> Vec<str> {
     let lines: Vec<str> = []
-    if a.online { lines.push("${a.place()}: loading the layout.") } else if a.away.paused { lines.push("${a.place()}: disconnected.") } else { lines.push("${a.place()}: ${if a.has_layout() { "reconnecting" } else { "connecting" }}.") }
+    if a.online { lines.push("${a.place()}: loading the layout.") } else if a.away.paused { lines.push("${a.place()}: disconnected.") } else { lines.push("${a.place()}: ${if a.is_loaded() { "reconnecting" } else { "connecting" }}.") }
     if a.away.why != "" { lines.push(a.away.why.clone()) }
     if a.away.paused { lines.push("press r to try again") }
     lines

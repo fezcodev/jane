@@ -5,9 +5,6 @@
 /// them looks different. What is shown and focused is not in the rows, so that going somewhere else leaves them as they are.
 namespace jane
 
-/// What git says about a workspace's folder. Everything is empty outside of a checkout.
-struct Git { branch: str = "", ahead: u64 = 0, behind: u64 = 0, top: str = "", common: str = "", linked: bool = false }
-
 @derive(Copy, Eq)
 enum MachineStatus { Online, Connecting, Reconnecting, Attention, Disabled }
 
@@ -108,9 +105,6 @@ struct Model {
 
 fn App.rows_old(mut a: App) { a.model.old = true }
 
-/// What is known about the folder of the workspace at `i`.
-fn App.git_of(a: App, i: u64) -> Git { Git { branch: a.branch(i) } }
-
 /// The machines to show, the one that hc runs on first.
 fn App.machine_rows(a: App) -> Vec<MachineRow> {
     let out: Vec<MachineRow> = []
@@ -118,7 +112,7 @@ fn App.machine_rows(a: App) -> Vec<MachineRow> {
         if a.hides(m.name) { continue }
         let status: MachineStatus = if m.name == "" { if a.online { .Online } else if m.slot.ready { .Reconnecting } else { .Connecting } }
             else if m.is_up() { .Online } else if m.state == "connecting" { .Connecting } else if m.state == "unreachable" { .Reconnecting } else { .Attention }
-        out.push(MachineRow { name: m.name.clone(), label: machine_label(m.name), status, auth: m.state == "needs_login", why: m.why.clone(), target: m.target.clone(), via: m.via, version: m.version.clone() })
+        out.push(MachineRow { name: m.name.clone(), label: if m.name == "" && a.away.remote { a.place() } else { machine_label(m.name) }, status, auth: m.state == "needs_login", why: m.why.clone(), target: m.target.clone(), via: m.via, version: m.version.clone() })
     }
     out
 }
@@ -141,7 +135,7 @@ fn App.remodel(mut a: App) {
         }
         let stale = m.machines.any({ x => x.name == machine && x.status != MachineStatus.Online && machine != "" })
         let named = a.doc.spaces[i].name != ""
-        let name = if !named && g.top != "" { a.folder_name(g.top) } else { a.space_name(i) }
+        let name = a.space_name(i)
         let id = a.doc.spaces[i].id.clone()
         let best = Mood.None
         let tabs = a.doc.spaces[i].tabs.len()
@@ -267,8 +261,8 @@ fn App.tab_rows(a: App) -> Vec<TabRow> {
     out
 }
 
-/// Whether the sidebar has a row for each machine: there is another one, or hc is away.
-fn App.many_machines(a: App) -> bool { !a.online || a.model.machines.any({ m => m.name != "" }) }
+/// Whether the sidebar has a row for each machine: there is another one, or the hc here is away.
+fn App.many_machines(a: App) -> bool { (!a.online && a.is_loaded() && !a.away.remote) || a.model.machines.any({ m => m.name != "" }) }
 
 fn App.machine_name(a: App, name: str) -> str { if a.model.machines.find_index({ m => m.name == name }) is .Some(i) { a.model.machines[i].label.clone() } else { name.clone() } }
 

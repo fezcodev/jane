@@ -41,7 +41,7 @@ fn App.ask_pane_name(mut a: App, pane: str) {
 }
 
 /// A new tab, after the question for its name if the config wants one.
-fn App.ask_new_tab(mut a: App) needs { std.sys.Random } {
+fn App.ask_new_tab(mut a: App) needs { Gh, std.sys.Random } {
     let machine = a.target_machine()
     if a.space == "" || machine != a.active_machine() || a.refusal(machine) != "" || !a.config.ui.prompt_new_tab_name {
         a.new_tab("")
@@ -51,7 +51,7 @@ fn App.ask_new_tab(mut a: App) needs { std.sys.Random } {
     a.open(.Rename { w: Rename { field: Field.suggest(suggested), what: .NewTab { space: a.space.clone(), suggested } } })
 }
 
-fn App.ask_new_space(mut a: App) needs { std.sys.Random } {
+fn App.ask_new_space(mut a: App) needs { Gh, std.sys.Random } {
     let machine = a.target_machine()
     if a.refusal(machine) != "" || !a.config.ui.prompt_new_workspace_name {
         a.new_space()
@@ -74,7 +74,7 @@ priv fn App.named(mut a: App, move w: Rename) needs { Gh, std.sys.Random } {
             a.show_space(space)
             a.new_tab(if name == suggested { "" } else { name })
         }
-        .NewSpace { machine, folder, suggested } => a.open_space(machine, folder, [], if name == suggested { "" } else { name })
+        .NewSpace { machine, folder, suggested } => a.new_space_on(machine, folder, if name == suggested { "" } else { name })
     }
 }
 

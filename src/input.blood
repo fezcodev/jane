@@ -79,7 +79,7 @@ fn App.forward_to(mut a: App, address: str, p: Press) needs { Gh } {
     if bytes.len() == 0 { return }
     a.pulse.typed = now()
     if p.kind != terminal.KEY_RELEASE && a.picked.address != "" { a.unpick() }
-    if a.drops(i) { return }
+    if a.refuses(i) { return }
     if p.kind != terminal.KEY_RELEASE {
         if a.panes[i].vt.scrolled_back() {
             a.panes[i].vt.to_bottom()
@@ -112,7 +112,7 @@ fn App.paste_into(mut a: App, address: str, text: [u8]) needs { Gh } {
     let .Some(i) = a.pane_at(address) else { return }
     if !a.panes[i].vt.is_open() { return }
     a.pulse.typed = now()
-    if a.drops(i) { return }
+    if a.refuses(i) { return }
     let bytes = a.panes[i].vt.paste(text)
     a.panes[i].vt.to_bottom()
     a.soak(i)

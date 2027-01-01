@@ -135,45 +135,49 @@ fn TokenLook.over(t: TokenLook, base: terminal.Style) -> terminal.Style {
     terminal.style_full(if t.fg is .Some(c) { c } else { base.fg }, base.bg, terminal.Attr { bits })
 }
 
-/// Reads the settings of `[ui]` that belong to this file.
-fn Config.read_chrome(mut c: Config, v: toml.Value) {
-    let .Table { entries } = v else { return }
-    for e in entries {
-        let name = "ui.${e.key}"
-        match e.key {
-            "sidebar_width" => { if c.size(name, e.value) is .Some(n) { c.chrome.sidebar_width = n } }
-            "sidebar_min_width" => { if c.size(name, e.value) is .Some(n) { c.chrome.sidebar_least = n } }
-            "sidebar_max_width" => { if c.size(name, e.value) is .Some(n) { c.chrome.sidebar_most = n } }
-            "sidebar_start_collapsed" => { if c.flag(name, e.value) is .Some(on) { c.chrome.start_collapsed = on } }
-            "sidebar_collapsed_mode" => { if c.one_of(name, e.value, ["compact", "hidden"]) is .Some(i) { c.chrome.collapse_hides = i == 1 } }
-            "mobile_width_threshold" => { if c.size(name, e.value) is .Some(n) { c.chrome.narrow = n } }
-            // Herdr had true and false here once.
-            "pane_borders" => {
-                if e.value is .Bool { v: on } {
-                    c.chrome.borders = if on { .Auto } else { .Off }
-                    continue
-                }
-                if c.one_of(name, e.value, ["auto", "always", "off"]) is .Some(i) { c.chrome.borders = if i == 0 { .Auto } else if i == 1 { .Always } else { .Off } } }
-            "pane_outer_borders" => { if c.flag(name, e.value) is .Some(on) { c.chrome.outer_borders = on } }
-            "pane_scrollbars" => { if c.flag(name, e.value) is .Some(on) { c.chrome.scrollbars = on } }
-            "pane_gaps" => { if c.flag(name, e.value) is .Some(on) { c.chrome.gaps = on } }
-            "show_agent_labels_on_pane_borders" => { if c.flag(name, e.value) is .Some(on) { c.chrome.agent_titles = on } }
-            "hide_tab_bar_when_single_tab" => { if c.flag(name, e.value) is .Some(on) { c.chrome.hide_lone_tab = on } }
-            "tab_bar_position" => { if c.one_of(name, e.value, ["top", "bottom"]) is .Some(i) { c.chrome.tabs_below = i == 1 } }
-            "tab_bar_right" => c.read_bar(e.value)
-            "tab_bar_right_separator" => { if c.words(name, e.value) is .Some(s) { c.chrome.bar_between = clean_line(s) } }
-            "agent_panel_sort" => { if c.one_of(name, e.value, ["spaces", "workspaces", "priority"]) is .Some(i) { c.chrome.sort = if i == 2 { .Priority } else { .Spaces } } }
-            "status_indicators" => { if c.one_of(name, e.value, ["dots", "symbols"]) is .Some(i) { c.chrome.symbols = i == 1 } }
-            "logo_motion" => { if c.flag(name, e.value) is .Some(on) { c.chrome.motion = on } }
-            "sidebar" => c.read_rows(e.value)
-            _ => ()
-        }
+/// The settings of `[ui]` that belong to this file.
+fn Chrome.read(mut s: Section) -> Chrome {
+    let plain = Chrome.standard()
+    let c = Chrome {
+        sidebar_width: s.cells("sidebar_width", 26)
+        sidebar_least: s.cells("sidebar_min_width", 18)
+        sidebar_most: s.cells("sidebar_max_width", 36)
+        start_collapsed: s.flag("sidebar_start_collapsed", false)
+        collapse_hides: s.choice("sidebar_collapsed_mode", ["compact", "hidden"], 0) == 1
+        narrow: s.cells("mobile_width_threshold", 64)
+        borders: s.pane_borders()
+        outer_borders: s.flag("pane_outer_borders", true)
+        scrollbars: s.flag("pane_scrollbars", true)
+        gaps: s.flag("pane_gaps", true)
+        agent_titles: s.flag("show_agent_labels_on_pane_borders", false)
+        hide_lone_tab: s.flag("hide_tab_bar_when_single_tab", false)
+        tabs_below: s.choice("tab_bar_position", ["top", "bottom"], 0) == 1
+        bar: s.bar()
+        bar_between: clean_line(s.text("tab_bar_right_separator", " "))
+        sort: if s.choice("agent_panel_sort", ["spaces", "workspaces", "priority"], 0) == 2 { .Priority } else { .Spaces }
+        symbols: s.choice("status_indicators", ["dots", "symbols"], 0) == 1
+        motion: s.flag("logo_motion", true)
     }
-    if c.chrome.sidebar_least > c.chrome.sidebar_most {
-        c.problems.push("config: ui.sidebar_min_width is greater than ui.sidebar_max_width")
-        c.chrome.sidebar_least = 18
-        c.chrome.sidebar_most = 36
+    // Herdr had it once, and it changes nothing any more.
+    let _ = s.value("agent_panel_scope")
+    if c.sidebar_least > c.sidebar_most {
+        s.weaken("sidebar_min_width", "(${c.sidebar_least}) is greater than sidebar_max_width (${c.sidebar_most}); they are 18 and 36")
+        c.sidebar_least = 18
+        c.sidebar_most = 36
     }
+    let side = s.table("sidebar")
+    let (spaces, agents) = (side.table("spaces"), side.table("agents"))
+    c.space_rows = spaces.rows("rows", false) ?? plain.space_rows
+    c.space_gap = spaces.cells("row_gap", 0)
+    c.agent_rows = agents.rows("rows", true) ?? plain.agent_rows
+    c.agent_gap = agents.cells("row_gap", 0)
+    let own = agents.table("rows_by_agent")
+    for name in AGENT_NAMES { if own.rows(name, true) is .Some(rows) { c.rows_of.push(AgentRows { agent: name.clone(), rows }) } }
+    agents.join(move own)
+    side.join(move spaces)
+    side.join(move agents)
+    s.join(move side)
+    c
 }
 
 /// Without line breaks and other control characters.
@@ -183,95 +187,61 @@ fn clean_line(text: str) -> str {
     out
 }
 
-priv fn Config.size(mut c: Config, name: str, v: toml.Value) -> Option<u16> {
-    if v is .Int { v: n } && n >= 0 && n <= 65535 { return .Some(n.to_u16()) }
-    c.problems.push("config: $name must be a whole number")
+priv fn Section.cells(mut s: Section, key: str, otherwise: u64) -> u16 { s.number(key, otherwise, 0, 65535).to_u16() }
+
+/// Herdr had true and false here once.
+priv fn Section.pane_borders(mut s: Section) -> PaneBorders {
+    if s.value("pane_borders") is .Some(v) && v is .Bool { v: on } { return if on { .Auto } else { .Off } }
+    [PaneBorders.Auto, PaneBorders.Always, PaneBorders.Off][s.choice("pane_borders", ["auto", "always", "off"], 0)]
+}
+
+/// The list under this key, as far as it may go.
+priv fn Section.list(mut s: Section, key: str) -> Option<Vec<toml.Value>> {
+    let .Some(v) = s.value(key) else { return .None }
+    if v is .Array { items } { return .Some(items.clone()) }
+    s.fail(key, "must be a list")
     .None
 }
 
-priv fn Config.flag(mut c: Config, name: str, v: toml.Value) -> Option<bool> {
-    if v is .Bool { v: on } { return .Some(on) }
-    c.problems.push("config: $name must be true or false")
-    .None
-}
-
-priv fn Config.words(mut c: Config, name: str, v: toml.Value) -> Option<str> {
-    if v is .Str { v: s } { return .Some(s.clone()) }
-    c.problems.push("config: $name must be a text")
-    .None
-}
-
-priv fn Config.one_of(mut c: Config, name: str, v: toml.Value, words: [str]) -> Option<u64> {
-    if v is .Str { v: s } { for i in 0..words.len() { if words[i] == s { return .Some(i) } } }
-    let list = ""
-    for w in words { list.push(if list == "" { w.clone() } else { ", $w" }) }
-    c.problems.push("config: $name must be one of $list")
-    .None
-}
-
-priv fn Config.read_bar(mut c: Config, v: toml.Value) {
-    let .Array { items } = v else { c.problems.push("config: ui.tab_bar_right must be a list"); return }
-    if items.len() > MOST_ENTRIES { c.problems.push("config: ui.tab_bar_right can have $MOST_ENTRIES entries; the others do not count") }
-    c.chrome.bar.clear()
+priv fn Section.bar(mut s: Section) -> Vec<BarEntry> {
+    let out: Vec<BarEntry> = []
+    let items = s.list("tab_bar_right") ?? []
+    if items.len() > MOST_ENTRIES { s.note("tab_bar_right", "can have $MOST_ENTRIES entries; the others do not show") }
     for i in 0..std.num.min<u64>(items.len(), MOST_ENTRIES) {
-        let it = items[i]
-        let name = "ui.tab_bar_right[$i]"
-        match it.get_str("type") ?? "" {
-            "zoom" => c.chrome.bar.push(.Zoom)
-            "hostname" => c.chrome.bar.push(.Hostname)
-            "text" => c.chrome.bar.push(.Text { text: clean_line(it.get_str("text") ?? "") })
-            "datetime" => {
-                let format = it.get_str("format") ?? "%H:%M"
-                if format == "" { c.problems.push("config: $name.format is empty") } else { c.chrome.bar.push(.Clock { format }) }
+        let e = Section.of(s.path("tab_bar_right.$i"), items[i])
+        match e.choice("type", ["zoom", "hostname", "text", "datetime", "command"], 5) {
+            0 => out.push(.Zoom)
+            1 => out.push(.Hostname)
+            2 => out.push(.Text { text: clean_line(e.text("text", "")) })
+            3 => {
+                let format = e.text("format", "%H:%M")
+                if format == "" { e.note("format", "is empty, so the entry does not show") } else { out.push(.Clock { format }) }
             }
-            "command" => {
-                let (line, every, limit) = (it.get_str("command") ?? "", it.get_int("interval_seconds") ?? 5, it.get_int("timeout_seconds") ?? 2)
-                if line.trim() == "" { c.problems.push("config: $name.command is empty") }
-                else if every < 1 || every > 31_536_000 { c.problems.push("config: $name.interval_seconds must be from 1 to 31536000") }
-                else if limit < 1 || limit > 3600 { c.problems.push("config: $name.timeout_seconds must be from 1 to 3600") }
-                else { c.chrome.bar.push(.Command { line, every: every.to_u64(), limit: limit.to_u64() }) }
+            4 => {
+                let (line, every, limit) = (e.text("command", ""), e.number("interval_seconds", 5, 0, 1 << 62), e.number("timeout_seconds", 2, 0, 1 << 62))
+                if line.trim() == "" { e.note("command", "is empty, so the entry does not show") }
+                else if every < 1 || every > 31_536_000 { e.note("interval_seconds", "must be from 1 to 31536000, so the entry does not show") }
+                else if limit < 1 || limit > 3600 { e.note("timeout_seconds", "must be from 1 to 3600, so the entry does not show") }
+                else { out.push(.Command { line, every, limit }) }
             }
-            _ => c.problems.push("config: $name.type must be one of zoom, hostname, datetime, text, command")
+            _ => { if e.wrong.len() == 0 { e.fail("type", "is missing") } }
         }
+        s.join(move e)
     }
+    out
 }
 
-priv fn Config.read_rows(mut c: Config, v: toml.Value) {
-    if v.get_table("spaces") is .Some(s) && s is .Table { entries } {
-        for e in entries {
-            let name = "ui.sidebar.spaces.${e.key}"
-            if e.key == "rows" { if c.rows(name, e.value, false) is .Some(r) { c.chrome.space_rows = r } }
-            else if e.key == "row_gap" { if c.size(name, e.value) is .Some(n) { c.chrome.space_gap = n } }
-            else { c.problems.push("config: jane does not know $name") }
-        }
-    }
-    if v.get_table("agents") is .Some(s) && s is .Table { entries } {
-        for e in entries {
-            let name = "ui.sidebar.agents.${e.key}"
-            if e.key == "rows" { if c.rows(name, e.value, true) is .Some(r) { c.chrome.agent_rows = r } }
-            else if e.key == "row_gap" { if c.size(name, e.value) is .Some(n) { c.chrome.agent_gap = n } }
-            else if e.key == "rows_by_agent" && e.value is .Table { entries: agents } {
-                c.chrome.rows_of.clear()
-                for x in agents {
-                    if !has(AGENT_NAMES, x.key) { c.problems.push("config: there is no agent ${x.key}"); continue }
-                    if c.rows("$name.${x.key}", x.value, true) is .Some(rows) { c.chrome.rows_of.push(AgentRows { agent: x.key.clone(), rows }) }
-                }
-            }
-            else { c.problems.push("config: jane does not know $name") }
-        }
-    }
-}
-
-priv fn Config.rows(mut c: Config, name: str, v: toml.Value, agents: bool) -> Option<Vec<Vec<Piece>>> {
-    let .Array { items } = v else { c.problems.push("config: $name must be a list of rows"); return .None }
-    if items.len() > MOST_ROWS { c.problems.push("config: $name can have $MOST_ROWS rows"); return .None }
+/// The rows of a layout of the sidebar. Nothing when there are none, or when something in them is wrong.
+priv fn Section.rows(mut s: Section, key: str, agents: bool) -> Option<Vec<Vec<Piece>>> {
+    let .Some(items) = s.list(key) else { return .None }
+    if items.len() > MOST_ROWS { s.fail(key, "can have $MOST_ROWS rows"); return .None }
     let out: Vec<Vec<Piece>> = []
     for row in items {
-        let .Array { items: tokens } = row else { c.problems.push("config: each row of $name must be a list"); return .None }
-        if tokens.len() > MOST_PIECES { c.problems.push("config: a row of $name can have $MOST_PIECES tokens"); return .None }
+        let .Array { items: tokens } = row else { s.fail(key, "must be a list of rows, each a list of tokens"); return .None }
+        if tokens.len() > MOST_PIECES { s.fail(key, "can have $MOST_PIECES tokens in a row"); return .None }
         let line: Vec<Piece> = []
         for t in tokens {
-            let .Some(p) = c.piece(name, t, agents) else { return .None }
+            let .Some(p) = s.piece(key, t, agents) else { return .None }
             line.push(p)
         }
         out.push(move line)
@@ -279,47 +249,58 @@ priv fn Config.rows(mut c: Config, name: str, v: toml.Value, agents: bool) -> Op
     .Some(out)
 }
 
-priv fn Config.piece(mut c: Config, name: str, v: toml.Value, agents: bool) -> Option<Piece> {
-    let word = match v { .Str { v: s } => s.clone(), .Table { .. } => v.get_str("token") ?? "", _ => "" }
-    let .Some(token) = Token.read(word, agents) else { c.problems.push("config: $name has no token ${if word == "" { "name" } else { word }}"); return .None }
-    let p = Piece { token }
-    if v is .Str { .. } { return .Some(p) }
-    let .Some(look) = c.token_look(name, v) else { return .None }
-    p.look = look
-    if v.get_array("rules") is .Some(rules) {
-        if rules.len() > MOST_RULES { c.problems.push("config: a token of $name can have $MOST_RULES rules"); return .None }
-        if rules.len() > 0 && (p.token is .Icon | .Git) { c.problems.push("config: rules in $name need a token with text"); return .None }
+priv fn Section.piece(mut s: Section, key: str, v: toml.Value, agents: bool) -> Option<Piece> {
+    if v is .Str { v: word } {
+        if Token.read(word, agents) is .Some(token) { return .Some(Piece { token }) }
+        s.fail(key, "has no token \"$word\"; own ones start with $$")
+        return .None
+    }
+    let t = Section.of(s.path(key), v)
+    let word = t.text("token", "")
+    let p = Piece { token: Token.read(word, agents) ?? .Icon, look: t.token_look() }
+    if Token.read(word, agents) is .None { t.fail("token", "cannot be \"$word\"; own ones start with $$") }
+    let rules = t.list("rules") ?? []
+    if rules.len() > MOST_RULES { t.fail("rules", "can have $MOST_RULES entries") }
+    else if rules.len() > 0 && (p.token is .Icon | .Git) { t.fail("rules", "need a token with text") }
+    else {
         for r in rules {
-            let .Some(rule) = c.rule(name, r) else { return .None }
-            p.rules.push(rule)
+            let one = Section.of(t.path("rules"), r)
+            if one.rule() is .Some(rule) { p.rules.push(rule) }
+            t.join(move one)
         }
     }
-    .Some(p)
+    let good = t.wrong.len() == 0
+    s.join(move t)
+    if good { .Some(p) } else { .None }
 }
 
-priv fn Config.token_look(mut c: Config, name: str, v: toml.Value) -> Option<TokenLook> {
-    let out = TokenLook { bold: v.get_bool("bold"), dim: v.get_bool("dim") }
-    if v.get_str("fg") is .Some(s) {
-        let .Some(color) = read_color(s) else { c.problems.push("config: $s in $name is no color"); return .None }
-        out.fg = .Some(color)
-    }
-    .Some(out)
+priv fn Section.token_look(mut s: Section) -> TokenLook {
+    let out = TokenLook { bold: s.maybe_flag("bold"), dim: s.maybe_flag("dim") }
+    let fg = s.text("fg", "")
+    if fg == "" { return out }
+    out.fg = read_color(fg)
+    if out.fg is .None { s.fail("fg", "is \"$fg\", which is no color") }
+    out
 }
 
-priv fn Config.rule(mut c: Config, name: str, v: toml.Value) -> Option<Rule> {
+priv fn Section.rule(mut s: Section) -> Option<Rule> {
     let checks: Vec<Check> = []
-    if v.get_str("equals") is .Some(text) { checks.push(.Equals { text }) }
-    if v.get_str("contains") is .Some(text) { checks.push(.Contains { text }) }
-    if v.get_str("starts_with") is .Some(text) { checks.push(.StartsWith { text }) }
-    if v is .Table { entries } {
-        for e in entries {
-            if e.key != "gt" && e.key != "lt" { continue }
-            if number_of(e.value) is .Some(n) { checks.push(if e.key == "gt" { .Above { n } } else { .Below { n } }) }
-        }
+    for key in ["equals", "contains", "starts_with"] {
+        if s.value(key) is .None { continue }
+        let text = s.text(key, "")
+        checks.push(match key { "equals" => .Equals { text }, "contains" => .Contains { text }, _ => .StartsWith { text } })
     }
-    if checks.len() != 1 { c.problems.push("config: a rule in $name needs one of equals, contains, starts_with, gt, lt"); return .None }
-    let .Some(look) = c.token_look(name, v) else { return .None }
-    .Some(Rule { check: checks[0].clone(), any_case: v.get_bool("ignore_case") ?? false, look, hide: v.get_bool("hide") ?? false })
+    for key in ["gt", "lt"] {
+        let .Some(v) = s.value(key) else { continue }
+        let n = number_of(v) ?? 0.0 / 0.0
+        if n - n != 0.0 { s.fail(key, "must be a number") }
+        checks.push(if key == "gt" { .Above { n } } else { .Below { n } })
+    }
+    let any_case = s.maybe_flag("ignore_case")
+    let (look, hide) = (s.token_look(), s.flag("hide", false))
+    if checks.len() != 1 { s.fail("rule", "needs one of equals, contains, starts_with, gt, lt"); return .None }
+    if any_case is .Some(_) && checks[0] is .Above { .. } | .Below { .. } { s.fail("ignore_case", "is only for text"); return .None }
+    .Some(Rule { check: checks[0].clone(), any_case: any_case ?? false, look, hide })
 }
 
 /// The token of this name, when such rows have it.
