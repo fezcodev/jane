@@ -51,6 +51,7 @@ fn App.lost(mut a: App) {
     a.asks.clear()
     a.early.clear()
     a.checking.clear()
+    a.seen.clear()
     a.event_text.clear()
     a.slot.reading = false
     a.slot.sent = 0
@@ -74,7 +75,10 @@ fn App.greeted(mut a: App, line: [u8]) -> str {
         return "hc gave no answer to the hello"
     }
     if num_of(r, "generation") != 1 || !flag_of(r, "framed") { return "this hc speaks another protocol generation" }
-    if r.get_view("core") is .Some(core) { a.core = text_of(core, "name") }
+    if r.get_view("core") is .Some(core) {
+        a.core = text_of(core, "name")
+        a.core_id = text_of(core, "id")
+    }
     if r.get_view("features") is .Some(f) && f is .List { items } {
         for i in 0..items.len() { if items[i].as_str_view() is .Some(s) && s == "automatic_input" { a.automatic = true } }
     }

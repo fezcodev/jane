@@ -104,8 +104,8 @@ test "modes, replies and the bell" {
         assert !v.mode(MODE_SYNC)
         assert v.wants_mouse()
         assert v.alternate()
-        assert v.take_bell()
-        assert !v.take_bell()
+        assert v.take_said()[0] == Said.Bell
+        assert v.take_said().len() == 0
         assert v.take_replies().into_str_lossy() == "\u{1b}[1;1R"
         assert v.take_replies().len() == 0
         v.free()

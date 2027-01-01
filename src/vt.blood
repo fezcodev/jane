@@ -20,6 +20,7 @@ struct Vt {
     priv effects: u64 = 0
     cols: u16 = 0
     rows: u16 = 0
+    scan: Scan = Scan {}
 }
 
 @derive(Copy)
@@ -85,6 +86,11 @@ fn Vt.become(mut v: Vt, move next: Vt) needs { Gh } {
 
 fn Vt.feed(mut v: Vt, data: [u8]) needs { Gh } {
     if v.term == 0 { return }
+    v.scan.read(data)
+    if v.scan.replies.len() > 0 {
+        let _ = std.hot.try_with_box_mut<Effects, ()>(v.effects) { mut e => e.replies.push_bytes(v.scan.replies) }
+        v.scan.replies.clear()
+    }
     Gh.term_write(v.term, data)
     // Ghostty does not mark the rows that move when the scrollback is erased.
     if erases_scrollback(data) { v.forget() }
@@ -106,15 +112,6 @@ fn Vt.take_replies(v: Vt) -> Vec<u8> {
         if e.replies.len() > 0 { std.mem.swap(mut out, mut e.replies) }
     }
     out
-}
-
-fn Vt.take_bell(v: Vt) -> bool {
-    let rang = false
-    let _ = std.hot.try_with_box_mut<Effects, ()>(v.effects) { mut e =>
-        rang = e.bell
-        e.bell = false
-    }
-    rang
 }
 
 fn Vt.mode(v: Vt, mode: u16) -> bool needs { Gh } {

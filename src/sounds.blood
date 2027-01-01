@@ -1,0 +1,77 @@
+/// The sounds of jane, which it computes itself, and how the system plays them.
+namespace jane
+
+const RATE: u64 = 16_000
+
+/// Plays a sound, or the file that the config names for it. Many agents at once make one sound.
+fn App.sound(mut a: App, mut w: Wire, attention: bool) needs { std.os.Libc } {
+    let (kind, at): (u64, u64) = (if attention { 1 } else { 0 }, now())
+    if at < a.telling.sounded[kind] + SOUND_GAP_NS || !w.speaks(a.telling.run_dir, a.core_id) { return }
+    a.telling.sounded[kind] = at
+    let own = if attention { a.config.sounds.request_path } else { a.config.sounds.done_path }
+    let file = a.sound_file(if own != "" { own } else { a.config.sounds.path })
+    a.start(.Forget, "sh", ["-c", PLAY, "sh", file, std.enc.base64_str(chime(attention), .Standard)], 10)
+}
+
+priv fn App.sound_file(a: App, path: str) -> str {
+    if path == "" || path.starts_with("/") { path.clone() } else if path.starts_with("~/") { "${a.home}/${path[2..path.len()]}" } else { "${a.telling.folder}/$path" }
+}
+
+/// Two rising bells for an agent that is done, three for one that needs somebody, as a WAV file.
+fn chime(attention: bool) -> Vec<u8> {
+    // When each starts, in seconds, and its frequency.
+    let notes: Vec<(f64, f64)> = if attention { [(0.0, 880.0), (0.16, 880.0), (0.32, 1174.66)] } else { [(0.0, 659.26), (0.14, 987.77)] }
+    let seconds = 0.9
+    let n = (seconds * RATE.to_f64()).to_u64()
+    let out: Vec<u8> = []
+    out.push_bytes(b"RIFF")
+    out.push_u32_le((36 + n * 2).to_u32())
+    out.push_bytes(b"WAVEfmt ")
+    out.push_u32_le(16)
+    out.push_u16_le(1)
+    out.push_u16_le(1)
+    out.push_u32_le(RATE.to_u32())
+    out.push_u32_le((RATE * 2).to_u32())
+    out.push_u16_le(2)
+    out.push_u16_le(16)
+    out.push_bytes(b"data")
+    out.push_u32_le((n * 2).to_u32())
+    for i in 0..n {
+        let at = i.to_f64() / RATE.to_f64()
+        let v = 0.0
+        for note in notes {
+            let t = at - note.0
+            if t < 0.0 { continue }
+            let turn = 2.0 * 3.141592653589793 * note.1 * t
+            let rise = if t < 0.005 { t / 0.005 } else { 1.0 }
+            v += rise * std.f64.exp(-7.0 * t) * (turn.sin() + 0.25 * (2.0 * turn).sin())
+        }
+        // The end fades out fully, so that it does not click.
+        let left = (seconds - at) / 0.05
+        if left < 1.0 { v = v * left }
+        let sample = (v * 6000.0).to_i64()
+        out.push_u16_le((if sample < 0 { sample + 65536 } else { sample }).to_u16())
+    }
+    out
+}
+
+/// Plays the file `$1`, or else the sound in `$2`, with the first player that can, and goes on by itself. A
+/// player that is not done after 15 s has to stop, and counts as done.
+const PLAY: str = "(
+  play() {
+    \"$$@\" & p=$$!
+    (sleep 15; kill $$p) & w=$$!
+    wait $$p; r=$$?
+    kill $$w
+    [ $$r -eq 0 ] || [ $$r -gt 128 ]
+  }
+  any() {
+    play afplay \"$$1\" || play paplay \"$$1\" || play pw-play \"$$1\" || play ffplay -nodisp -autoexit -loglevel quiet \"$$1\" ||
+      play mpv --no-video --really-quiet \"$$1\"
+  }
+  [ -n \"$$1\" ] && { any \"$$1\" || play mpg123 -q \"$$1\"; } && exit
+  d=$$(mktemp -d \"$${TMPDIR:-/tmp}/jane-sound.XXXXXX\") || exit
+  printf %s \"$$2\" | base64 -d >\"$$d/jane.wav\" || printf %s \"$$2\" | base64 -D >\"$$d/jane.wav\"
+  any \"$$d/jane.wav\" || play aplay -q \"$$d/jane.wav\"
+  rm -rf \"$$d\"
+) </dev/null >/dev/null 2>&1 &"

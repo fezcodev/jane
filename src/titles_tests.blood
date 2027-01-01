@@ -22,7 +22,7 @@ test "the spinner in front of a title does not count" {
 }
 
 test "the window gets its title once" {
-    provide { std.Unsafe, Gh, Hooks } {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
         let a = App.new(Config.standard(), "/me")
         a.core = "a\u{1b}]0;b\u{7}c"
         a.tell_title()

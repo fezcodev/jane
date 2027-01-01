@@ -17,6 +17,9 @@ struct Wire {
     priv inbox: std.bytes.Bytes
     /// hc answered the hello.
     priv greeted: bool = false
+    /// The lock that says which of several janes speaks for this core, and the core that it is for.
+    priv voice: Option<std.os.Fd> = .None
+    priv voice_for: str = ""
 }
 
 fn Wire.new(move to: Target) -> Wire { Wire { to: move to, inbox: std.bytes.Bytes.new() } }
@@ -44,12 +47,38 @@ fn Wire.hang_up(mut w: Wire) needs { std.os.Libc } {
     if move old is .Some(f) { std.os.close_quiet(move f) }
     w.greeted = false
     w.inbox.clear()
+    w.hush()
+}
+
+priv fn Wire.hush(mut w: Wire) needs { std.os.Libc } {
+    let old = std.mem.replace(mut w.voice, Option<std.os.Fd>.None)
+    if move old is .Some(f) { std.os.close_quiet(move f) }
+}
+
+/// Whether this jane plays the sounds and asks the system to show notifications. Of several on one machine that
+/// share a core only one does. When it ends, the system gives its lock to the next one that asks.
+fn Wire.speaks(mut w: Wire, run_dir: str, core: str) -> bool needs { std.os.Libc } {
+    if w.voice is .Some(_) && w.voice_for == core { return true }
+    w.hush()
+    let path = "$run_dir/jane-${std.os.current_euid() ?? 0}-$core.lock"
+    let fd = std.os.open(path, std.os.O_RDWR | std.os.O_CREAT, 384) catch { std.os.Errno { .. } => return true }
+    let locked = try std.os.flock(fd, .ExclusiveNonBlocking)
+    if locked is .Err(e) && e.code == std.os.EAGAIN {
+        std.os.close_quiet(move fd)
+        return false
+    }
+    let old = std.mem.replace(mut w.voice, Option.Some(move fd))
+    if move old is .Some(f) { std.os.close_quiet(move f) }
+    w.voice_for = core.clone()
+    true
 }
 
 /// Ends it for good.
 fn Wire.close(move w: Wire) needs { std.os.Libc } {
-    let Wire { fd, .. } = w
+    w.hush()
+    let Wire { fd, voice, .. } = w
     if move fd is .Some(f) { std.os.close_quiet(move f) }
+    if move voice is .Some(f) { std.os.close_quiet(move f) }
 }
 
 /// Sends as much as goes without waiting. False when the connection is gone.

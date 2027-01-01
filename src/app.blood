@@ -33,6 +33,7 @@ struct App {
     early: Vec<Early> = []
     online: bool = false
     core: str = ""
+    core_id: str = ""
     automatic: bool = false
 
     // events.blood
@@ -103,6 +104,9 @@ struct App {
 
     // messages.blood
     messages: Messages = Messages {}
+
+    // news.blood
+    telling: Telling = Telling {}
 
     // titles.blood
     titled: str = ""

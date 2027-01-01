@@ -1,16 +1,10 @@
 """What jane tells its user: messages, notifications, sounds, titles."""
-import os, re
+import re
 from bed import same
 
 
-def config(t, text):
-    os.makedirs(t.root + "/config/jane", exist_ok=True)
-    with open(t.root + "/config/jane/config.toml", "w") as f:
-        f.write(text)
-
-
 def test_a_problem_in_the_config_stays_in_view(t):
-    config(t, '[ui]\nwindow_title = "{nope}"\n[ui.toast]\ndelivery = "loud"\n')
+    t.config('[ui]\nwindow_title = "{nope}"\n[ui.toast]\ndelivery = "loud"\n')
     t.ready()
     t.see(r"ui.toast.delivery must be off, herdr, terminal or system \(and 1 more\)")
     t.send("echo one two\r")
@@ -29,7 +23,7 @@ def test_copying_says_so(t):
 
 
 def test_the_window_title_follows_the_focused_pane(t):
-    config(t, '[ui]\nwindow_title = "{tab}|{pane}|{terminal_title}"\n')
+    t.config('[ui]\nwindow_title = "{tab}|{pane}|{terminal_title}"\n')
     t.ready()
     t.app.raw = b""
     t.send("printf '\\033]0;⠋ first\\007'; sleep 1; printf '\\033]0;⠙ first\\007'; sleep 1; printf '\\033]0;⠹ second\\007'; sleep 30\r")
