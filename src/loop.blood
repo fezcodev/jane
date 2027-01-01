@@ -25,6 +25,7 @@ fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Cl
         let two = fork { work(todo, done, waker) }
         loop {
             why = live(mut a, mut w, mut h, wake, todo, done)
+            if w.wants_terminal { hush(mut h) }
             // The host gets its screen back before a slow job can hold things up.
             code = h.close()
             if a.quit || why != "" || !w.wants_terminal { break }
@@ -44,6 +45,20 @@ fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Cl
         return 1
     }
     code.to_u8()
+}
+
+/// Waits for what the host still answers to earlier questions, or ssh would take it for a password.
+priv fn hush(mut h: terminal.Host) needs { std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    if !h.write("\x1b[5n") { return }
+    let until = now() + 1_000_000_000
+    let some: [u8; 4096] = [0; 4096]
+    let heard = std.bytes.Bytes.new()
+    while now() < until {
+        let n = h.read(until, mut some)
+        if n < 0 { return }
+        heard.push_bytes(some[0..n.to_u64()])
+        if std.bytes.rfind(heard.view_of(), "\x1b[0n") is .Some(_) { return }
+    }
 }
 
 /// Returns why it had to end, or nothing.

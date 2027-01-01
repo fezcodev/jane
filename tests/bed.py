@@ -5,6 +5,14 @@ from screen import Screen
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CORE = HERE + "/tools/core.sh"
 PREFIX = "\x02"
+SSH = """#!/bin/sh
+echo $$ >> "$HOME/dials"
+n=$(wc -l < "$HOME/dials" | tr -d " ")
+asks=0
+while [ "$1" != -- ]; do [ "$1" != BatchMode=no ] || asks=1; shift; done
+BEFORE
+eval "exec $3"
+"""
 
 
 class Failed(Exception):
@@ -75,20 +83,20 @@ class Bed:
         return Screen([CORE, "run", self.root, jane, "--socket", self.socket], cols, rows)
 
     def remote(self, before="", session="", args=(), env=(), **size):
-        """Starts jane with `--remote box`, over a stand-in for ssh that runs the command here. It notes the process
-        id of each dial in `dials` and then runs `before`, a piece of shell in which `$n` is 1 for the first dial."""
+        """Starts jane with `--remote box`, and a stand-in for ssh that runs the command here. It notes the process id
+        of each dial in `dials` and then runs `before`, a piece of shell. There `$n` is 1 for the first dial, and
+        `$asks` is 1 when ssh may ask in the terminal."""
         self.leave()
-        fake = self.root + "/ssh"
-        with open(fake, "w") as f:
-            f.write(f'#!/bin/sh\necho $$ >> "$HOME/dials"\nn=$(wc -l < "$HOME/dials" | tr -d " ")\n{before}\nshift\neval "exec $1"\n')
-        os.chmod(fake, 0o755)
+        os.makedirs(self.root + "/bin", exist_ok=True)
         if not os.path.exists(self.root + "/bin/herdr-core"):
-            os.makedirs(self.root + "/bin", exist_ok=True)
             os.symlink(os.environ["HC_BIN"], self.root + "/bin/herdr-core")
+        with open(self.root + "/bin/ssh", "w") as f:
+            f.write(SSH.replace("BEFORE", before))
+        os.chmod(self.root + "/bin/ssh", 0o755)
         jane = os.environ.get("JANE", HERE + "/jane")
         where = ["--remote", "box", *(["--session", session] if session else [])]
         path = f"PATH={self.root}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        self.app = Screen([CORE, "run", self.root, "env", path, f"HC_SSH={fake}", *env, jane, *where, *args], **{"cols": 120, "rows": 34, **size})
+        self.app = Screen([CORE, "run", self.root, "env", path, *env, jane, *where, *args], **{"cols": 120, "rows": 34, **size})
         return self.app
 
     def dials(self):
