@@ -1,5 +1,5 @@
 """`jane --remote` over a line that carries little: nothing large may hold up a key."""
-import hashlib, sys, time
+import hashlib, os, sys, time
 from bed import HERE, Failed, same
 
 RATE, DELAY = 400_000, 0.02
@@ -37,8 +37,10 @@ def test_keys_for_another_terminal_pass_a_long_paste(t):
     if worst > 0.9:
         raise Failed(f"a key took {worst:.2f} s")
     t.act("1")
-    t.see("all-42", 20)
-    with open(t.root + "/pasted") as f:
+    pasted = t.root + "/pasted"
+    if not t.app.pump(20, lambda: "all-42" in t.app.text()):
+        raise Failed(f"{os.path.getsize(pasted)} of {len(body)} bytes came, over {len(t.dials())} lines\n{t.app.text()}")
+    with open(pasted) as f:
         same(hashlib.sha256(f.read().encode()).hexdigest(), hashlib.sha256(body.encode()).hexdigest())
     same(len(t.dials()), 1)
 
