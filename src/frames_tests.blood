@@ -25,7 +25,8 @@ const TURNS: [str; 9] = [
     "\u{1b}[?1049h", "\u{1b}[?1049l", "\u{1b}[?1002h\u{1b}[?1006h", "\u{1b}[?1002l", "\u{1b}[?25l", "\u{1b}[?25h", "\u{1b}[5 q", "\u{1b}[?2026h", "\u{1b}[?2026l"
 ]
 
-priv fn world(cols: u16, rows: u16) -> App needs { Gh, Hooks, std.sys.Fs } {
+/// Two panes in the first tab, and three more elsewhere.
+fn world(cols: u16, rows: u16) -> App needs { Gh, Hooks, std.sys.Fs } {
     let a = App.new(Config.standard(), "/h")
     a.online = true
     a.terms_ready = true
@@ -92,7 +93,7 @@ priv fn differ(a: terminal.Grid, b: terminal.Grid) -> str {
 }
 
 priv fn Dice.act(mut d: Dice, mut a: App) -> str needs { Gh, Hooks, std.sys.Random } {
-    let keys: [u32; 24] = ['b', 'b', 'b', 'x', 'y', 'n', 'p', 'z', '?', 'g', 'w', '[', 'v', 'h', 'j', 'k', 'l', 'r', 'L', terminal.KEY_ESCAPE, terminal.KEY_ESCAPE, terminal.KEY_ENTER, terminal.KEY_DOWN, terminal.KEY_UP]
+    let keys: [u32; 36] = ['b', 'b', 'b', '/', 'a', 'n', 'N', 'w', 'e', 'B', '{', 'V', 'y', '$', '[', 'x', 'y', 'n', 'p', 'z', '?', 'g', 'w', '[', 'v', 'h', 'j', 'k', 'l', 'r', 'L', terminal.KEY_ESCAPE, terminal.KEY_ESCAPE, terminal.KEY_ENTER, terminal.KEY_DOWN, terminal.KEY_UP]
     let r = d.below(20)
     if r < 9 {
         let i = d.below(a.panes.len())
@@ -101,7 +102,7 @@ priv fn Dice.act(mut d: Dice, mut a: App) -> str needs { Gh, Hooks, std.sys.Rand
         return "output of ${a.panes[i].address}"
     }
     if r < 13 {
-        let at = d.below(24)
+        let at = d.below(36)
         let code = keys[at]
         a.host_event(.Key { code, mods: if at < 3 { terminal.MOD_CTRL } else { 0 }, kind: terminal.KEY_PRESS })
         return "key $code"
@@ -109,7 +110,12 @@ priv fn Dice.act(mut d: Dice, mut a: App) -> str needs { Gh, Hooks, std.sys.Rand
     if r < 16 {
         let kinds: [u8; 7] = [terminal.MOUSE_PRESS, terminal.MOUSE_RELEASE, terminal.MOUSE_DRAG, terminal.MOUSE_MOVE, terminal.MOUSE_SCROLL_UP, terminal.MOUSE_SCROLL_UP, terminal.MOUSE_SCROLL_DOWN]
         let (kind, col, row) = (kinds[d.below(7)], d.below(a.cols.to_u64()).to_u32(), d.below(a.rows.to_u64()).to_u32())
-        a.host_event(.Mouse { kind, button: 0, col, row, mods: 0 })
+        // Often the same place again, for a double click.
+        if d.below(3) == 0 {
+            col = a.pressed_x.to_u32()
+            row = a.pressed_y.to_u32()
+        }
+        a.host_event(.Mouse { kind, button: 0, col, row, mods: if d.below(4) == 0 { terminal.MOD_CTRL } else { 0 } })
         return "mouse $kind at $col,$row"
     }
     if r < 19 {
@@ -118,12 +124,14 @@ priv fn Dice.act(mut d: Dice, mut a: App) -> str needs { Gh, Hooks, std.sys.Rand
         a.event(std.json.Value.parse(text) ?? std.json.Value.Null)
         return text
     }
-    let what = d.below(5)
+    let what = d.below(7)
     if what == 0 { a.host_event(.Focus { gained: d.below(2) == 0 }) }
     else if what == 1 { a.fail_with("something broke") }
     else if what == 2 { a.pack() }
     else if what == 3 { a.resized((30 + d.below(90)).to_u16(), (6 + d.below(30)).to_u16(), 0, 0) }
-    else { a.paste(b"some text") }
+    else if what == 4 { a.paste(b"some text") }
+    else if what == 5 { a.run(.CopyMode) }
+    else if a.has_popup() { a.popup_over(.None) } else { a.peek("t4") }
     "number $what"
 }
 
@@ -152,7 +160,7 @@ test "the kept screen is what a new one would be" (seed: u64) {
             host.feed(moved)
             host.feed(bytes.view_of())
             let seen = terminal.new_grid(a.cols.to_u64(), a.rows.to_u64())
-            let _ = host.draw(mut seen, ui.tokens.Area.new(0, 0, a.cols, a.rows), mut lanes, terminal.default_style(), 0)
+            let _ = host.draw(mut seen, ui.tokens.Area.new(0, 0, a.cols, a.rows), mut lanes, [], 0)
             let drift = differ(seen, kept)
             if drift != "" { std.test.fail_msg("seed $seed step $step: the host shows $drift${if moved.len() > 0 { " after ${std.text.from_utf8_lossy(moved).replace("\u{1b}", "^")}" } else { "" }}") }
             if a.held_until() > 0 { continue }

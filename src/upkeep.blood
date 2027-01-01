@@ -34,7 +34,7 @@ fn App.pack(mut a: App) needs { Gh } {
         a.pack_at = (a.pack_at + 1) % n
         let i = a.pack_at
         // Each key of copy mode may read all of it.
-        if !a.panes[i].loose || (a.mode == Mode.Copy && a.picked.address == a.panes[i].address) { continue }
+        if !a.panes[i].loose || (a.picked.copying && a.picked.address == a.panes[i].address) { continue }
         a.panes[i].loose = a.panes[i].vt.compress()
         while a.panes[i].loose && now() < end { a.panes[i].loose = a.panes[i].vt.compress() }
         if now() >= end {

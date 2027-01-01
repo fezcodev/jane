@@ -55,24 +55,19 @@ fn style_bits(s: CellStyle) -> u16 {
     bits
 }
 
-/// Draws the visible rows into `r` of the grid, from row `skip` on. Selected cells get the colors of `marked`.
-fn Vt.draw(mut v: Vt, mut g: terminal.Grid, r: ui.tokens.Area, mut l: Lanes, marked: terminal.Style, skip: u16) -> VtCursor needs { Gh } {
+/// Draws the visible rows into `r` of the grid, from row `skip` on, with `marks` over them.
+fn Vt.draw(mut v: Vt, mut g: terminal.Grid, r: ui.tokens.Area, mut l: Lanes, marks: [Paint], skip: u16) -> VtCursor needs { Gh } {
     v.look()
     let _ = Gh.state_u64(v.state, STATE_ROWS, mut v.rows_it)
     for _i in 0..skip { let _ = Gh.rows_next(v.rows_it) }
     let tint = Hues.of(v)
     let blank_b = terminal.pack_cell_b(tint.fg, tint.bg)
-    let marked_b = terminal.pack_cell_b(marked.fg, marked.bg)
-    let selection = GridSelection {}
-    let selecting = Gh.get_selection(v.term, GET_SELECTION, mut selection) == 0
+    let top = if marks.len() > 0 { v.bar().offset + skip.to_u64() } else { 0 }
     let width = r.w.to_u64()
     let y: u64 = 0
     while y < r.h.to_u64() && Gh.rows_next(v.rows_it) {
         v.read_row(mut g, mut l, tint, blank_b, width, (y + skip.to_u64()).to_u32())
-        let chosen = RowSelection {}
-        if selecting && Gh.row_selection(v.rows_it, ROW_SELECTION, mut chosen) == 0 {
-            for x in chosen.from.to_u64()..std.num.min<u64>(chosen.to.to_u64() + 1, l.b.len()) { l.b[x] = marked_b }
-        }
+        if marks.len() > 0 { l.paint(marks, top + y) }
         let _ = terminal.put_lanes(mut g, r.y.to_u64() + y, r.x.to_u64(), l.a, l.b)
         y += 1
     }

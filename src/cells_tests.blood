@@ -107,7 +107,7 @@ test "every drawn cell is what Ghostty says it is" (seed: u64) {
             } else { v.feed(std.bytes.of_str(d.output())) }
             if d.below(3) > 0 { continue }
             let g = terminal.new_grid(cols.to_u64(), rows.to_u64())
-            let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, cols, rows), mut lanes, terminal.default_style(), 0)
+            let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, cols, rows), mut lanes, [], 0)
             let t = Hues.of(v)
             for y in 0..rows.to_u64() {
                 for x in 0..cols.to_u64() {

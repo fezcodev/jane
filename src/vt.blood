@@ -18,6 +18,8 @@ struct Vt {
     priv rows_it: u64 = 0
     priv cells_it: u64 = 0
     priv effects: u64 = 0
+    /// Places in the text, by the `PIN_` numbers.
+    pins: [u64; 6] = [0; 6]
     cols: u16 = 0
     rows: u16 = 0
     scan: Scan = Scan {}
@@ -80,6 +82,7 @@ fn Vt.look_away(mut v: Vt) needs { Gh } {
 /// Releases everything and leaves an empty `Vt`. Once more does nothing.
 fn Vt.free(mut v: Vt) needs { Gh } {
     v.look_away()
+    v.unpin()
     if v.term != 0 {
         Gh.term_free(v.term)
         std.hot.box_drop<Effects>(v.effects)
@@ -166,42 +169,26 @@ fn Vt.compress(v: Vt) -> bool needs { Gh } {
     Gh.term_compress(v.term, 0, mut result) == 0 && result == 1
 }
 
-/// Selects from one cell to another, both in rows of the whole screen with its scrollback.
-fn Vt.select(v: Vt, ax: u16, ay: u64, bx: u16, by: u64) -> bool needs { Gh } {
-    let s = GridSelection {}
-    let r1 = Gh.grid_ref(v.term, move GridPoint { tag: 2, x: ax, y: ay.to_u32() }, mut s.start)
-    let r2 = Gh.grid_ref(v.term, move GridPoint { tag: 2, x: bx, y: by.to_u32() }, mut s.end)
-    r1 == 0 && r2 == 0 && Gh.set_selection(v.term, SET_SELECTION, s) == 0
-}
+/// The text from one cell to another, without the spaces at the end of lines. Rows of a long line are joined.
+fn Vt.text_between(v: Vt, from: Point, to: Point) -> str needs { Gh } { v.text_of(from, to, true, 4096).into_str_lossy() }
 
-/// Selects the word at a cell of the whole screen.
-fn Vt.select_word(v: Vt, x: u16, y: u64) -> bool needs { Gh } {
-    let at = GridRef {}
-    if Gh.grid_ref(v.term, move GridPoint { tag: 2, x, y: y.to_u32() }, mut at) != 0 { return false }
-    let word = GridSelection {}
-    Gh.select_word(v.term, WordOptions { at }, mut word) == 0 && Gh.set_selection(v.term, SET_SELECTION, word) == 0
-}
-
-fn Vt.unselect(v: Vt) needs { Gh } { let _ = Gh.set_raw(v.term, SET_SELECTION, 0) }
-
-fn Vt.selected_text(v: Vt) -> Vec<u8> needs { Gh } {
-    let what = GridSelection {}
-    if Gh.get_selection(v.term, GET_SELECTION, mut what) != 0 { [] } else { v.text_of(what, true) }
-}
-
-/// The text of the whole screen with its scrollback.
+/// The text of the whole screen with its scrollback, as `text_between` gives it.
 fn Vt.whole_text(v: Vt) -> Vec<u8> needs { Gh } {
     let total = v.bar().total
-    if v.term == 0 || total == 0 || v.cols == 0 { return [] }
-    let what = GridSelection {}
-    let r1 = Gh.grid_ref(v.term, move GridPoint { tag: 2, x: 0, y: 0 }, mut what.start)
-    let r2 = Gh.grid_ref(v.term, move GridPoint { tag: 2, x: v.cols - 1, y: (total - 1).to_u32() }, mut what.end)
-    if r1 == 0 && r2 == 0 { v.text_of(what, true) } else { [] }
+    if total == 0 { [] } else { v.text_of(Point {}, Point { x: less(v.cols, 1), y: total - 1 }, true, 65536) }
 }
 
-/// The text from one cell to another. `neat` joins the rows of a long line, and leaves out
-/// spaces at the end of lines.
-fn Vt.text_of(v: Vt, what: GridSelection, neat: bool) -> Vec<u8> needs { Gh } {
+/// The text of some rows, each on a line of its own, without the empty cells after the last one with text.
+fn Vt.rows_text(v: Vt, from: u64, to: u64) -> Vec<u8> needs { Gh } {
+    if from >= to { [] } else { v.text_of(Point { x: 0, y: from }, Point { x: less(v.cols, 1), y: to - 1 }, false, (v.cols.to_u64() + 1) * (to - from)) }
+}
+
+/// The text from one cell to another. `neat` joins the rows of a long line, and leaves out spaces at the end of
+/// lines. `size` is a guess of its length.
+priv fn Vt.text_of(v: Vt, from: Point, to: Point, neat: bool, size: u64) -> Vec<u8> needs { Gh } {
+    let what = GridSelection {}
+    if v.term == 0 || Gh.grid_ref(v.term, move GridPoint { tag: 2, x: from.x, y: from.y.to_u32() }, mut what.start) != 0 { return [] }
+    if Gh.grid_ref(v.term, move GridPoint { tag: 2, x: to.x, y: to.y.to_u32() }, mut what.end) != 0 { return [] }
     let f: u64 = 0
     if Gh.format_new(0, mut f, v.term) != 0 { return [] }
     defer Gh.format_free(f)
@@ -209,17 +196,17 @@ fn Vt.text_of(v: Vt, what: GridSelection, neat: bool) -> Vec<u8> needs { Gh } {
     let _ = Gh.format_flag(f, FORMAT_UNWRAP, mut joins)
     let _ = Gh.format_flag(f, FORMAT_TRIM, mut trims)
     if Gh.format_selection(f, FORMAT_SELECTION, what) != 0 { return [] }
-    let size = if neat { 4096 } else { (v.cols.to_u64() + 1) * v.bar().total }
+    let room = size
     loop {
-        let buf: Vec<u8> = Vec.zeroed_u8(size)
+        let buf: Vec<u8> = Vec.zeroed_u8(room)
         let written: u64 = 0
         let r = Gh.format_text(f, mut buf, mut written)
         if r == 0 {
             buf.truncate(written)
             return buf
         }
-        if r != OUT_OF_SPACE || written <= size { return [] }
-        size = written
+        if r != OUT_OF_SPACE || written <= room { return [] }
+        room = written
     }
 }
 

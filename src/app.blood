@@ -129,6 +129,9 @@ struct App {
     picked: Picked = Picked {}
     found: Found = Found {}
 
+    // links.blood
+    hover: Option<Hover> = .None
+
     // overlays.blood
     overlays: Vec<Overlay> = []
     /// Where the top one is.

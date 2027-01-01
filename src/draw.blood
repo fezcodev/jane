@@ -31,12 +31,16 @@ fn App.bar_area(a: App) -> Box4 {
 @derive(Copy, Eq)
 priv enum Tone { Plain, Key, Badge }
 
-fn App.draw_bar(a: App, mut g: terminal.Grid) {
+fn App.draw_bar(mut a: App, mut g: terminal.Grid) {
     let bar = a.bar_area()
     if bar.h == 0 { return }
     let look = a.config.theme
     let error = if a.online { a.error.clone() } else { "the connection to hc is gone; trying again" }
     fill(mut g, bar, look.panel_bg)
+    if error == "" && a.mode == Mode.Copy && a.found.typing {
+        a.draw_search(mut g, bar)
+        return
+    }
     let x = bar.x
     let parts: Vec<(str, Tone)> = if error != "" { [(" ERROR ", .Badge), (" $error", .Plain)] } else { a.hints() }
     for p in parts {
@@ -47,6 +51,19 @@ fn App.draw_bar(a: App, mut g: terminal.Grid) {
         }
         x = put(mut g, x, bar.y, less(bar.right(), x), p.0, style)
     }
+}
+
+/// The text to search for in copy mode, while it is typed.
+priv fn App.draw_search(mut a: App, mut g: terminal.Grid, bar: Box4) {
+    let look = a.config.theme
+    let (key, plain) = (on(bold(look.accent), look.panel_bg), terminal.style_fg_bg(look.overlay0, look.panel_bg))
+    let footer = "  enter search  esc cancel"
+    let _ = put(mut g, bar.x, bar.y, bar.w, " COPY ", look.badge(look.accent))
+    if bar.w < 9 { return }
+    let _ = put(mut g, bar.x + 7, bar.y, 1, if a.found.typed_back { "?" } else { "/" }, key)
+    let side = if bar.w >= 50 { width_of(footer) } else { 0 }
+    a.cursor = a.found.field.draw(mut g, Box4 { x: bar.x + 8, w: bar.w - 8 - side, ..bar }, terminal.style_fg_bg(look.text, look.panel_bg))
+    if side > 0 { let _ = put(mut g, bar.right() - side, bar.y, side, footer, plain) }
 }
 
 /// What the keys do in this mode.
@@ -60,14 +77,14 @@ priv fn App.hints(a: App) -> Vec<(str, Tone)> {
         ]
         .Navigate => [(" NAVIGATE ", .Badge), (" esc back  ", .Plain), ("↑/↓", .Key)]
         .Resize => [(" RESIZE ", .Badge), ("  ", .Plain), ("h/l", .Key), (" width  ", .Plain), ("j/k", .Key), (" height  ", .Plain), ("esc", .Key), (" done", .Plain)]
-        .Copy if a.found.typing => [(" COPY ", .Badge), (" ", .Plain), (if a.found.back { "?" } else { "/" }, .Key), ("${a.found.label()}  ", .Plain), ("enter", .Key), (" search  ", .Plain), ("esc", .Key), (" cancel", .Plain)]
-        .Copy if a.found.query != "" => [
-            (" COPY ", .Badge), (" ", .Plain), (if a.found.back { "?" } else { "/" }, .Key), ("${a.found.label()}  ", .Plain), ("n/N", .Key), (" next/previous  ", .Plain), ("y/enter", .Key), (" copy  ", .Plain), ("q", .Key), (" exit", .Plain)
-        ]
-        .Copy => [
-            (" COPY ", .Badge), (" ", .Plain), ("h/j/k/l 0 $$ g G ^u ^d", .Key), (" move  ", .Plain), ("v/space", .Key), (if a.picked.active { " selecting  " } else { " select  " }, .Plain), ("/ ?", .Key), (" search  ", .Plain)
-            ("y/enter", .Key), (" copy  ", .Plain), ("q", .Key), (" exit", .Plain)
-        ]
+        .Copy => {
+            let (marked, clean) = (a.picked.kind != Chosen.Nothing, a.picked.kind == Chosen.Nothing && a.found.query == "")
+            [
+                (" COPY ", .Badge), (" ", .Plain), ("h/j/k/l w/b/e { }", .Key), (" move  ", .Plain), ("/ ?", .Key), (" search  ", .Plain), ("n/N", .Key), (" repeat${a.found.count()}  ", .Plain)
+                ("v/space", .Key), (if marked { " selecting  " } else { " select  " }, .Plain), ("y/enter", .Key), (" copy  ", .Plain)
+                (if clean { "q/esc" } else { "esc" }, .Key), (if clean { " exit" } else { " clear  q exit" }, .Plain)
+            ]
+        }
     }
     if a.mode == Mode.Navigate {
         out.push((if a.walks_machines() { " move  " } else { " workspace  " }, .Plain))

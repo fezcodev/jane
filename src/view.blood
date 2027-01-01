@@ -24,10 +24,7 @@ fn App.laid_out(mut a: App) needs { Gh } {
         a.drop_load(i)
         a.panes[i].vt.free()
         let _ = a.panes.try_remove(i)
-        if a.picked.address == address {
-            a.picked = Picked {}
-            if a.mode == Mode.Copy { a.mode = .Terminal }
-        }
+        if a.picked.address == address { a.unpick() }
     }
     for w in wanted {
         if a.pane_at(w.1) is .Some(_) { continue }
@@ -154,6 +151,7 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
     }
     let focused = if !a.host_focused { "" } else if a.has_popup() { a.popup.term.clone() } else { a.focused() }
     a.popup.tile = popup
+    a.keep_picked()
     for i in 0..a.panes.len() {
         let want = a.panes[i].want_cols.to_u64() * 65536 + a.panes[i].want_rows.to_u64()
         let (cols, rows) = (a.panes[i].want_cols, a.panes[i].want_rows)

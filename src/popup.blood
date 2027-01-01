@@ -60,7 +60,7 @@ fn App.popup_tile(a: App) -> Option<Tile> {
 fn App.has_popup(a: App) -> bool { a.popup.number != 0 }
 
 /// Runs a program over the panes.
-fn App.start_popup(mut a: App, move p: Popup) {
+fn App.start_popup(mut a: App, move p: Popup) needs { Gh } {
     if a.has_popup() { a.fail_with("there is a popup already"); return }
     if !a.online { a.fail_with("there is no connection to hc"); return }
     let .Some(b) = popup_box(p.width, p.height, a.regions.surface) else { a.fail_with("the window is too small for a popup"); return }
@@ -73,8 +73,9 @@ fn App.start_popup(mut a: App, move p: Popup) {
     a.ask("terminal.run", params, .Popup { number: a.popup.number })
 }
 
-priv fn App.show_popup(mut a: App, move p: Popup) {
+priv fn App.show_popup(mut a: App, move p: Popup) needs { Gh } {
     a.overlays.clear()
+    a.unpick()
     a.mode = .Terminal
     a.drag = .None
     a.next_serial += 1
@@ -221,13 +222,14 @@ fn App.active_env(a: App) -> Vec<(str, str)> {
 fn App.clear_pane(mut a: App) needs { Gh } {
     let .Some(i) = a.pane_at(a.focused()) else { return }
     if !a.panes[i].vt.is_open() || a.panes[i].vt.alternate() { return }
+    a.unpick()
     let c = a.panes[i].vt.cursor_now()
     a.panes[i].vt.feed(std.bytes.of_str("${if c.y > 0 { "\u{1b}[${c.y}S" } else { "" }}\u{1b}[3J\u{1b}[1;${c.x + 1}H"))
     a.panes[i].vt.to_bottom()
     a.dirty = true
 }
 
-fn App.run_command(mut a: App, n: u64) needs { std.sys.Random } {
+fn App.run_command(mut a: App, n: u64) needs { Gh, std.sys.Random } {
     if n >= a.config.keys.commands.len() { return }
     let c = a.config.keys.commands[n].clone()
     let machine = a.active_machine()
@@ -268,7 +270,7 @@ fn App.edit_scrollback(mut a: App) needs { Gh } {
     a.ask("machine.exec", params, .KeptText { machine })
 }
 
-fn App.kept_text(mut a: App, machine: str, r: std.json.Value, why: str) {
+fn App.kept_text(mut a: App, machine: str, r: std.json.Value, why: str) needs { Gh } {
     let path = decoded(text_of(r, "stdout"))
     let wrong = if why != "" { why.clone() } else if path == "" { decoded(text_of(r, "stderr")).trim() } else { "" }
     if path == "" || wrong != "" {

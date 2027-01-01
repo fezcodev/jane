@@ -42,7 +42,7 @@ fn App.draw_text(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor n
         if !a.panes[i].wet { continue }
         if a.panes[i].synced_ns != 0 { a.wet = true } else {
             let x = a.tiles.tiles[t].clone()
-            a.draw_content(mut g, mut l, x, i, !popup && x.id == focused)
+            a.draw_content(mut g, mut l, x, i, x.id == focused)
         }
     }
     if popup { a.draw_popup(mut g, mut l) }
@@ -63,17 +63,14 @@ fn App.draw_content(mut a: App, mut g: terminal.Grid, mut l: Lanes, x: Tile, i: 
     a.panes[i].wet = false
     if here { a.cursor = HostCursor {} }
     if !a.panes[i].vt.is_open() || x.content.w == 0 || x.content.h == 0 { return }
-    let c = a.panes[i].vt.draw(mut g, x.content.area(), mut l, look.badge(look.accent), 0)
+    let c = a.panes[i].vt.draw(mut g, x.content.area(), mut l, a.marks_on(i), 0)
     if a.panes[i].link == Link.Ended {
         let _ = put(mut g, x.content.x, x.content.bottom() - 1, x.content.w, "[${if a.panes[i].why == "" { "ended" } else { a.panes[i].why.clone() }}]", ink(look.red))
     }
     let bar = a.panes[i].vt.bar()
     if x.gutter { draw_scrollbar(mut g, look, Box4 { x: x.content.right(), y: x.content.y, w: 1, h: x.content.h }, bar, here) }
-    if a.mode == Mode.Copy && a.picked.address == x.term {
-        if a.picked.y >= bar.offset && a.picked.y < bar.offset + x.content.h.to_u64() {
-            recolor(mut g, x.content.x + a.picked.x, x.content.y + (a.picked.y - bar.offset).to_u16(), look.badge(look.accent))
-        }
-    } else if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() {
+    if a.picked.copying && a.picked.address == x.term { return }
+    if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() {
         a.cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }
     }
 }

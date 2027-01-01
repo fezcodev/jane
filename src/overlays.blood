@@ -24,7 +24,7 @@ fn App.open(mut a: App, move o: Overlay) {
     a.pictures_old()
     a.drag = .None
     if a.mode == Mode.Navigate { a.leave_navigate() }
-    if a.mode is .Prefix | .Resize { a.mode = .Terminal }
+    if a.mode is .Prefix | .Resize { a.mode = a.rest() }
     a.keep(move o)
 }
 

@@ -19,9 +19,9 @@ class Bed:
         self.root = self.core("start")
         self.socket = self.root + "/run/herdr-core/t.sock"
         self.app = None
-        # Nothing in a test plays a sound or shows a notification on the machine. These only write down their arguments.
+        # Nothing in a test plays a sound, shows a notification or opens a browser on the machine. These only write down their arguments.
         os.mkdir(self.root + "/bin")
-        for name in ("afplay", "paplay", "terminal-notifier", "osascript", "notify-send", "gdbus"):
+        for name in ("afplay", "paplay", "terminal-notifier", "osascript", "notify-send", "gdbus", "open", "xdg-open"):
             with open(f"{self.root}/bin/{name}", "w") as f:
                 f.write(f'#!/bin/sh\nline=$(printf "|%s" "$@")\necho "{name}$line" >>"{self.root}/told"\nfor f; do :; done\n[ ! -f "$f" ] || cp "$f" "{self.root}/played"\n[ ! -e "{self.root}/no-{name}" ]\n')
                 os.fchmod(f.fileno(), 0o755)

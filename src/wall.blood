@@ -181,7 +181,7 @@ fn App.draw_wall(mut a: App, mut g: terminal.Grid, mut l: Lanes, mut w: Wall) ->
             // The part with the cursor says the most.
             let c = a.panes[p].vt.cursor_now()
             let skip = if c.y >= inner.h { c.y + 1 - inner.h } else { 0 }
-            let _ = a.panes[p].vt.draw(mut g, inner.area(), mut l, look.badge(look.accent), skip)
+            let _ = a.panes[p].vt.draw(mut g, inner.area(), mut l, [], skip)
         }
     }
     w.f = move f

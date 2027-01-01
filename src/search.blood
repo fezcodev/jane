@@ -10,13 +10,17 @@ priv const LINE_ROWS: u64 = 4096
 priv const IMAGE_CELL: u32 = 0x10_eeee
 priv const IMAGE_TEXT: str = "\u{10eeee}"
 
-/// A match: its first and its last cell. Rows count from the oldest line, like those of a `Picked`.
+/// A match: its first and its last cell. Rows count from the oldest line.
 @derive(Copy, Eq)
 struct Match { x: u16, y: u64, to_x: u16, to_y: u64 }
 
-/// The matches of the last search, which stay good until the terminal prints something. `typing` is on while the
-/// text is being typed, and `back` says that the search goes towards older lines.
-struct Found { query: str = "", field: Field = Field {}, typing: bool = false, back: bool = false, hits: Vec<Match> = [], priv term: u64 = 0, priv changes: u64 = 0 }
+/// The matches of the last search, which stay good until the terminal prints something. `back` says that it goes towards
+/// older lines, and `at` which of them it went to. `typing` is on while the text for the next one is typed in `field`.
+struct Found {
+    query: str = "", back: bool = false, at: Option<u64> = .None, hits: Vec<Match> = []
+    typing: bool = false, field: Field = Field {}, typed_back: bool = false
+    priv term: u64 = 0, priv changes: u64 = 0
+}
 
 /// Searches, or keeps what the last search found.
 fn Found.look(mut f: Found, v: Vt, query: str) needs { Gh } {
@@ -39,33 +43,8 @@ fn Found.next(f: Found, x: u16, y: u64, forward: bool) -> Option<u64> {
     .Some(n - 1)
 }
 
-/// A key while the text to search for is typed. True when it is complete.
-fn App.search_key(mut a: App, p: Press) -> bool {
-    a.dirty = true
-    if p.code == terminal.KEY_ENTER {
-        a.found.typing = false
-        return true
-    }
-    if p.code == terminal.KEY_ESCAPE { a.found = Found {} }
-    else {
-        let _ = a.found.field.key(p)
-        a.found.query = a.found.field.text.clone()
-    }
-    false
-}
-
-/// Moves the cursor of copy mode to the next match, or to the one before.
-fn App.to_match(mut a: App, i: u64, forward: bool) needs { Gh } {
-    let query = a.found.query.clone()
-    a.found.look(a.panes[i].vt, query)
-    if a.found.next(a.picked.x, a.picked.y, forward) is .Some(n) {
-        a.picked.x = a.found.hits[n].x
-        a.picked.y = a.found.hits[n].y
-    }
-}
-
-/// What the mode bar says about the search.
-fn Found.label(f: Found) -> str { if f.typing { f.query.clone() } else { "${f.query} (${f.hits.len()})" } }
+/// Which match the search is at, and of how many.
+fn Found.count(f: Found) -> str { if f.query == "" { "" } else if f.at is .Some(n) { " ${n + 1}/${f.hits.len()}" } else { " 0/0" } }
 
 /// What to look for. Small letters find large ones too, as long as there is no large one in it.
 struct Needle { chars: Vec<u32>, fold: bool, text: Vec<u8>, ascii: bool }
@@ -85,18 +64,24 @@ fn Needle.new(query: str) -> Needle {
 struct Mark { c: u32, x: u16, to_x: u16, y: u64, first: bool, last: bool }
 
 /// Every match in the whole terminal, from the oldest line on. None of them overlap.
-fn Vt.find(v: Vt, query: str) -> Vec<Match> needs { Gh } {
+fn Vt.find(v: Vt, query: str) -> Vec<Match> needs { Gh } { v.find_near(query, 0, v.bar().total) }
+
+/// Every match in the lines that have a part in these rows.
+fn Vt.find_near(v: Vt, query: str, from: u64, to: u64) -> Vec<Match> needs { Gh } {
     let out: Vec<Match> = []
     let needle = Needle.new(query)
-    if needle.chars.len() == 0 || v.term == 0 { return out }
-    let total = v.bar().total
-    let text = v.all_text(total)
+    let total = std.num.min<u64>(to, v.bar().total)
+    if needle.chars.len() == 0 || v.term == 0 || from >= total { return out }
+    let first = from
+    while first > 0 && from - first < LINE_ROWS && v.wraps(first - 1) { first -= 1 }
+    while total < v.bar().total && total - first < LINE_ROWS && v.wraps(total - 1) { total += 1 }
+    let text = v.rows_text(first, total)
     // The same with small letters, so that most lines are only compared.
     let low = if needle.fold { lowered(text) } else { text.clone() }
     let starts: Vec<u64> = []
     let joined: Vec<u8> = []
     let (at, top, gaps): (u64, u64, bool) = (0, 0, false)
-    for y in 0..total {
+    for y in first..total {
         if at > text.len() { break }
         let end = std.bytes.find_byte(text, at, text.len(), '\n')
         if starts.len() == 0 { top = y }
@@ -123,14 +108,6 @@ fn Vt.find(v: Vt, query: str) -> Vec<Match> needs { Gh } {
 }
 
 priv fn lowered(text: [u8]) -> Vec<u8> { std.bytes.of_str(std.text.ascii_lower_str(std.text.from_utf8_lossy(text))) }
-
-/// The text of all rows, each on a line of its own, without the empty cells after the last one with text.
-priv fn Vt.all_text(v: Vt, total: u64) -> Vec<u8> needs { Gh } {
-    let s = GridSelection {}
-    if total == 0 || Gh.grid_ref(v.term, move GridPoint { tag: 2, x: 0, y: 0 }, mut s.start) != 0 { return [] }
-    if Gh.grid_ref(v.term, move GridPoint { tag: 2, x: v.cols - 1, y: (total - 1).to_u32() }, mut s.end) != 0 { return [] }
-    v.text_of(s, false)
-}
 
 /// Looks through one line. `low` is its text in small letters if those count, `starts` is where each row begins.
 priv fn Vt.find_in(v: Vt, n: Needle, text: [u8], low: [u8], starts: [u64], top: u64, gaps: bool, mut out: Vec<Match>) needs { Gh } {
@@ -172,7 +149,7 @@ priv fn holds(text: [u8], part: str) -> bool { std.bytes.find(text, 0, text.len(
 
 priv fn small(c: u32) -> u32 { if std.text.Char.check(c) is .Some(x) { scalar(std.text.lower_char(x)) } else { c } }
 
-priv fn is_space(c: u32) -> bool { if std.text.Char.check(c) is .Some(x) { std.text.is_whitespace(x) } else { false } }
+fn is_space(c: u32) -> bool { if std.text.Char.check(c) is .Some(x) { std.text.is_whitespace(x) } else { false } }
 
 /// Looks through a line that was read character by character.
 fn find_in_marks(n: Needle, mut marks: Vec<Mark>, mut out: Vec<Match>) {
@@ -232,7 +209,7 @@ priv fn Vt.read_plain_marks(v: Vt, text: [u8], y: u64, fold: bool, mut out: Vec<
 }
 
 /// 0 for a narrow cell, 1 for a wide one, 2 for the cell after it, and 3 where one did not fit at the end of a row.
-priv fn Vt.width_at(v: Vt, x: u16, y: u64) -> u64 needs { Gh } {
+fn Vt.width_at(v: Vt, x: u16, y: u64) -> u64 needs { Gh } {
     let (at, raw): (GridRef, u64) = (GridRef {}, 0)
     if x >= v.cols || Gh.grid_ref(v.term, move GridPoint { tag: 2, x, y: y.to_u32() }, mut at) != 0 || Gh.ref_cell(at, mut raw) != 0 { return 0 }
     (raw >> RAW_WIDE_SHIFT) & 3

@@ -70,7 +70,7 @@ fn App.step_nav(mut a: App, by: i64) {
 }
 
 fn App.leave_navigate(mut a: App) {
-    a.mode = .Terminal
+    a.mode = a.rest()
     a.nav = .None
     a.dirty = true
 }

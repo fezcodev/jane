@@ -8,6 +8,7 @@ KEYS += ["seq 1 300\r", "ls --color /usr\r", "\x1b[200~pasted\ntext\x1b[201~", "
 KEYS += ["printf '\\033]7501;state=blocked:app=pi\\033\\\\'\r", "printf '\\033]7501;state=working:app=pi\\033\\\\'\r", "printf '\\033[3J'\r"]
 KEYS += ["printf '\\a\\033]9;%3000s\\a\\033]777;notify;x\\a\\033]52;c;eA==\\a\\033]99;i=1:d=0;x\\a'\r", "sleep 2; printf '\\033]9;later\\a'\r"]
 KEYS += ["/a\r", "?漢\x7f1\r", "n", "N", "/", "/a", "\t", "\x04", "\x04", "sbid"]
+KEYS += [PREFIX + "[", PREFIX + "[?e\r", "V", "W", "B", "{", "}", "^", "printf '\\033]8;;https://a.dev/\\007%2000s\\033]8;;\\007'\r"]
 COMMANDS = "".join(f'[[keys.command]]\nkey = "prefix+{k}"\ntype = "{kind}"\ncommand = "{line}"\n' for k, kind, line in (("y", "popup", "ls; cat"), ("u", "pane", "read x"), ("i", "shell", "exit 3")))
 SIZES = [(1, 1), (2, 2), (10, 3), (27, 20), (30, 8), (65, 5), (80, 24), (100, 30), (200, 60)]
 
@@ -27,7 +28,7 @@ def main():
                 what = rng.choice(KEYS)
                 app.send(what)
             elif r < .95:
-                what = (rng.choice([0, 0, 0, 1, 2, 32, 32, 35, 64, 65]), rng.randrange(app.cols + 5), rng.randrange(app.rows + 3), rng.random() < .4)
+                what = (rng.choice([0, 0, 0, 1, 2, 4, 32, 32, 35, 51, 64, 65, 66]), rng.randrange(app.cols + 5), rng.randrange(app.rows + 3), rng.random() < .4)
                 app.mouse(*what)
             else:
                 what = rng.choice(SIZES)

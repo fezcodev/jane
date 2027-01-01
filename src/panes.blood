@@ -31,6 +31,8 @@ struct Pane {
     load_serial: u64 = 0
     load_channel: u32 = 0
     load_owed: u64 = 0
+    /// The history is there, and waits for the end of a selection in the old screen.
+    loaded: bool = false
     twice: Twice = Twice {}
     queued: Vec<u8> = []
     synced_ns: u64 = 0
@@ -93,6 +95,8 @@ fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
         let alternate = a.panes[i].vt.alternate()
         if alternate != a.panes[i].alternate {
             a.panes[i].alternate = alternate
+            // The other screen has other lines.
+            if a.picked.address == a.panes[i].address { a.unpick() }
             a.stale = true
         }
     }
@@ -130,6 +134,11 @@ fn App.load_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     let n = data.len()
     let painted = std.bytes.find(data, 0, n, b"\x1b[?9001l") < n || std.bytes.find(data, 0, n, b"\x1b[?9001h") < n
     if !painted { return }
+    if a.picked.address == a.panes[i].address { a.panes[i].loaded = true } else { a.take_load(i) }
+}
+
+/// Puts the terminal with the history in the place of the one without.
+fn App.take_load(mut a: App, i: u64) needs { Gh } {
     let (old, old_owed) = (a.panes[i].channel, a.panes[i].owed)
     if old != 0 {
         if old_owed > 0 { a.credit(old, old_owed) }
@@ -143,6 +152,7 @@ fn App.load_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     a.panes[i].load_channel = 0
     a.panes[i].load_serial = 0
     a.panes[i].load_owed = 0
+    a.panes[i].loaded = false
     let late = a.panes[i].twice.swap(now())
     a.pass_on(a.panes[i].address.clone(), late)
     a.panes[i].led = 0
@@ -157,6 +167,7 @@ fn App.drop_load(mut a: App, i: u64) needs { Gh } {
     a.panes[i].load_channel = 0
     a.panes[i].load_serial = 0
     a.panes[i].load_owed = 0
+    a.panes[i].loaded = false
 }
 
 fn App.closed(mut a: App, i: u64, data: [u8]) needs { Gh, Hooks } {
@@ -195,6 +206,7 @@ fn App.attach(mut a: App, i: u64, again: bool) needs { Gh, Hooks } {
         a.panes[i].twice.reset()
     } else {
         a.drop_load(i)
+        if a.picked.address == address { a.unpick() }
         a.panes[i].vt.become(move fresh)
         a.panes[i].serial = serial
         a.panes[i].link = .Attaching
