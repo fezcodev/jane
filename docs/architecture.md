@@ -40,6 +40,13 @@ The layout is one JSON document in `hc` that all clients share (`doc.blood`). A 
 
 `layout.blood` turns the tree of a tab into rectangles. `view.blood` knows which workspace, tab and pane are shown, which is private to this client.
 
+## Around the panes
+
+- `model.blood` works out the rows of the sidebar, the agents with their children, and the tabs, once after something changed (`App.rows_old`). Drawing and keys only read them, so they cost the same with four agents and with a hundred.
+- `picture.blood`: everything around the panes is a list of texts with their places. `App.freshen` works it out again before a frame when something in it may have changed, and asks for a frame only when it looks different. Whatever changes what is drawn there, but not the rows, calls `App.pictures_old`.
+- `sidebar.blood`, `tabs.blood`, `borders.blood` and `narrow.blood` paint these pictures, with what a click on each place does. `pieces.blood` has the rows that the config describes, `side.blood` what the user changes by mouse, `clicks.blood` the mouse, `nav.blood` the keys of navigate mode.
+- `chrome.blood` reads the settings for all of this.
+
 ## Ghostty
 
 `ghostty.blood` declares the C functions of `libghostty-vt`. `vt.blood` wraps a terminal, `keys.blood` the encoders for keys and the mouse. Nothing else calls C.
