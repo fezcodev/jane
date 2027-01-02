@@ -17,9 +17,11 @@ const CARDS_WAITING: u64 = 8
 @derive(Copy, Eq)
 enum Tint { Red, Yellow, Blue, Green, Accent, Gray }
 
-/// What lasts: a config with problems, and the line to hc. They show from top to bottom in this order.
+/// What lasts: a config with problems, a paste that hangs, and the line to hc. They show from top to bottom in this order.
 @derive(Copy, Eq)
-enum Banner { Config, Line { tint: Tint } }
+enum Banner { Config, Paste, Line { tint: Tint } }
+
+priv fn Banner.place(b: Banner) -> u8 { match b { .Config => 0, .Paste => 1, .Line { .. } => 2 } }
 
 @derive(Copy, Eq)
 enum Corner { TopLeft, TopCenter, TopRight, BottomLeft, BottomCenter, BottomRight }
@@ -134,15 +136,15 @@ fn App.busy(mut a: App, text: str) {
 }
 
 fn App.banner(mut a: App, what: Banner, text: str) {
-    let same = a.messages.banners.find_index { b => if what is .Config { b.what is .Config } else { b.what is .Line { .. } } }
+    let same = a.messages.banners.find_index { b => b.what.place() == what.place() }
     if same is .Some(i) {
         if text == a.messages.banners[i].text && what == a.messages.banners[i].what { return }
         let _ = a.messages.banners.try_remove(i)
     } else if text == "" { return }
     a.dirty = true
     if text == "" { return }
-    let b = Lasting { what, text: clean(text, 400) }
-    if what is .Config { ahead(mut a.messages.banners, move b) } else { a.messages.banners.push(move b) }
+    a.messages.banners.push(Lasting { what, text: clean(text, 400) })
+    a.messages.banners.sort_by { (x: Lasting, y: Lasting) -> Ordering => x.what.place().cmp(y.what.place()) }
 }
 
 priv fn App.show_card(mut a: App, move c: Card) {
@@ -225,6 +227,7 @@ fn App.draw_messages(mut a: App, mut g: terminal.Grid) {
         let area = Box4 { x: screen.w - w, y: top, w, h: 1 }
         let style = match b.what {
             .Config => look.badge(look.yellow)
+            .Paste => terminal.style_fg_bg(look.yellow, look.surface0)
             .Line { tint } => terminal.style_fg_bg(tint.color(look), look.surface0)
         }
         fill(mut g, area, style.bg)

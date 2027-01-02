@@ -78,6 +78,17 @@ When there is no line, the same happens as with a core on this machine that went
 - The last screen stays, faded, and can be scrolled and copied. A pane keeps its old terminal (`Pane.stale`) while the new one fills beside it (`Pane.next`), until all that `hc` paints first is there. So no frame is empty or half painted. A selection, copy mode or a drag delays that, as it holds rows of the old terminal.
 - Keys for a pane are dropped as long as it shows its old screen, because its program may ask something else by now. The line at the top right says so, and it speaks of the pane that the keys go to.
 
+## Nothing runs by itself
+
+A line that reaches a shell runs. So what was pasted, or typed for one program, must never become keys for another:
+
+- **A paste goes on only when all of it is there** (`pasting.blood`), however long that takes, and no part of it becomes keys. When its end was lost, jane says that it waits, and an escape drops it. Input comes in order, so an escape that comes alone after a while is behind the whole paste.
+- **It goes to what it was for**, or nowhere, such as when a popup closed meanwhile. The same holds for the rest of a long one that is on its way in pieces.
+- **Lines need a frame.** Only the program knows whether it wants one, and jane knows that once `hc` has painted the pane (`Pane.paint`). Until then it takes no paste of several lines.
+- **Another program behind the same pane** (`Pane.wake`): `hc` starts a new shell after it was stopped, or when a program was killed. The last screen stays until the new one is there, and takes no keys.
+
+`tests/e2e/framing.py` tries all of these.
+
 ## The layout
 
 The layout is one JSON document in `hc` that all clients share (`doc.blood`). A change is an `Edit`: applied here at once, queued, and sent with the version that it builds on. When somebody else was faster, jane reads the new version and applies its queue again. So an edit names things by id and does nothing when they are gone.
@@ -108,7 +119,7 @@ What a user does to a machine or a checkout goes through `hc` too, so it happens
 - A `Vt` can be moved but not copied, so each has one owner, and `free` empties it. An empty one does nothing.
 - C calls back into jane for answers and for the bell (`jane_on_reply`, `jane_on_bell`). They only store; the loop picks it up.
 - `vt_tests.blood` and `keys_tests.blood` use every call, because neither Blood nor C checks that a declaration fits the library.
-- Ghostty does not always mark a changed row, for one after the scrollback was erased. So each drawing of a pane starts with a fresh render state, which costs about a microsecond, and never asks which rows changed.
+- Ghostty does not always mark a changed row, for one after the scrollback was erased. So each drawing of a pane reads every row (`Vt.look`), and never asks which rows changed.
 - The cells of a row come in Ghostty's own layout of bits (`cells.blood`), which a new version may change. `cells_tests.blood` compares every cell with what the slow calls say.
 
 ## Telling the user
@@ -158,6 +169,7 @@ Programs send images with the kitty graphics protocol to their own terminal in j
 ## Tests
 
 - **Unit** (`./dev unit`): beside the code, in `*_tests.blood`.
+- **What a user gets**: the checks on GitHub try the program of a release in a terminal, and not that of `./dev build`. On Linux it has another C library. `tools/release.sh build DIR` makes one, and `JANE=PATH ./dev e2e` tries it.
 - **End to end** (`./dev e2e`): `tests/screen.py` is a terminal around the real program, `tests/bed.py` adds an `hc` core that belongs to the test alone, and `tests/pictures.py` reads the pixels that the terminal shows. Each file in `tests/e2e/` is found by itself.
 - **The kept screen** (`frames_tests.blood`): after random output, keys, mouse and events, the screen must be what a new one would be, and a terminal that got all the bytes for the host must show the same. `blood test --release -k "kept screen" --seeds 0:3000` runs more of it.
 - **The real program** (`tests/e2e/drawing.py`): random output, and then every cell against a jane that has just started and the text against what `hc` has. `SEED` and `ROUNDS` set how much.

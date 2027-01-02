@@ -1,0 +1,79 @@
+/// Text that the host terminal pastes, until all of it is there.
+///
+/// However long that takes, no part of it may turn into keys: a shell would run its lines. All that the host sends comes
+/// in order, so an escape that comes alone after a while is behind the whole paste, and shows that its end was lost.
+namespace jane
+
+priv const BEGINS: [u8] = b"\x1b[200~"
+priv const ENDS: [u8] = b"\x1b[201~"
+/// When nothing more of it came for so long, jane says what it waits for.
+priv const STILL_NS: u64 = 2_000_000_000
+/// A little less than the largest message that hc takes.
+priv const MOST: u64 = 16_000_000
+
+struct Pasting {
+    priv open: bool = false
+    priv text: Vec<u8> = []
+    /// Also counts what is too much to keep.
+    priv size: u64 = 0
+    /// Where it goes: a window of jane, or a terminal. Empty for nowhere.
+    goal: str = ""
+    priv heard: u64 = 0
+    priv dropped: bool = false
+    /// The first bytes of a beginning, when the last read ended in the middle of it.
+    priv head: Vec<u8> = []
+}
+
+/// The longest end of `bytes` that a beginning of a paste can go on from.
+priv fn cut_head(bytes: [u8]) -> Vec<u8> {
+    let n = std.num.min<u64>(bytes.len(), BEGINS.len() - 1)
+    for k in 0..n {
+        let tail = bytes[bytes.len() - (n - k)..bytes.len()]
+        if std.bytes.starts_with(BEGINS, tail) { return tail.to_vec() }
+    }
+    []
+}
+
+/// What to read instead of `bytes`, if anything else. `idle` says that nothing read before waits for more.
+fn Pasting.mend(mut p: Pasting, bytes: [u8], idle: bool, at: u64) -> Option<Vec<u8>> {
+    if p.open {
+        let escape = bytes == b"\x1b" || (std.bytes.starts_with(bytes, b"\x1b[27") && bytes[bytes.len() - 1] == 'u')
+        if !escape || at < p.heard + STILL_NS { return .None }
+        p.dropped = true
+        return .Some(ENDS.to_vec())
+    }
+    let whole = p.head.clone()
+    let held = whole.len()
+    whole.push_bytes(bytes)
+    p.head = cut_head(whole)
+    // Blood takes an escape for a key after 25 ms, and forgets what is longer after 250 ms.
+    if held > 0 && idle && (std.bytes.starts_with(whole, BEGINS) || (held > 2 && std.bytes.starts_with(BEGINS, whole))) { .Some(move whole) } else { .None }
+}
+
+/// What a paste goes to now.
+priv fn App.pastes_to(a: App) -> str { if a.overlays.len() > 0 { "window" } else { a.typed_to() } }
+
+/// Takes a part of a paste, and pastes the whole once it is there.
+fn App.pasted(mut a: App, part: [u8], first: bool, last: bool) needs { Gh } {
+    if first {
+        a.pasting.open = true
+        a.pasting.goal = a.pastes_to()
+    }
+    a.pasting.size += part.len()
+    if a.pasting.size <= MOST { a.pasting.text.push_bytes(part) }
+    if !last {
+        a.pasting.heard = now()
+        a.timers.set(.Paste, a.pasting.heard + STILL_NS)
+        return
+    }
+    let p = std.mem.replace(mut a.pasting, Pasting { head: a.pasting.head.clone() })
+    a.timers.stop(.Paste)
+    a.banner(.Paste, "")
+    if p.dropped { a.note("the paste was dropped") }
+    else if p.size > MOST { a.fail_with("cannot paste ${p.size / 1_000_000} MB: 16 MB is the most") }
+    else if p.goal != a.pastes_to() { a.fail_with("nothing was pasted: what it was for has closed") }
+    else { a.paste(p.text) }
+}
+
+/// Nothing more came for a while.
+fn App.paste_hangs(mut a: App) { if a.pasting.open { a.banner(.Paste, "◐ the rest of a paste is still to come · esc drops it") } }

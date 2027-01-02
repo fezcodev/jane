@@ -19,7 +19,7 @@ Nothing that is published changes: fix it and make the next release. People go b
 
 ## What is in it
 
-- **Linux:** one static program for each of x86_64 and arm64, with musl as its C library. It runs on every distribution, with an old glibc or with none; the workflow tries it on CentOS 7 and Alpine. It uses no instructions that only newer processors have. Both cost nothing that `./dev bench` can measure.
+- **Linux:** one static program for each of x86_64 and arm64, with musl as its C library. It runs on every distribution, with an old glibc or with none; the workflow tries it on CentOS 7 and Alpine. It uses no instructions that only newer processors have. The C library is not free: musl gets every piece of memory over 128 kB from the system and gives it back at once. So nothing that is drawn often may allocate that much, and a bench has to run with this program, not with that of `./dev build`.
 - **macOS:** one program for Apple Silicon, for macOS 15 and later. It is not notarized, because that needs a paid developer account. Its signature, which the linker makes, names nobody. macOS stops such a program only when a browser downloaded it, and `curl` is no browser, so `install.sh` and `jane update` work without a question. Who downloads the archive with a browser has to run `xattr -d com.apple.quarantine jane` once, or allow it in the system settings under Privacy & Security.
 - **The notices** of everything inside are in each archive.
 

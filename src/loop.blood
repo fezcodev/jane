@@ -98,6 +98,8 @@ priv fn hush(mut h: terminal.Host) needs { std.os.Libc, std.os.ExitCleanup, term
 priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeChannel, todo: std.sync.Channel<Job>, done: std.sync.Channel<Done>) -> str needs { Gh, Hooks, Mem, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
     let ws = h.size()
     let u = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, ws.ws_col, ws.ws_row)
+    // Otherwise Blood drops a paste of more than 4 MB, and after 5 s takes the rest of one for keys.
+    u.keys.options.streaming_paste = true
     a.resized(ws.ws_col, ws.ws_row, ws.ws_xpixel.to_u32(), ws.ws_ypixel.to_u32())
     a.timers.set(.Tick, now() + TICK_NS)
     if a.updates.on { a.timers.set(.Updates, now() + CHECK_FIRST_NS) }
@@ -230,21 +232,23 @@ priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Sh
 /// Takes what the host sent: keys, the mouse, pasted text, its colors. False when the host is gone.
 priv fn hear(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut keys: [u8; 65536], readable: bool) -> bool needs { Gh, Hooks, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
     let got: i64 = 0
+    let mended: Option<Vec<u8>> = .None
     if readable {
         got = h.read(1, mut keys)
         if got < 0 { return false }
+        if got > 0 { mended = a.pasting.mend(keys[0..got.to_u64()], u.keys.at >= u.rx.len(), now()) }
         u.keys_from_host(h)
     }
     a.telling.host = u.caps.notify
     a.telling.in_tmux = u.caps.mux is .Tmux
     loop {
-        let ev = u.read_event(keys[0..got.to_u64()])
+        let ev = if mended is .Some(m) { u.read_event(m) } else { u.read_event(keys[0..got.to_u64()]) }
         if ev is terminal.Event.None { return true }
         // The event before may have moved the focus; this one belongs to the pane that has it now.
         if a.stale { a.relayout() }
         if ev is terminal.Event.Paste { span } {
-            let text = u.rx.view_span(span).to_vec()
-            a.paste(text)
+            let flags = u.keys.paste_flags
+            a.pasted(u.rx.view_span(span), (flags & terminal.PASTE_START) != 0, (flags & terminal.PASTE_END) != 0)
         } else if ev is terminal.Event.Unknown { span } {
             a.images_answered(u.rx.view_span(span))
         } else {

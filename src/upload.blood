@@ -269,6 +269,13 @@ priv fn App.push_text(mut a: App, t: u64) {
     if channel == 0 || a.uploads.texts[t].flying == 0 { let _ = a.uploads.texts.try_remove(t) }
 }
 
+/// A program is gone. The rest of a long text must not go to the one that takes its place.
+fn App.text_lost(mut a: App, address: str) {
+    let before = a.uploads.texts.len()
+    a.uploads.texts.retain { t => t.address != address }
+    if a.uploads.texts.len() < before { a.fail_with("the rest of the text was not pasted: the program has ended") }
+}
+
 /// The line is gone, and with it what was on its way.
 fn App.uploads_lost(mut a: App) {
     // The rest of a long text counts as typed until now.
