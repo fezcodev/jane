@@ -175,6 +175,8 @@ test "a pane that another program has hidden is not closed" {
         let n = a.doc.panes().len()
         for i in 0..a.doc.spaces[0].tabs[0].root.kids.len() { if a.doc.spaces[0].tabs[0].root.kids[i].id == own { a.doc.spaces[0].tabs[0].root.kids[i].hidden = true } }
         a.run(.ClosePane)
+        a.zoomed.push(a.tab())
+        a.run(.ClosePane)
         assert a.doc.panes().len() == n && a.error != ""
         for i in 0..a.doc.spaces[0].tabs[0].root.kids.len() { a.doc.spaces[0].tabs[0].root.kids[i].hidden = false }
         a.run(.ClosePane)
@@ -196,6 +198,17 @@ test "the scrollback waits for the history that is on its way" {
         let before = a.next_id
         a.edit_scrollback()
         assert a.error == "" && a.next_id == before + 1
+        a.free()
+    }
+}
+
+test "a command without a connection to hc says that it does not run" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        a.config.keys.commands = [UserCommand { command: "make" }]
+        a.online = false
+        a.run_command(0)
+        assert a.error.contains("make: ") && a.error.contains("not connected")
         a.free()
     }
 }
