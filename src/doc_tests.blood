@@ -45,7 +45,7 @@ test "the same change made twice is made once" {
         .ClosePane { pane: "p1" }, .ClosePane { pane: "p3" }, .CloseTab { tab: "tb" }, .CloseSpace { space: "sp" }, .Gone { term: "t2" }
         .RenameTab { tab: "tb", name: "x" }, .RenameSpace { space: "sp", name: "x" }, .RenamePane { pane: "p1", name: "x" }
         .Weigh { node: "tb", one: "p1", other: "p2", first: 0.25, second: 0.75 }
-        .Swap { tab: "tb", a: "p1", b: "p2", ahead: true }, .MoveTab { tab: "tb", to: 1 }
+        .Swap { tab: "tb", a: "p1", b: "p2", ahead: true }, .MoveTab { tab: "tb", other: "tc", after: true }
         .Adopt { space: "sp", tab: "tb", term: "t9", folder: "/", pane: "p9", wrap: "s9", after: "tb" }
         .Adopt { space: "sq", tab: "td", term: "t9", folder: "/", pane: "p9", wrap: "s9", after: "tb" }
     ]
@@ -60,6 +60,17 @@ test "the same change made twice is made once" {
         // What hc gives back reads as the same.
         assert read(once, "").write("") == once
     }
+}
+
+test "a tab still moves when another program opens one beside it first" {
+    let d = sample("")
+    d.apply("", .NewTab { space: "sp", tab: "td", pane: "p4", term: "t4", after: "tc" })
+    // Somebody else was faster: tb, tx, tc, td.
+    d.apply("", .NewTab { space: "sp", tab: "tx", pane: "p5", term: "t5", after: "tb" })
+    d.apply("", .MoveTab { tab: "tc", other: "td", after: true })
+    assert d.spaces[0].tabs.map({ t => t.id.clone() }) == ["tb", "tx", "td", "tc"]
+    d.apply("", .MoveTab { tab: "tc", other: "tb", after: false })
+    assert d.spaces[0].tabs.map({ t => t.id.clone() }) == ["tc", "tb", "tx", "td"]
 }
 
 test "the ids of another machine have its name here and not there" {

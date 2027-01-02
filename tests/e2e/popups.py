@@ -182,16 +182,24 @@ def test_what_is_typed_while_a_popup_starts_reaches_it(t):
 
 
 def test_popups_of_a_killed_jane_end_and_those_of_a_running_one_stay(t):
-    def popup(pid):
-        return t.call("terminal.run", argv=["cat"], rm=True, no_parent=True, size={"cols": 20, "rows": 5}, labels={"jane.owner": f"{os.uname().nodename}:{pid}"})["address"]
+    def popup(owner):
+        return t.call("terminal.run", argv=["cat"], rm=True, no_parent=True, size={"cols": 20, "rows": 5}, labels={"jane.owner": owner})["address"]
+    t.config('[[keys.command]]\nkey = "prefix+y"\ntype = "popup"\ncommand = "echo mine; cat"\n')
     t.ready()
-    gone, kept = popup(99999999), popup(os.getpid())
+    time.sleep(0.5)
+    t.act("y")
+    t.see("mine")
+    here = next(x["labels"]["jane.owner"] for x in t.call("terminal.list")["terminals"] if "jane.owner" in x["labels"]).rsplit(":", 1)[0]
+    t.send("\x04")
+    t.gone("mine")
+    # The last one belongs to a machine that only has the same name.
+    gone, kept, far = popup(f"{here}:99999999"), popup(f"{here}:{os.getpid()}"), popup(f"{os.uname().nodename}:99999999")
     t.start()
     t.see("ready>")
     live = lambda: [x["address"] for x in t.terminals() if x["state"] == "live"]
     t.until("the left one is gone", lambda: gone not in live())
     time.sleep(0.5)
-    same(kept in live(), True)
+    same([kept in live(), far in live()], [True, True])
 
 
 def test_clearing_a_pane_that_is_scrolled_back_with_a_hidden_cursor(t):

@@ -257,7 +257,9 @@ fn App.move_tab(mut a: App, by: i64) needs { Gh } {
     if !a.has_tab() { return }
     let n = a.doc.spaces[a.space_at].tabs.len()
     a.side.reveal_tab = true
-    a.edit(.MoveTab { tab: a.tab(), to: if by > 0 { (a.tab_at + 1) % n } else { (a.tab_at + n - 1) % n } })
+    if n < 2 { return }
+    let to = if by > 0 { (a.tab_at + 1) % n } else { (a.tab_at + n - 1) % n }
+    a.edit(.MoveTab { tab: a.tab(), other: a.doc.spaces[a.space_at].tabs[to].id.clone(), after: to > a.tab_at })
 }
 
 /// Puts two panes of the shown tab in each other's place.

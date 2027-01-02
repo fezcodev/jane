@@ -172,7 +172,7 @@ struct App {
 
     // popup.blood
     popup: Popup = Popup {}
-    /// The machine and the process that popups belong to, once the machine said its name.
+    /// The process that popups belong to, and before it whose list of processes that is, once that is known.
     popup_owner: str = ""
     popups_swept: bool = false
     editor: str = ""
