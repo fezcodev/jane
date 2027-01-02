@@ -113,6 +113,19 @@ def test_a_paste_for_a_popup_that_closed_goes_nowhere_else(t):
     c.gets("k")
 
 
+def test_a_paste_does_not_reach_the_shell_that_replaces_a_killed_program(t):
+    t.start()
+    Catch(t)
+    t.send(START + "echo ra''n\n")
+    kill_shells(t.root)
+    t.gone("takes-42", 15)
+    t.see(r"^.{26}[^│]*[$#%]$")
+    t.send("echo ra''n\n" + END)
+    t.see("nothing was pasted")
+    t.gone("ra''n")
+    t.gone("ran")
+
+
 def test_keys_do_not_reach_the_shell_that_replaces_a_killed_program(t):
     t.ready()
     t.send("echo LA''ST\r")

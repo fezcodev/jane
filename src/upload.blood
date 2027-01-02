@@ -271,6 +271,7 @@ priv fn App.push_text(mut a: App, t: u64) {
 
 /// A program is gone. The rest of a long text must not go to the one that takes its place.
 fn App.text_lost(mut a: App, address: str) {
+    a.pasting.lose_goal(address)
     let before = a.uploads.texts.len()
     a.uploads.texts.retain { t => t.address != address }
     if a.uploads.texts.len() < before { a.fail_with("the rest of the text was not pasted: the program has ended") }
@@ -278,6 +279,7 @@ fn App.text_lost(mut a: App, address: str) {
 
 /// The line is gone, and with it what was on its way.
 fn App.uploads_lost(mut a: App) {
+    a.pasting.lose_goal("")
     // The rest of a long text counts as typed until now.
     if a.uploads.texts.len() > 0 { a.pulse.typed = now() }
     a.uploads.texts.clear()

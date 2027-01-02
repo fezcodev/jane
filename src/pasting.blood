@@ -50,6 +50,9 @@ fn Pasting.mend(mut p: Pasting, bytes: [u8], idle: bool, at: u64) -> Option<Vec<
     if held > 0 && idle && (std.bytes.starts_with(whole, BEGINS) || (held > 2 && std.bytes.starts_with(BEGINS, whole))) { .Some(move whole) } else { .None }
 }
 
+/// The program that a paste is for has ended, or `address` is empty and the line is gone. Another one can come in its place.
+fn Pasting.lose_goal(mut p: Pasting, address: str) { if p.goal == address || (address == "" && p.goal != "window") { p.goal = "gone" } }
+
 /// What a paste goes to now.
 priv fn App.pastes_to(a: App) -> str { if a.overlays.len() > 0 { "window" } else { a.typed_to() } }
 
@@ -71,7 +74,7 @@ fn App.pasted(mut a: App, part: [u8], first: bool, last: bool) needs { Gh } {
     a.banner(.Paste, "")
     if p.dropped { a.note("the paste was dropped") }
     else if p.size > MOST { a.fail_with("cannot paste ${p.size / 1_000_000} MB: 16 MB is the most") }
-    else if p.goal != a.pastes_to() { a.fail_with("nothing was pasted: what it was for has closed") }
+    else if p.goal != a.pastes_to() { a.fail_with("nothing was pasted: what it was for has closed, or was away") }
     else { a.paste(p.text) }
 }
 
