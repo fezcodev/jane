@@ -8,6 +8,7 @@ enum Naming {
     Pane { id: str }
     NewTab { space: str, suggested: str }
     NewSpace { machine: str, folder: str, suggested: str }
+    Machine { name: str }
 }
 
 struct Rename { what: Naming, field: Field }
@@ -75,6 +76,7 @@ priv fn App.named(mut a: App, move w: Rename) needs { Gh, std.sys.Random } {
             a.new_tab(if name == suggested { "" } else { name })
         }
         .NewSpace { machine, folder, suggested } => a.new_space_on(machine, folder, if name == suggested { "" } else { name })
+        .Machine { name: old } => a.rename_machine(old, name)
     }
 }
 
@@ -101,7 +103,7 @@ fn App.rename_mouse(mut a: App, move w: Rename, m: Poke) -> bool needs { Gh, std
 }
 
 fn App.draw_rename(mut a: App, mut g: terminal.Grid, w: Rename) -> HostCursor {
-    let title = match w.what { .Tab { .. } => "rename tab", .Space { .. } => "rename workspace", .Pane { .. } => "rename pane", .NewTab { .. } => "new tab", .NewSpace { .. } => "new workspace" }
+    let title = match w.what { .Tab { .. } => "rename tab", .Space { .. } => "rename workspace", .Pane { .. } => "rename pane", .NewTab { .. } => "new tab", .NewSpace { .. } => "new workspace", .Machine { .. } => "rename machine" }
     a.draw_ask(mut g, title, w.field, " ↵ save ")
 }
 
@@ -122,7 +124,7 @@ fn App.draw_ask(mut a: App, mut g: terminal.Grid, title: str, f: Field, yes: str
 }
 
 /// Something that happens only after a yes.
-enum Yes { CloseSpaces { spaces: Vec<str> }, CloseTab { tab: str }, ClosePane { pane: str }, CloseAgent { pane: str, child: str } }
+enum Yes { CloseSpaces { spaces: Vec<str> }, CloseTab { tab: str }, ClosePane { pane: str }, CloseAgent { pane: str, child: str }, RemoveMachine { machine: str } }
 
 /// `ends` is what a yes would have ended when it was asked: panes, or the helpers of an agent.
 struct Question { title: str, detail: str, yes: Yes, ends: Vec<str> = [] }
@@ -145,10 +147,11 @@ priv fn App.would_end(a: App, y: Yes) -> Vec<str> {
         }
         .ClosePane { pane } => [pane.clone()]
         .CloseAgent { child, .. } => a.helpers_of([child.clone()])
+        .RemoveMachine { .. } => []
     }
 }
 
-priv fn App.panes_in(a: App, spaces: Vec<str>) -> Vec<str> {
+fn App.panes_in(a: App, spaces: Vec<str>) -> Vec<str> {
     let all: Vec<(str, str)> = []
     for s in spaces { if a.doc.space_index(s) is .Some(i) { for t in a.doc.spaces[i].tabs { t.root.panes(mut all) } } }
     all.map { p => p.0.clone() }
@@ -160,6 +163,7 @@ priv fn App.agreed(mut a: App, y: Yes) needs { Gh, std.sys.Random } {
         .CloseTab { tab } => a.close(.CloseTab { tab: tab.clone() })
         .ClosePane { pane } => a.close(.ClosePane { pane: pane.clone() })
         .CloseAgent { pane, child } => a.close_agent(pane, child)
+        .RemoveMachine { machine } => a.remove_machine(machine)
     }
 }
 
@@ -207,7 +211,7 @@ priv fn App.ask_close(mut a: App, yes: Yes) needs { Gh, std.sys.Random } {
     let space: Option<u64> = match yes {
         .CloseSpaces { spaces } => a.doc.space_index(spaces[0])
         .CloseTab { tab: id } | .ClosePane { pane: id } => a.doc.place(id).map({ move at => at.0 })
-        .CloseAgent { .. } => .None
+        .CloseAgent { .. } | .RemoveMachine { .. } => .None
     }
     let name = if space is .Some(i) { a.space_name(i) } else { "" }
     let panes = if ends.len() == 1 { "1 pane" } else { "${ends.len()} panes" }

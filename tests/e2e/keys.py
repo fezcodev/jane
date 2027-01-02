@@ -81,13 +81,6 @@ def test_a_pane_can_be_resized_without_the_mode(t):
     t.until("the border moved", lambda: t.find("┐┌")[0] < before)
 
 
-def test_an_action_that_is_not_built_says_so_and_types_nothing(t):
-    t.ready()
-    t.act("m")
-    t.see("jane cannot do this yet")
-    t.see(r"ready>$")
-
-
 def test_a_theme_and_an_own_color_show(t):
     t.config('[theme]\nname = "nord"\n[theme.custom]\nmauve = "#010203"\n')
     t.ready()

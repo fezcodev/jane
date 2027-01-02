@@ -1,0 +1,33 @@
+namespace jane
+
+test "what git says about a repository and its worktrees" {
+    let out = "/me\n/code/app/wt\n/code/app/.git\n/code/app/.git/worktrees/wt\nworktree /code/app\nHEAD 12\nbranch refs/heads/main\n\nworktree /code/app/wt\nHEAD 34\nbranch refs/heads/topic/one\n\nworktree /old\nHEAD 56\ndetached\nprunable gitdir file points to non-existent location\n\nworktree /loose end\nHEAD 78\ndetached\n"
+    let r = read_repo(out) ?? Repo {}
+    assert r.home == "/me" && r.top == "/code/app/wt" && r.main == "/code/app" && r.linked
+    assert r.trees.len() == 4 && r.trees[1].branch == "topic/one" && r.trees[2].gone
+    // A workspace in the worktree inside of the repository is not in the repository's own folder.
+    let rows = tree_rows(r, [("s1", "/code/app/wt/src"), ("s2", "/code/application")])
+    assert rows.len() == 3
+    assert rows[0] == (TreeRow { path: "/code/app", label: "main", state: "", shown: "" })
+    assert rows[1] == (TreeRow { path: "/code/app/wt", label: "topic/one", state: "open", shown: "s1" })
+    assert rows[2] == (TreeRow { path: "/loose end", label: "loose end", state: "detached", shown: "" })
+    // A submodule has its git folder elsewhere, and is no worktree.
+    let sub = read_repo("/me\n/code/app/lib\n/code/app/.git/modules/lib\n/code/app/.git/modules/lib\n") ?? Repo {}
+    assert !sub.linked && sub.main == "/code/app/.git/modules/lib"
+    assert read_repo("/me\n") is .None
+}
+
+test "the folder of a new worktree" {
+    assert tree_slug("topic/one") == "topic-one" && tree_slug("a  ü b") == "a-b" && tree_slug("//") == "worktree" && tree_slug("..") == "worktree" && tree_slug("v1.2_x") == "v1.2_x"
+    assert tree_root("~/.herdr/worktrees/", "/me") == "/me/.herdr/worktrees" && tree_root("", "/me") == "/me" && tree_root("/srv/w", "/me") == "/srv/w" && tree_root("w", "/me") == "/me/w"
+    let w = Trees { id: 1, job: .New, space: "s", machine: "", opened_ns: 0, repo: Repo { main: "/code/app" }, root: "/w", field: Field.new(" fix/it ") }
+    assert w.path() == "/w/app/fix-it"
+    let name = tree_name(0x0009_12ab)
+    assert name == "worktree/calm-cloud-12ab"
+}
+
+test "what git wants to be forced to do" {
+    assert needs_force("fatal: '/w/x' contains modified or untracked files, use --force to delete it")
+    assert needs_force("fatal: working trees containing submodules cannot be moved or removed")
+    assert !needs_force("fatal: '/w/x' is a main working tree")
+}

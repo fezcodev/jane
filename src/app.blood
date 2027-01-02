@@ -122,6 +122,12 @@ struct App {
     // machines.blood
     machines: Machines = Machines {}
 
+    // manager.blood
+    managing: Managing = Managing {}
+
+    // blocks.blood
+    listings: Vec<FolderList> = []
+
     // doc.blood and view.blood
     /// The spaces of all shown machines, which only machines.blood changes.
     doc: Doc = Doc {}

@@ -195,7 +195,7 @@ priv fn Line.hear_errors(mut l: Line) needs { std.os.Libc } {
     }
 }
 
-priv fn less64(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+fn less64(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
 
 /// Whether ssh has ended, and how. Without an ssh it has.
 fn Line.ended(mut l: Line) -> bool needs { std.os.Libc } {

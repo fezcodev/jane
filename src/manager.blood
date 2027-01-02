@@ -1,0 +1,389 @@
+/// The window for the machines that hc links to: add, reach again, log in, bring up to date, hide, rename, remove.
+///
+/// hc does all of it. What may ask something, such as a login, runs as `hc machine ...` in a popup, and the window
+/// comes back after it.
+namespace jane
+
+@derive(Copy, Eq)
+enum MachineTask { Connect, Login, Update, Hide, Rename, Remove }
+
+/// `picked` is the chosen machine, empty for the one where hc is. `seek` names one that is not in the list yet, by its
+/// name or by how ssh reaches it.
+struct Manager { picked: str = "", seek: str = "", at: u64 = 0, scroll: Scroll = Scroll {} }
+
+/// What the window says at the top right. It outlives the window while hc works.
+struct Managing { busy: str = "", error: str = "", note: str = "" }
+
+/// The form for another machine.
+struct AddMachine { target: Field = Field {}, name: Field = Field {}, second: bool = false, error: str = "" }
+
+/// Runs hc for the core of this terminal. Other programs are called hc too, so the first one that says it is hc counts.
+/// After an error the text stays until somebody has read it.
+const HC_RUN: str = r#"export HC_SOCKET="$HC_TERMINAL_SOCKET"
+found= ifs=$IFS
+IFS=:
+for d in $PATH "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin "$HOME/.local/share/mise/shims" "$HOME/.nix-profile/bin" /run/current-system/sw/bin "$HOME/.cargo/bin" "$HOME/.local/share/herdr-core/current/Contents/MacOS"; do
+  for name in herdr-core hc; do
+    [ -z "$found" ] && [ -f "$d/$name" ] && [ -x "$d/$name" ] || continue
+    case "$("$d/$name" --version 2>/dev/null)" in "hc "*) found=$d/$name ;; esac
+  done
+done
+IFS=$ifs
+if [ -n "$found" ]; then "$found" "$@"; else echo "hc is not on this machine; get it from https://herdr.dev"; (exit 127); fi
+code=$?
+if [ "$code" -ne 0 ]; then
+  printf '\nPress enter to close.'
+  read -r _
+fi
+exit "$code""#
+
+// ---- the list ----
+
+/// All machines, also the hidden ones and those that hc calls temporary.
+priv fn App.all_machines(a: App) -> Vec<MachineRow> {
+    let out: Vec<MachineRow> = []
+    for m in a.machines.list { out.push(a.machine_row(m)) }
+    for m in a.machines.temporary { out.push(MachineRow { temporary: true, hidden: false, ..a.machine_row(m) }) }
+    out
+}
+
+/// Which row is chosen now. Machines come and go while the window is open.
+priv fn Manager.settle(mut w: Manager, rows: Vec<MachineRow>) {
+    if w.seek != "" && rows.find_index({ m => m.name != "" && (m.name == w.seek || m.target == w.seek) }) is .Some(i) {
+        w.picked = rows[i].name.clone()
+        w.seek = ""
+    }
+    w.at = rows.find_index({ m => m.name == w.picked }) ?? std.num.min<u64>(w.at, less64(rows.len(), 1))
+    if w.at < rows.len() { w.picked = rows[w.at].name.clone() }
+}
+
+priv fn Manager.go(mut w: Manager, rows: Vec<MachineRow>, to: u64) {
+    w.at = std.num.min<u64>(to, less64(rows.len(), 1))
+    w.picked = rows[w.at].name.clone()
+    w.scroll.show(w.at)
+}
+
+/// Opens the window on a machine, or on the one that is looked for.
+fn App.open_manager(mut a: App, picked: str, seek: str, error: str) {
+    // A remote hc is used alone, without the machines that it links to.
+    if a.away.remote { a.fail_with("the machines are those of the hc here, which --remote goes without"); return }
+    a.managing = Managing { error: error.clone() }
+    a.ask_machines()
+    a.open(.Manager { w: Manager { picked: picked.clone(), seek: seek.clone() } })
+}
+
+fn App.has_manager(a: App) -> bool { a.overlays.any({ o => o is .Manager { .. } }) }
+
+/// What came of it, for the window, or for the line at the bottom when that is closed.
+priv fn App.managed(mut a: App, note: str, error: str) {
+    a.managing = Managing { note: note.clone(), error: error.clone() }
+    a.dirty = true
+    if a.has_manager() { return }
+    if error != "" { a.fail_with(error) } else if note != "" { a.note(note) }
+}
+
+/// The line to hc is gone, and the answers with it.
+fn App.manager_lost(mut a: App) { if a.managing.busy != "" { a.managed("", "the line to hc broke") } }
+
+// ---- what can be done ----
+
+fn App.do_machine(mut a: App, task: MachineTask, name: str) needs { Gh } {
+    if a.managing.busy != "" { return }
+    if task is .Hide { a.hide_machine(name); return }
+    if name == "" { return }
+    match task {
+        .Hide => ()
+        .Rename => a.open(.Rename { w: Rename { field: Field.new(name), what: .Machine { name: name.clone() } } })
+        .Remove => a.open(.Question { w: Question { title: "Remove machine?", detail: "$name — its terminals keep running there", yes: .RemoveMachine { machine: name.clone() } } })
+        .Connect => a.tell_hc("machine.connect", "{\"machine\":${quote(name)}}", "reconnecting $name…", .Connect, name, "")
+        .Login => a.run_hc("log in to $name", ["machine", "login", name.clone()], name, name)
+        .Update => a.run_hc("update $name", ["machine", "update", name.clone()], name, name)
+    }
+}
+
+priv fn App.tell_hc(mut a: App, method: str, params: str, busy: str, move task: MachineTask, name: str, to: str) {
+    a.managing = Managing { busy: busy.clone() }
+    a.dirty = true
+    if !a.online { a.managed("", "${a.place()} is not connected"); return }
+    a.ask(method, params, .Managed { task: move task, name: name.clone(), to: to.clone() })
+}
+
+fn App.rename_machine(mut a: App, name: str, to: str) {
+    if to == "" || to == name { return }
+    a.tell_hc("machine.rename", "{\"machine\":${quote(name)},\"new_name\":${quote(to)}}", "renaming $name…", .Rename, name, to)
+}
+
+fn App.remove_machine(mut a: App, name: str) { a.tell_hc("machine.rm", "{\"machine\":${quote(name)}}", "removing $name…", .Remove, name, "") }
+
+/// hc's answer.
+fn App.machine_managed(mut a: App, task: MachineTask, name: str, to: str, r: std.json.Value, why: str) needs { Gh } {
+    let doing = match task { .Rename => "rename", .Remove => "remove", _ => "reconnect" }
+    if why != "" { a.managed("", "cannot $doing $name: $why") } else {
+        match task {
+            .Rename => {
+                a.machine_renamed(name, to)
+                a.managed("$name is $to now", "")
+            }
+            .Remove => {
+                a.set_hidden(name, false)
+                a.managed("removed $name", "")
+            }
+            _ => a.managed("$name: ${text_of(r, "state")}", "")
+        }
+    }
+    a.ask_machines_anew()
+}
+
+// ---- hiding ----
+
+fn App.hide_machine(mut a: App, name: str) needs { Gh } {
+    let hide = !a.hides(name)
+    let label = machine_label(name)
+    if hide && !a.machines.list.any({ m => m.name != name && !a.hides(m.name) && a.is_up(m.name) }) {
+        a.managed("", "cannot hide $label: no other connected machine is shown")
+        return
+    }
+    a.set_hidden(name, hide)
+    a.managed(if hide { "hid $label" } else { "showing $label" }, "")
+}
+
+// ---- hc in a popup ----
+
+/// Runs `hc` with these arguments over the panes, and then opens the window again.
+priv fn App.run_hc(mut a: App, title: str, args: [str], picked: str, seek: str) needs { Gh } {
+    let argv: Vec<str> = ["/bin/sh", "-c", HC_RUN, "sh"]
+    let said = "hc"
+    for x in args {
+        argv.push(x.clone())
+        said.push(" $x")
+    }
+    a.start_popup(Popup { argv, cwd: a.home_on(""), title: title.clone(), width: .Some(.Percent { n: 80 }), height: .Some(.Percent { n: 70 }), after: .Manager { picked: picked.clone(), seek: seek.clone(), said } })
+}
+
+/// The popup has ended.
+fn App.hc_ran(mut a: App, picked: str, seek: str, said: str, code: Option<i64>) {
+    let error = if code is .Some(n) && n != 0 { "$said ended with code $n" } else { "" }
+    if a.covered() { if error != "" { a.fail_with(error) } } else {
+        a.ask_machines_anew()
+        a.open_manager(picked, seek, error)
+    }
+}
+
+// ---- keys and the mouse ----
+
+priv fn App.machine_menu(a: App, m: MachineRow) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let all: Vec<(str, u32, MachineTask)> = [
+        ("reconnect", 'c', .Connect), ("log in again", 'l', .Login), (if m.update { "● update hc there" } else { "update hc there" }, 'u', .Update)
+        (if a.hides(m.name) { "show" } else { "hide" }, 'h', .Hide), ("rename", 'r', .Rename), ("remove", 'x', .Remove)
+    ]
+    for x in all { if !(m.temporary && x.1 == 'h') { out.push(Entry { label: x.0.clone(), key: x.1, does: .Machine { task: x.2, name: m.name.clone() } }) } }
+    out
+}
+
+priv fn App.open_machine_menu(mut a: App, w: Manager, rows: Vec<MachineRow>) {
+    if w.at >= rows.len() || rows[w.at].name == "" || a.managing.busy != "" { return }
+    let y = a.window.y + 2 + less64(w.at, w.scroll.first).to_u16()
+    let menu = Menu { items: a.machine_menu(rows[w.at]), x: a.window.right() + 1, y }
+    a.open(.Menu { w: menu })
+}
+
+/// What a letter does in the list.
+priv fn task_of(c: u32) -> Option<MachineTask> {
+    match c { 'c' => .Some(.Connect), 'l' => .Some(.Login), 'u' => .Some(.Update), 'h' => .Some(.Hide), 'r' => .Some(.Rename), 'x' => .Some(.Remove), _ => .None }
+}
+
+priv fn App.act_on(mut a: App, move w: Manager, rows: Vec<MachineRow>, c: u32) needs { Gh, std.sys.Random } {
+    let m = rows[w.at].clone()
+    let own = w.clone()
+    a.keep(.Manager { w })
+    if c == terminal.KEY_ENTER { a.open_machine_menu(own, rows) }
+    else if c == 'a' { if a.managing.busy == "" { a.open(.AddMachine { w: AddMachine {} }) } }
+    else if task_of(c) is .Some(task) && !(m.temporary && c == 'h') { a.do_machine(task, m.name) }
+}
+
+fn App.manager_key(mut a: App, move w: Manager, p: Press) needs { Gh, std.sys.Random } {
+    let c = p.code
+    if c == terminal.KEY_ESCAPE || (c == 'q' && p.is_bare()) { return }
+    let rows = a.all_machines()
+    w.settle(rows)
+    if c == terminal.KEY_UP || c == 'k' { w.go(rows, less64(w.at, 1)) }
+    else if c == terminal.KEY_DOWN || c == 'j' { w.go(rows, w.at + 1) }
+    else if c == terminal.KEY_HOME { w.go(rows, 0) }
+    else if c == terminal.KEY_END { w.go(rows, rows.len()) }
+    else if p.is_bare() { a.act_on(move w, rows, c); return }
+    a.keep(.Manager { w })
+}
+
+fn App.manager_mouse(mut a: App, move w: Manager, m: Poke) -> bool needs { Gh, std.sys.Random } {
+    let rows = a.all_machines()
+    w.settle(rows)
+    if m.kind == terminal.MOUSE_SCROLL_UP { w.go(rows, less64(w.at, 1)) }
+    else if m.kind == terminal.MOUSE_SCROLL_DOWN { w.go(rows, w.at + 1) }
+    else if w.scroll.mouse(m, 1) { w.go(rows, std.num.min<u64>(std.num.max<u64>(w.at, w.scroll.first), w.scroll.first + w.scroll.page - 1)) }
+    else if m.kind == terminal.MOUSE_PRESS && m.on is .Section { n } {
+        w.go(rows, n)
+        if m.button == 2 { a.act_on(move w, rows, terminal.KEY_ENTER); return true }
+    }
+    else if m.pressed() && m.on is .Button { n } { a.act_on(move w, rows, n.to_u32()); return true }
+    a.keep_quiet(.Manager { w })
+    false
+}
+
+// ---- drawing ----
+
+priv fn MachineRow.tag(m: MachineRow) -> str { if m.temporary { "  temp" } else if m.hidden { "  hidden" } else { "" } }
+
+priv fn MachineRow.reach(m: MachineRow) -> str { if m.via { "via ${m.target}" } else if m.target == m.label { "" } else { m.target.clone() } }
+
+priv fn MachineRow.runs(m: MachineRow) -> str { if m.update { if m.version == "" { "● update" } else { "● hc ${m.version}" } } else if m.version == "" { "" } else { "hc ${m.version}" } }
+
+/// What stands beside the title, or below the list when it is long.
+priv fn App.manager_says(a: App, m: MachineRow) -> (str, terminal.Color) {
+    let (look, s) = (a.config.theme, a.managing.clone())
+    if s.busy != "" { return (s.busy.clone(), look.accent) }
+    if s.error != "" { return (clean(s.error, 300), look.red) }
+    if s.note != "" { return (s.note.clone(), look.green) }
+    if m.update {
+        let versions = if m.version == "" || a.machines.here == "" { "too old for this hc" } else { "hc ${m.version} there, ${a.machines.here} here" }
+        return ("$versions: u updates it, terminals kept", look.accent)
+    }
+    (if m.name == "" { "" } else { clean(m.why, 300) }, look.overlay0)
+}
+
+fn App.draw_manager(mut a: App, mut g: terminal.Grid, mut w: Manager) -> HostCursor {
+    let look = a.config.theme
+    let bg = look.panel_bg
+    let quiet = on(ink(look.overlay0), bg)
+    let rows = a.all_machines()
+    w.settle(rows)
+    let (names, reach, runs, states): (u16, u16, u16, u16) = (0, 0, 0, 0)
+    for m in rows {
+        names = std.num.max<u16>(names, width_of(m.label) + width_of(m.tag()))
+        reach = std.num.max<u16>(reach, width_of(m.reach()))
+        runs = std.num.max<u16>(runs, width_of(m.runs()))
+        states = std.num.max<u16>(states, width_of(m.signal(look)))
+    }
+    let (said, color) = a.manager_says(rows[w.at])
+    let wide = names + 6 + states + if reach > 0 { reach + 2 } else { 0u16 } + if runs > 0 { runs + 2 } else { 0u16 }
+    wide = std.num.min<u16>(std.num.max<u16>(std.num.max<u16>(wide, width_of(said) + 14), 52), 76)
+    let inner = a.draw_panel(mut g, wide, std.num.min<u64>(rows.len() + 6, 60).to_u16(), look.accent)
+    let _ = put(mut g, inner.x, inner.y, inner.w, " machines", on(bold(look.text), bg))
+    let style = on(ink(color), bg)
+    if width_of(said) + 11 < inner.w { put_right(mut g, Box4 { w: less(inner.w, 1), ..inner }, inner.y, said, style) }
+    else if inner.h >= 5 { let _ = put(mut g, inner.x + 1, inner.bottom() - 2, less(inner.w, 2), said, style) }
+    if inner.h < 4 { return HostCursor {} }
+    let _ = put(mut g, inner.x, inner.y + 1, inner.w, "─".repeat(inner.w.to_u64()), on(ink(look.surface0), bg))
+    let body = Box4 { y: inner.y + 2, h: inner.h - if inner.h >= 5 { 4u16 } else { 3u16 }, ..inner }
+    w.scroll.fit(rows.len(), body.h.to_u64())
+    if w.scroll.held is .None { w.scroll.show(w.at) }
+    let list = w.scroll.draw(mut g, body, look)
+    names = std.num.min<u16>(names, list.w / 3)
+    for i in 0..list.h {
+        let k = w.scroll.first + i.to_u64()
+        if k >= rows.len() { break }
+        let (m, chosen) = (rows[k].clone(), k == w.at)
+        let row = Box4 { y: list.y + i, h: 1, ..list }
+        let base = if chosen { look.badge(look.accent) } else { on(ink(look.text), bg) }
+        fill(mut g, row, base.bg)
+        let x = put(mut g, row.x + 1, row.y, less(names, width_of(m.tag())), m.label, on(bold(base.fg), base.bg))
+        let _ = put(mut g, x, row.y, less(row.right(), x), m.tag(), if chosen { base } else { on(ink(if m.temporary { look.yellow } else { look.overlay0 }), bg) })
+        let (_, _, light) = m.status.look(look)
+        let state_x = less(row.right(), states + 1)
+        let _ = put(mut g, state_x, row.y, states, m.signal(look), if chosen { base } else { on(ink(light), bg) })
+        let end = if runs > 0 { less(state_x, runs + 2) } else { state_x }
+        let from = row.x + names + 3
+        if runs > 0 && end > from { let _ = put(mut g, end, row.y, runs, m.runs(), if chosen { base } else if m.update { on(bold(look.accent), bg) } else { quiet }) }
+        if end > from + 1 { let _ = put(mut g, from, row.y, end - from - 1, clean(m.reach(), 300), if chosen { base } else { quiet }) }
+        a.hit(row, .Section { n: k })
+    }
+    a.draw_manager_keys(mut g, Box4 { y: inner.bottom() - 1, h: 1, ..inner }, rows[w.at])
+    HostCursor {}
+}
+
+/// The keys that do something for the chosen machine. Each can be clicked on.
+priv fn App.draw_manager_keys(mut a: App, mut g: terminal.Grid, row: Box4, m: MachineRow) {
+    let look = a.config.theme
+    let keys: Vec<(str, str, u32)> = []
+    if m.name == "" { keys.push(("h", if a.hides("") { "show" } else { "hide" }, 'h')) } else { keys.push(("↵", "actions", terminal.KEY_ENTER)) }
+    if m.update { keys.push(("u", "update", 'u')) }
+    keys.push(("a", "add", 'a'))
+    keys.push(("esc", "close", terminal.KEY_ESCAPE))
+    let x = row.x + 1
+    for k in keys {
+        let from = x
+        x = put(mut g, x, row.y, less(row.right(), x), k.0, on(bold(look.accent), look.panel_bg))
+        x = put(mut g, x, row.y, less(row.right(), x), " ${k.1}", on(ink(look.subtext0), look.panel_bg))
+        a.hit(Box4 { x: from, w: x - from, ..row }, if k.2 == terminal.KEY_ESCAPE { .Close } else { .Button { n: k.2.to_u64() } })
+        x += 2
+    }
+}
+
+// ---- the form for another machine ----
+
+priv fn App.add_machine(mut a: App, move w: AddMachine) needs { Gh } {
+    let (target, name) = (w.target.text.trim(), w.name.text.trim())
+    // A target with a dash in front would be an argument.
+    if target == "" || target.starts_with("-") {
+        w.error = if target == "" { "an ssh target is required" } else { "this is no ssh target" }
+        w.second = false
+        a.keep(.AddMachine { w })
+        return
+    }
+    let args: Vec<str> = ["machine", "add", target.clone()]
+    if name != "" { args.push("--name=$name") }
+    a.run_hc("add machine", args, "", if name != "" { name } else { target })
+}
+
+fn App.add_machine_key(mut a: App, move w: AddMachine, p: Press) needs { Gh } {
+    let c = p.code
+    if c == terminal.KEY_ESCAPE { return }
+    if c == terminal.KEY_ENTER { a.add_machine(move w); return }
+    if c == terminal.KEY_TAB || c == terminal.KEY_UP || c == terminal.KEY_DOWN { w.second = !w.second } else {
+        let _ = if w.second { w.name.key(p) } else { w.target.key(p) }
+        w.error = ""
+    }
+    a.keep(.AddMachine { w })
+}
+
+fn AddMachine.paste(move w: AddMachine, text: str) -> AddMachine {
+    if w.second { w.name.insert(text) } else { w.target.insert(text) }
+    w.error = ""
+    w
+}
+
+fn App.add_machine_mouse(mut a: App, move w: AddMachine, m: Poke) -> bool needs { Gh } {
+    if m.pressed() && m.on is .Button { n } {
+        if n == 0 { a.add_machine(move w); return true }
+        w.second = if n == 1 { !w.second } else { n == 3 }
+    }
+    a.keep(.AddMachine { w })
+    false
+}
+
+fn App.draw_add_machine(mut a: App, mut g: terminal.Grid, w: AddMachine) -> HostCursor {
+    let look = a.config.theme
+    let bg = look.panel_bg
+    let inner = a.draw_panel(mut g, 56, 11, look.accent)
+    let _ = put(mut g, inner.x, inner.y, inner.w, "add machine", on(bold(look.text), bg))
+    let cursor = HostCursor {}
+    let roomy = inner.h >= 9
+    for i in 0u16..2 {
+        let y = inner.y + if roomy { 3 + i * 2 } else { 1 + i }
+        if y >= inner.bottom() { break }
+        let second = i == 1
+        if roomy { let _ = put(mut g, inner.x, y - 1, inner.w, if second { " name (optional)" } else { " ssh target" }, on(ink(look.overlay0), bg)) }
+        let row = Box4 { y, h: 1, ..inner }
+        fill(mut g, row, look.surface0)
+        let at = (if second { w.name } else { w.target }).draw(mut g, Box4 { x: row.x + 1, w: less(row.w, 1), ..row }, on(ink(look.text), look.surface0))
+        if second == w.second { cursor = at }
+        a.hit(row, .Button { n: 2 + i.to_u64() })
+    }
+    if inner.h >= 5 { let _ = put(mut g, inner.x, inner.bottom() - 2, inner.w, if w.error == "" { "" } else { " ${w.error}" }, on(ink(look.red), bg)) }
+    if inner.h >= 4 {
+        a.draw_buttons(mut g, Box4 { y: inner.bottom() - 1, h: 1, ..inner }, [
+            Button { label: " ↵ add ", color: look.accent, does: .Button { n: 0 } }, Button { label: " tab next ", color: .Default, does: .Button { n: 1 } }, Button { label: " esc cancel ", color: .Default, does: .Close }
+        ])
+    }
+    cursor
+}

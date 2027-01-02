@@ -3,7 +3,6 @@ namespace jane
 
 /// Draws them, and leaves the cursor of the focused one in `App.cursor`.
 fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) needs { Gh } {
-    let look = a.config.theme
     a.cursor = HostCursor {}
     a.wet = false
     if a.away.paused || a.tiles.tiles.len() == 0 {
@@ -15,9 +14,7 @@ fn App.draw_panes(mut a: App, mut g: terminal.Grid, mut l: Lanes) needs { Gh } {
     for t in 0..a.tiles.tiles.len() {
         let x = a.tiles.tiles[t].clone()
         let here = x.id == focused
-        if a.pane_at(x.term) is .Some(i) { a.draw_content(mut g, mut l, x, i, here) } else {
-            let _ = put(mut g, x.content.x, x.content.y, x.content.w, if x.term == "" { "layout block" } else { "waiting for the terminal" }, ink(look.overlay0))
-        }
+        if a.pane_at(x.term) is .Some(i) { a.draw_content(mut g, mut l, x, i, here) } else { a.draw_block(mut g, x) }
     }
 }
 

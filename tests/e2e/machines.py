@@ -1,19 +1,10 @@
 """Workspaces on machines that hc links to, each a second core on this host."""
 import os, signal, time
-from bed import Failed, same
+from bed import Failed, far_space, same
 
 
 def shells(t, name):
     return [x for x in t.client(name).call("terminal.list")["terminals"] if x["state"] == "live"]
-
-
-def far_space(t, name="box", folder="/usr"):
-    """A workspace on the linked machine, made by another program there."""
-    c = t.client(name)
-    term = c.call("terminal.run", argv=["/bin/sh", "-c", "echo I am $0 in $PWD; exec cat", name], cwd=folder, keep=True, size={"cols": 80, "rows": 24})["address"]
-    c.change(lambda d: d["spaces"].append({"id": "sp1", "name": "far-work", "folder": folder, "tabs": [{"id": "tb1", "name": "", "root": {"id": "tb1", "type": "row", "children": [
-        {"id": "p1", "type": "block", "content": {"terminal": term}}]}}]}))
-    return c, term
 
 
 def test_workspaces_of_a_linked_machine_show_and_work(t):
@@ -281,6 +272,20 @@ def test_a_workspace_without_tabs_gets_one(t):
     t.wait(0.2)
     t.act("c")
     t.until("a tab in it", lambda: len([s for s in c.layout()[0]["spaces"] if s["id"] == "bare"][0]["tabs"]) == 1)
+
+
+def test_after_the_last_shell_here_ends_its_row_still_makes_a_new_one(t):
+    t.link("box")
+    c, _ = far_space(t)
+    t.ready()
+    t.see("far-work")
+    t.send("exit\r")
+    t.see("I am box")
+    t.until("none left here", lambda: not t.client().layout()[0]["spaces"])
+    t.click(*t.find("Local"))
+    t.act("N")
+    t.until("one here", lambda: len(t.client().layout()[0]["spaces"]) == 1)
+    same(len(c.layout()[0]["spaces"]), 1)
 
 
 def test_jane_opens_on_the_linked_workspace_that_was_left(t):

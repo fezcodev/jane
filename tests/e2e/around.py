@@ -173,7 +173,8 @@ def test_entries_at_the_end_of_the_tab_bar(t):
     t.see(r"ZOOM.* \| hello")
     # The wall takes the place of the panes and of the bar.
     t.act("a")
-    t.see(r"^.{26}┌ . one / 1")
+    t.see(r"^.{26} 2 terminals")
+    t.see(r"^.{26}┌ . one")
 
 
 def test_borders(t):
