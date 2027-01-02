@@ -62,7 +62,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `new_worktree`, `open_worktree`, `remove_worktree` | done | Bindable. Only `new_worktree` has a default, as in Herdr. |
 | `switch_workspace`, `focus_agent`, `resize_pane_*` | done | Bindable, no default, as in Herdr. |
 | `move_tab_previous`, `move_tab_next`, `edit_scrollback`, `clear_pane` | done | Bindable, no default but for `edit_scrollback`. `clear_pane` clears here only: `hc` keeps its own copy. |
-| `remote_image_paste` | missing | |
+| `remote_image_paste` | done | `ctrl+v` in every pane and popup: the image on the clipboard goes to the machine of the terminal, and its path is pasted. Without an image the program gets the key. |
 | `[keys.indexed]` (an older form) | done | |
 | `[[keys.command]]` of type `shell`, `pane`, `popup` | done | They run on the machine of the focused pane, with `HERDR_ACTIVE_WORKSPACE_ID`, `_TAB_ID`, `_PANE_ID` and `_PANE_CWD`. One in the background that fails is told. |
 | `[[keys.command]]` of type `plugin_action` | not planned | jane has no plugins. |
@@ -86,7 +86,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | Links: hover and click | done | With ctrl, as in Herdr: links that a program names (OSC 8), and addresses in the text, also over several rows. |
 | Popup terminals | done | For commands, the scrollback in an editor, and child agents. Text in them can be selected. |
 | Toasts and banners | done | Cards for news, short notes, and lines at the top right for what lasts, such as a problem in the config. Errors show in the line at the bottom. |
-| Images in panes | missing | Programs hear that there are none. |
+| Images in panes | done | On host terminals with the kitty graphics protocol, and in popups, too. A terminal keeps its newest 64 MB for each screen. Windows, bars and marked text cut them. Not shown in the view of all terminals and in animations that run by themselves. |
 | No connection | done | The last screen stays, faded, until each pane has its new one. Keys are off meanwhile, and jane connects again by itself. |
 
 ## Windows
@@ -145,7 +145,8 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `ui.accent` (an older form) | done | |
 | `ui.toast`, `ui.sound`, `ui.window_title` | done | |
 | Every other setting below | part | Read and checked, and a mistake in it is told. Missing: what it does. |
-| `[terminal]`: shell, folder of new terminals, images | missing | New terminals start in the folder of the focused one. |
+| `terminal.kitty_graphics` | done | |
+| `[terminal]`: shell, folder of new terminals | missing | New terminals start in the folder of the focused one. |
 | `[update]` | done | `version_check`. `channel` and `manifest_check` have no meaning here and are accepted. |
 | `worktrees.directory` | done | |
 | `advanced.scrollback_limit_bytes` | missing | The scrollback holds 10 MB for each pane. |

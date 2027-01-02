@@ -7,6 +7,7 @@ struct HostCursor { x: u16 = 0, y: u16 = 0, shown: bool = false, shape: terminal
 fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs { Gh } {
     terminal.clear(mut g)
     terminal.hide_cursor(mut g)
+    a.images.begin()
     a.pictures.sidebar.draw(mut g)
     a.pictures.tabs.draw(mut g)
     a.pictures.header.draw(mut g)
@@ -16,6 +17,7 @@ fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs 
     a.draw_bar(mut g)
     a.draw_messages(mut g)
     a.pictures.switcher.draw(mut g)
+    if a.switching() { a.cover(Box4 { x: 0, y: 0, w: a.cols, h: a.rows }) }
     a.tell_title()
     a.walled.clear()
     if a.overlays.len() > 0 { a.draw_overlays(mut g, mut l) } else if a.switching() { HostCursor {} } else { a.cursor }
@@ -40,6 +42,7 @@ fn App.draw_bar(mut a: App, mut g: terminal.Grid) {
     let look = a.config.theme
     let error = a.error.clone()
     fill(mut g, bar, look.panel_bg)
+    a.cover(bar)
     if error == "" && a.mode == Mode.Copy && a.found.typing {
         a.draw_search(mut g, bar)
         return

@@ -132,7 +132,7 @@ fn App.popup_started(mut a: App, number: u64, term: str, why: str) needs { Gh } 
         a.fail_with("cannot start the popup: $why")
         return
     }
-    if a.pane_at(a.popup.term) is .Some(i) { a.panes[i].address = term.clone() }
+    a.term_came(a.popup.term.clone(), term)
     a.popup.term = term.clone()
     a.laid_out()
 }
@@ -215,7 +215,7 @@ fn App.popup_key(mut a: App, p: Press) -> bool needs { Gh } {
             return true
         }
     }
-    a.forward_to(term, p)
+    if stuck == "" && a.config.act(p, false) == Act.PasteImage { a.paste_key(p) } else { a.forward_to(term, p) }
     if stuck != "" && p.kind != terminal.KEY_RELEASE { a.fail_with("$stuck. ${a.closes()} closes the popup") }
     true
 }
@@ -257,6 +257,7 @@ fn App.draw_popup(mut a: App, mut g: terminal.Grid, mut l: Lanes) needs { Gh } {
     a.cursor = HostCursor {}
     let .Some(t) = a.popup.tile.clone() else { return }
     fill(mut g, t.rect, look.panel_bg)
+    a.cover(t.rect)
     let _ = frame(mut g, t.rect, on(ink(look.accent), look.panel_bg))
     if t.title != "" { let _ = put(mut g, t.rect.x + 1, t.rect.y, less(t.rect.w, 2), " ${t.title} ", on(ink(look.accent), look.panel_bg)) }
     if a.pane_at(t.term) is .Some(i) { a.draw_content(mut g, mut l, t, i, true) }
