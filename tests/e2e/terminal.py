@@ -1,5 +1,5 @@
 """What happens inside one pane: typing, full-screen programs, the scrollback, copying, pasting."""
-import shutil
+import shutil, time
 from bed import Failed, same
 
 
@@ -266,6 +266,16 @@ def test_a_match_in_the_last_row_shows(t):
     t.send("/lastword\r")
     t.see(r" repeat 1/\d ")
     t.see(r"^.{26}ready> lastword")
+
+
+def test_a_terminal_that_stands_still_while_the_cursor_changes(t):
+    t.ready()
+    t.send("sleep 0.5; printf '\\033[6 q'\r")
+    t.wait(0.2)
+    t.app.fill()
+    time.sleep(1)
+    t.send("echo sum-$((40+2))\r")
+    t.see("sum-42")
 
 
 def test_copy_mode(t):

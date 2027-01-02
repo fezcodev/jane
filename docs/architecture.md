@@ -41,6 +41,8 @@ What keeps it fast, and should stay that way:
 
 `./dev bench` measures this, for jane alone or in turns with other programs on the same core. `tests/actor.py` holds the programs that run in the panes meanwhile, `tests/meter.py` reads CPU, wakeups and memory on Linux and macOS.
 
+Blood switches the modes of the host terminal, such as the cursor's shape, with a limit of 25 ms for each, and gives the terminal up after that. So jane waits with a frame until the terminal takes something (`has_room`), and at the start and the end of a question by ssh it does nothing else meanwhile (`wait_for_room`). Otherwise one that stands still for a moment would end jane.
+
 ## State
 
 `App` (`app.blood`) holds everything; the comments in it name the file each part belongs to. Three flags say what is due: `wet` for new text in a pane, `dirty` for a whole new frame, `stale` for working out again where everything goes (`App.relayout`).
