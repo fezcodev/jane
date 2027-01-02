@@ -8,6 +8,8 @@ const FRAME_ENDS: [u8] = b"\x1b[?2026l"
 
 struct Sink {
     priv rest: std.bytes.Bytes
+    /// How much of `rest` the host has.
+    priv at: u64 = 0
     /// Since when the host has not taken all of it.
     priv since: u64 = 0
 }
@@ -35,12 +37,13 @@ fn Sink.add_frame(mut s: Sink, before: [u8], cells: [u8], after: [u8], sync: boo
 
 /// Writes what the host takes now. False when it is gone.
 fn Sink.push(mut s: Sink, mut h: terminal.Host) -> bool needs { std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
-    while s.rest.len() > 0 {
-        let (n, owned) = std.os.term_exit_write_owned_once(1, s.rest.view_of())
+    while s.at < s.rest.len() {
+        let (n, owned) = std.os.term_exit_write_owned_once(1, s.rest.view_range(s.at, s.rest.len()))
         if owned == 0 {
             // Not the terminal that `Host` set up, so there is only the way that waits.
-            let ok = h.write(s.rest.view_of())
+            let ok = h.write(s.rest.view_range(s.at, s.rest.len()))
             s.rest.clear()
+            s.at = 0
             return ok
         }
         if n == -std.os.EINTR.to_i64() { continue }
@@ -49,8 +52,10 @@ fn Sink.push(mut s: Sink, mut h: terminal.Host) -> bool needs { std.os.Libc, std
             return true
         }
         if n <= 0 { return false }
-        s.rest.consume(n.to_u64())
+        s.at += n.to_u64()
     }
+    s.rest.clear()
+    s.at = 0
     s.since = 0
     true
 }
