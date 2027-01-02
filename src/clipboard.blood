@@ -1,0 +1,141 @@
+/// Pasting an image: its file goes to the machine of the pane, and its path into the program there.
+///
+/// Programs often want the same key for something else. So first comes a quick look at whether there is an image at
+/// all. Keys for that terminal wait until it is over, or they would overtake the one that was pressed first. The
+/// image itself can take long to read and to send, and then nothing waits.
+namespace jane
+
+priv const MOST_IMAGE: u64 = 8 << 20
+priv const LOOK_SECONDS: u64 = 1
+priv const READ_SECONDS: u64 = 3
+
+/// Input for a terminal behind a look at the clipboard. With `looks` it is the key that asked for the image, and
+/// goes to the program only when there is none.
+priv struct Kept { address: str, bytes: Vec<u8>, looks: bool }
+
+priv struct Pasted { address: str, kind: str }
+
+struct Clip {
+    /// This machine has a clipboard that programs can read.
+    there: bool = false
+    priv held: Vec<Kept> = []
+    priv looking: bool = false
+    /// Images take turns, so that their paths arrive in the order of the keys.
+    priv found: Vec<Pasted> = []
+    priv reading: bool = false
+}
+
+/// Both print the types as lines, or the data. A shell that hangs on them would leave them behind, hence `exec`.
+priv const LOOK_LINUX: str = "[ -n \"$$WAYLAND_DISPLAY\" ] && command -v wl-paste >/dev/null && exec wl-paste --list-types\n[ -n \"$$DISPLAY\" ] && exec xclip -selection clipboard -t TARGETS -o"
+priv const READ_LINUX: str = "[ -n \"$$WAYLAND_DISPLAY\" ] && command -v wl-paste >/dev/null && exec wl-paste --no-newline --type \"$$1\"\n[ -n \"$$DISPLAY\" ] && exec xclip -selection clipboard -t \"$$1\" -o"
+/// macOS makes a PNG of whatever it has.
+priv const LOOK_MACOS: str = "ObjC.import('AppKit'); $$.NSPasteboard.generalPasteboard.availableTypeFromArray($$(['public.png', 'public.tiff', 'public.jpeg'])).isNil() ? '' : 'image/png'"
+priv const READ_MACOS: str = "ObjC.import('AppKit'); var b = $$.NSPasteboard.generalPasteboard, d = b.dataForType('public.png'); if (d.isNil()) { var i = $$.NSImage.alloc.initWithPasteboard(b); if (!i.isNil()) d = $$.NSBitmapImageRep.imageRepWithData(i.TIFFRepresentation).representationUsingTypeProperties(4, $$({})) } if (!d.isNil()) $$.NSFileHandle.fileHandleWithStandardOutput.writeData(d); undefined"
+
+/// Whether there is a clipboard to look at. Without one the key goes on at once.
+fn has_clipboard() -> bool needs { std.sys.Env } {
+    std.os.target() is .MacOs || std.sys.Env.var_non_empty("WAYLAND_DISPLAY") is .Some(_) || std.sys.Env.var_non_empty("DISPLAY") is .Some(_)
+}
+
+/// The key for it. One that is held down is meant for the program, which may scroll by it.
+fn App.paste_key(mut a: App, p: Press) needs { Gh } {
+    let address = a.typed_to()
+    let .Some(i) = a.pane_at(address) else { return }
+    if p.kind != terminal.KEY_PRESS || !a.panes[i].vt.is_open() {
+        a.forward_to(address, p)
+        return
+    }
+    if a.picked.address != "" { a.unpick() }
+    if a.panes[i].vt.scrolled_back() {
+        a.panes[i].vt.to_bottom()
+        a.soak(i)
+    }
+    a.paste_image(address, a.keys.encode(a.panes[i].vt, p))
+}
+
+/// The user wants to paste an image. `bytes` is what the program gets when there is no image.
+fn App.paste_image(mut a: App, address: str, bytes: [u8]) needs { Gh } {
+    let .Some(i) = a.pane_at(address) else { return }
+    if !a.panes[i].vt.is_open() || a.refuses(i) { return }
+    a.pulse.typed = now()
+    if !a.clip.there {
+        a.input(address, bytes)
+        return
+    }
+    a.clip.held.push(Kept { address: address.clone(), bytes: bytes.to_vec(), looks: true })
+    a.look()
+}
+
+/// Whether input for this terminal has to wait, and if so keeps it.
+fn Clip.holds(mut c: Clip, address: str, bytes: [u8]) -> bool {
+    if !c.held.any({ h => h.address == address }) { return false }
+    c.held.push(Kept { address: address.clone(), bytes: bytes.to_vec(), looks: false })
+    true
+}
+
+/// A terminal has another name now.
+fn Clip.renamed(mut c: Clip, from: str, to: str) {
+    for h in mut c.held { if h.address == from { h.address = to.clone() } }
+    for f in mut c.found { if f.address == from { f.address = to.clone() } }
+}
+
+priv fn App.look(mut a: App) {
+    if a.clip.looking { return }
+    a.clip.looking = true
+    if std.os.target() is .MacOs { a.start_bytes(.Looked, "osascript", ["-l", "JavaScript", "-e", LOOK_MACOS], LOOK_SECONDS, 1 << 16) } else { a.start_bytes(.Looked, "sh", ["-c", LOOK_LINUX], LOOK_SECONDS, 1 << 16) }
+}
+
+/// One look answers all keys that were pressed meanwhile, or the waits would add up.
+fn App.looked(mut a: App, types: [u8]) {
+    a.clip.looking = false
+    let kind = best_kind(std.text.from_utf8_lossy(types))
+    for h in std.mem.take(mut a.clip.held) {
+        if h.looks && kind != "" { a.clip.found.push(Pasted { address: h.address.clone(), kind: kind.clone() }) } else { a.reach(h.address, h.bytes) }
+    }
+    a.read_image()
+}
+
+/// The line is gone. What waited was meant for the old screen.
+fn App.clipboard_lost(mut a: App) {
+    a.clip.held.clear()
+    if a.clip.found.len() == 0 { return }
+    // The first one is being read. Without an address it goes nowhere.
+    a.clip.found = [Pasted { address: "", kind: "" }]
+    a.fail_with("cannot paste the image: the connection was lost")
+}
+
+/// The first of the kinds that we take, or nothing.
+fn best_kind(types: str) -> str {
+    let lines = types.split("\n")
+    for kind in ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp"] { if lines.any({ l => l.trim() == kind }) { return kind.clone() } }
+    ""
+}
+
+priv fn App.read_image(mut a: App) {
+    if a.clip.reading || a.clip.found.len() == 0 { return }
+    a.clip.reading = true
+    let kind = a.clip.found[0].kind.clone()
+    if std.os.target() is .MacOs { a.start_bytes(.GotImage, "osascript", ["-l", "JavaScript", "-e", READ_MACOS], READ_SECONDS, MOST_IMAGE) } else { a.start_bytes(.GotImage, "sh", ["-c", READ_LINUX, "sh", kind], READ_SECONDS, MOST_IMAGE) }
+}
+
+fn App.got_image(mut a: App, move d: Done) needs { std.sys.Random } {
+    a.clip.reading = false
+    let .Some(f) = a.clip.found.try_remove(0) else { return }
+    let ext = extension(d.bytes)
+    if f.address == "" { () }
+    else if d.cut { a.fail_with("cannot paste the image: it is larger than 8 MB") }
+    else if !d.ok || ext == "" { a.fail_with("cannot paste the image: the clipboard did not give it") }
+    else { put_file(mut a, f.address, "clipboard.$ext", std.mem.take(mut d.bytes)) }
+    a.read_image()
+}
+
+/// What kind of image this is by how it starts, or nothing.
+fn extension(b: [u8]) -> str {
+    let n = b.len()
+    if n >= 8 && b[0..8] == b"\x89PNG\r\n\x1a\n" { return "png" }
+    if n >= 3 && b[0..3] == b"\xff\xd8\xff" { return "jpg" }
+    if n >= 6 && (b[0..6] == b"GIF87a" || b[0..6] == b"GIF89a") { return "gif" }
+    if n >= 12 && b[0..4] == b"RIFF" && b[8..12] == b"WEBP" { return "webp" }
+    if n >= 26 && b[0..2] == b"BM" { return "bmp" }
+    ""
+}

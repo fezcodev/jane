@@ -8,6 +8,8 @@ const FRAME_ENDS: [u8] = b"\x1b[?2026l"
 
 struct Sink {
     priv rest: std.bytes.Bytes
+    /// How much of `rest` the host has.
+    priv at: u64 = 0
     /// Since when the host has not taken all of it.
     priv since: u64 = 0
 }
@@ -35,12 +37,13 @@ fn Sink.add_frame(mut s: Sink, before: [u8], cells: [u8], after: [u8], sync: boo
 
 /// Writes what the host takes now. False when it is gone.
 fn Sink.push(mut s: Sink, mut h: terminal.Host) -> bool needs { std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
-    while s.rest.len() > 0 {
-        let (n, owned) = std.os.term_exit_write_owned_once(1, s.rest.view_of())
+    while s.at < s.rest.len() {
+        let (n, owned) = std.os.term_exit_write_owned_once(1, s.rest.view_range(s.at, s.rest.len()))
         if owned == 0 {
             // Not the terminal that `Host` set up, so there is only the way that waits.
-            let ok = h.write(s.rest.view_of())
+            let ok = h.write(s.rest.view_range(s.at, s.rest.len()))
             s.rest.clear()
+            s.at = 0
             return ok
         }
         if n == -std.os.EINTR.to_i64() { continue }
@@ -49,8 +52,10 @@ fn Sink.push(mut s: Sink, mut h: terminal.Host) -> bool needs { std.os.Libc, std
             return true
         }
         if n <= 0 { return false }
-        s.rest.consume(n.to_u64())
+        s.at += n.to_u64()
     }
+    s.rest.clear()
+    s.at = 0
     s.since = 0
     true
 }
@@ -59,6 +64,20 @@ fn Sink.push(mut s: Sink, mut h: terminal.Host) -> bool needs { std.os.Libc, std
 fn Sink.again(s: Sink, at: u64) -> u64 { at + std.num.min<u64>(std.num.max<u64>(less_by(at, s.since) / 8, 1_000_000), 50_000_000) }
 
 priv fn less_by(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+/// Writes on until the host has all of it, `hc` or the keyboard has something, or it is `end`. False when the host is gone.
+fn Sink.give(mut s: Sink, mut h: terminal.Host, hc: i32, end: u64) -> bool needs { std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+    while s.push(mut h) {
+        let at = now()
+        if s.is_empty() || at >= end { return true }
+        let fds = std.os.poll_batch(1, std.os.POLLOUT)
+        fds.items[1] = std.os.PollFd { fd: 0, events: std.os.POLLIN, revents: 0 }
+        fds.items[2] = std.os.PollFd { fd: hc, events: std.os.POLLIN, revents: 0 }
+        let n = std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(3), ((end - at) / 1_000_000 + 1).to_i32()) ?? 0
+        if n <= 0 || fds.items[1].revents != 0 || fds.items[2].revents != 0 { return true }
+    }
+    false
+}
 
 /// Gives the host a last chance to take the rest.
 fn Sink.finish(mut s: Sink, mut h: terminal.Host) needs { std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {

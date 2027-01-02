@@ -1,0 +1,513 @@
+/// The images of the shown panes, on the host terminal.
+///
+/// Programs send images to their own terminal, and Ghostty says where each is on its screen (`vt_images.blood`).
+/// Here they go on to the host with the kitty graphics protocol: the pixels once, then a placement for each part
+/// that can be seen. What is drawn over an image cuts it, cell by cell, as images lie above all text: whoever draws
+/// over a pane says so with `App.cover`.
+///
+/// Pixels go in slices between the frames, so a large image holds up no key. The protocol allows no other image
+/// command before the last slice, so until then the images that show stay as they are.
+namespace jane
+
+/// What jane leaves on the host at most, in bytes of pixels. Hosts drop images by themselves above 320 MB, and
+/// then jane would show nothing in their place. Those that were not seen for the longest time go first, and are
+/// sent again when they show up.
+const HOST_BYTES: u64 = 256_000_000
+/// An image that shows in more parts than this is not shown at all.
+const MAX_PIECES: u64 = 64
+/// Pixels in one command of the protocol, which allows 4096 characters of base64.
+const CHUNK: u64 = 3072
+/// A slice of an image should hold up the main loop for about this long.
+const SLICE_NS: u64 = 4_000_000
+/// For how long the main loop does nothing but hand pixels to the host, unless `hc` or the keyboard has something.
+const GIVE_NS: u64 = 20_000_000
+const SLICE_LEAST: u64 = 16 * CHUNK
+const SLICE_MOST: u64 = 340 * CHUNK
+/// While images come from hc, reading goes before drawing: until nothing came for so long, and at most for `READ_MOST`.
+const READ_GAP: u64 = 1_000_000
+const READ_MOST: u64 = 50_000_000
+/// What `packed` tries before it compresses all of an image: this many samples of so many bytes.
+const SAMPLES: u64 = 16
+const SAMPLE: u64 = 16384
+
+/// A part of an image that is seen whole. `cols` and `rows` of 0 leave that size to the host: with both of them it
+/// draws the pixels one to one, with one it keeps the proportions.
+@derive(Copy, Eq)
+struct Cutout {
+    x: u16 = 0
+    y: u16 = 0
+    cols: u16 = 0
+    rows: u16 = 0
+    left: u32 = 0
+    top: u32 = 0
+    sx: u32 = 0
+    sy: u32 = 0
+    sw: u32 = 0
+    sh: u32 = 0
+    z: i32 = 0
+}
+
+/// An image of a pane. Its generation tells it from any other that had the same number.
+@derive(Eq)
+struct Source { pane: str, image: u32, generation: u64 }
+
+/// `mark` is a hash of the pixels.
+priv struct Held { id: u32, from: Source, bytes: u64, mark: u64, seen: u64 }
+
+@derive(Copy)
+priv struct Placed { id: u32, place: u32, piece: Cutout }
+
+/// An image on its way to the host: `data` from `at` on is still here.
+priv struct Sending { id: u32, from: Source, bytes: u64, mark: u64, head: str, data: Vec<u8>, at: u64 }
+
+/// The images of a pane as it was last drawn. What is marked there lies over them, and so does everything that was
+/// drawn after it: the covers from `after` on.
+priv struct Scene { pane: str, area: Box4, shots: Vec<Shot>, marked: Vec<Box4>, after: u64 }
+
+struct Images {
+    /// The host shows images, and takes them compressed.
+    works: bool = false
+    /// The user wants them.
+    wanted: bool = true
+    packs: bool = false
+    /// The cells that are drawn over the panes, in the order of drawing.
+    priv covers: Vec<Box4> = []
+    priv seen: Vec<Scene> = []
+    priv held: Vec<Held> = []
+    priv placed: Vec<Placed> = []
+    /// Where those are.
+    priv places: Vec<Box4> = []
+    priv sending: Option<Sending> = .None
+    priv slice: u64 = SLICE_LEAST
+    /// The host may not have all pixels yet that it was sent, and since when it is taking a slice. 0 for not now.
+    priv flying: bool = false
+    priv began: u64 = 0
+    /// What the host may hold.
+    most: u64 = HOST_BYTES
+    /// When images began to come from hc since the last frame or slice, and when the last part of one came.
+    priv coming: u64 = 0
+    priv came: u64 = 0
+    priv next_id: u32 = 0
+    priv frame: u64 = 0
+}
+
+/// Asks the host whether it shows images. Its answer comes to `App.images_answered`.
+const IMAGES_QUESTION: str = "\u{1b}_Gi=4207,s=1,v=1,a=q,t=d,f=24;AAAA\u{1b}\\"
+const IMAGES_QUESTION_ID: u32 = 4207
+
+/// When this is the host's word that it shows images, programs may hear it, too.
+fn App.images_answered(mut a: App, reply: [u8]) needs { Gh } {
+    let .Some(r) = terminal.parse_kitty_apc_reply(reply) else { return }
+    if r.image_id != IMAGES_QUESTION_ID || !(r.status is .Ok) || !a.images.wanted { return }
+    a.images.works = true
+    for p in a.panes {
+        p.vt.keep_images(true)
+        p.load.keep_images(true)
+        p.next.keep_images(true)
+    }
+    a.dirty = true
+}
+
+/// Whether output carries a part of an image.
+fn has_image(data: [u8]) -> bool { std.bytes.find(data, 0, data.len(), b"\x1b_G") < data.len() }
+
+fn Images.hears(mut m: Images, at: u64) {
+    if m.coming == 0 { m.coming = at }
+    m.came = at
+}
+
+/// Until when the host has to wait, because more of an image is likely to come from hc. 0 for not at all.
+fn Images.reads_until(m: Images, at: u64) -> u64 {
+    if m.coming == 0 { return 0 }
+    let until = std.num.min<u64>(m.came + READ_GAP, m.coming + READ_MOST)
+    if at < until { until } else { 0 }
+}
+
+/// The host got something.
+fn Images.wrote(mut m: Images) { m.coming = 0 }
+
+/// Only terminals that were tried get compressed images. Ghostty before 1.4.0 crashes on some valid ones.
+fn inflates(name: str) -> bool {
+    if name.starts_with("kitty(") || name.starts_with("WezTerm ") { return true }
+    if !name.starts_with("ghostty ") { return false }
+    let version = name[8..name.len()].clone()
+    let parts = version.split(".")
+    if parts.len() < 2 || name.starts_with("ghostty 1.4.0-") { return false }
+    let (major, minor) = (parts[0].parse_u64() ?? 0, parts[1].parse_u64() ?? 0)
+    major > 1 || (major == 1 && minor >= 4)
+}
+
+/// Whether the host has images of jane on its screen. They would not move with text that it scrolls.
+fn Images.on_screen(m: Images) -> bool { m.placed.len() > 0 }
+
+/// The same for a part of the screen.
+fn Images.are_in(m: Images, area: Box4) -> bool { m.places.any({ p => p.x < area.right() && area.x < p.right() && p.y < area.bottom() && area.y < p.bottom() }) }
+
+/// Whether the host waits for more of an image.
+fn Images.busy(m: Images) -> bool { m.sending is .Some(_) }
+
+/// Something is drawn over the panes here. What a pane has over its own images is in `App.note_images`.
+fn App.cover(mut a: App, area: Box4) { if a.images.works && area.w > 0 && area.h > 0 { a.images.covers.push(area) } }
+
+/// Starts a frame that draws everything.
+fn Images.begin(mut m: Images) {
+    m.covers.clear()
+    m.seen.clear()
+}
+
+/// Starts one that draws only panes with new text, and what lies over the panes.
+fn Images.uncover(mut m: Images) { m.covers.clear() }
+
+/// Notes the images of a pane that was just drawn into `area`, and the marks that lie over them.
+fn App.note_images(mut a: App, i: u64, area: Box4, marks: [Stroke]) needs { Gh } {
+    if !a.images.works { return }
+    let pane = a.panes[i].address.clone()
+    a.images.seen.retain { s => s.pane != pane }
+    let shots = a.panes[i].vt.shots()
+    if shots.len() == 0 { return }
+    let marked: Vec<Box4> = []
+    if marks.len() > 0 { boxes(marks, area, a.panes[i].vt.bar().offset, mut marked) }
+    // The line that says why it ended.
+    if a.panes[i].link == Link.Ended { marked.push(Box4 { y: area.bottom() - 1, h: 1, ..area }) }
+    a.images.seen.push(Scene { pane, area, shots: move shots, marked: move marked, after: a.images.covers.len() })
+}
+
+/// The cells of `area` that the marks color. Its first row shows the row `top` of the terminal.
+priv fn boxes(marks: [Stroke], area: Box4, top: u64, mut out: Vec<Box4>) {
+    for m in marks {
+        if m.coat == Coat.Line { continue }
+        let over = Box4 { x: 0, y: 0, w: 0, h: 0 }
+        for y in 0..area.h {
+            let at = top + y.to_u64()
+            if at < m.from.y || at > m.to.y { continue }
+            let from: u16 = if at == m.from.y { m.from.x } else { 0 }
+            let to = if at == m.to.y { std.num.min<u16>(m.to.x, area.w - 1) } else { area.w - 1 }
+            if from > to { continue }
+            let row = Box4 { x: area.x + from, y: area.y + y, w: to + 1 - from, h: 1 }
+            if over.h > 0 && over.x == row.x && over.w == row.w { over.h += 1 } else {
+                if over.h > 0 { out.push(over) }
+                over = row
+            }
+        }
+        if over.h > 0 { out.push(over) }
+    }
+}
+
+/// The commands that bring the images on the host in line with the frame that was just drawn.
+fn App.place_images(mut a: App) -> Vec<u8> needs { Gh, Mem } {
+    let out: Vec<u8> = []
+    if !a.images.works || (a.images.seen.len() == 0 && a.images.held.len() == 0) { return out }
+    if a.images.sending is .Some(s) && s.at > 0 {
+        // The main loop asks for another frame after the last slice.
+        if s.data.len() - s.at > a.images.slice { return out }
+        out = a.images.send(a.images.slice)
+    }
+    a.images.frame += 1
+    // A frame that draws only some panes needs those of the others again.
+    let seen = std.mem.take(mut a.images.seen)
+    let missing: Vec<Source> = []
+    for s in seen {
+        for shot in s.shots {
+            let from = Source { pane: s.pane.clone(), image: shot.image, generation: shot.generation }
+            if a.images.held.find_index({ h => h.from == from }) is .Some(h) { a.images.held[h].seen = a.images.frame }
+            else if !missing.any({ x => x == from }) { missing.push(move from) }
+        }
+    }
+    a.drop_images(missing, mut out)
+    let began = now()
+    for from in missing {
+        if a.images.busy() { break }
+        if a.images.held.any({ h => h.from == from }) { continue }
+        // All that goes in this frame is one slice. The next frame goes on.
+        if out.len() >= a.images.slice || now() - began >= SLICE_NS {
+            a.dirty = true
+            break
+        }
+        a.start_image(from, mut out)
+        // One that fits into a slice goes at once, and shows in this very frame.
+        if a.images.sending is .Some(s) && s.data.len() <= a.images.slice { out.push_bytes(a.images.send(s.data.len())) }
+    }
+    let goals: Vec<(u32, Cutout)> = []
+    a.images.places.clear()
+    for s in seen {
+        let covers = s.marked.clone()
+        for i in s.after..a.images.covers.len() { covers.push(a.images.covers[i]) }
+        for area in a.messages.areas { covers.push(area) }
+        let before = goals.len()
+        for shot in s.shots {
+            let from = Source { pane: s.pane.clone(), image: shot.image, generation: shot.generation }
+            let .Some(h) = a.images.held.find_index({ h => h.from == from }) else { continue }
+            for p in cut(shot, s.area, covers, a.cell_w, a.cell_h) { goals.push((a.images.held[h].id, p)) }
+        }
+        if goals.len() > before { a.images.places.push(s.area) }
+    }
+    a.images.seen = move seen
+    a.images.place(goals, mut out)
+    out
+}
+
+/// Deletes the images on the host that their panes do not have any more. Programs such as pi send an image again
+/// when they draw their screen anew: if the same pixels are among `missing`, the host keeps its copy for them.
+priv fn App.drop_images(mut a: App, missing: [Source], mut out: Vec<u8>) needs { Gh, Mem } {
+    let gone: Vec<u64> = []
+    for j in 0..a.images.held.len() {
+        let h = a.images.held[j]
+        if h.seen == a.images.frame { continue }
+        let there = a.pane_at(h.from.pane) is .Some(i) && a.panes[i].vt.image_generation(h.from.image) == h.from.generation
+        if !there { gone.push(j) }
+    }
+    if gone.len() == 0 { return }
+    for from in missing {
+        if !gone.any({ j => a.images.held[j].from.pane == from.pane }) { continue }
+        let .Some(i) = a.pane_at(from.pane) else { continue }
+        let .Some(p) = a.panes[i].vt.pixels(from.image) else { continue }
+        let mark = p.mark()
+        let .Some(k) = gone.find_index({ j => a.images.held[j].from.pane == from.pane && a.images.held[j].mark == mark }) else { continue }
+        a.images.held[gone[k]].from = from.clone()
+        a.images.held[gone[k]].seen = a.images.frame
+        let _ = gone.try_remove(k)
+    }
+    let ids: Vec<u32> = []
+    for j in gone { ids.push(a.images.held[j].id) }
+    for id in ids { a.images.delete(id, mut out) }
+}
+
+priv fn Pixels.mark(p: Pixels) -> u64 { std.hash.wyhash(p.data, p.w.to_u64() << 33 | p.h.to_u64() << 1 | (if p.alpha { 1u64 } else { 0u64 })) }
+
+priv fn Images.delete(mut m: Images, id: u32, mut out: Vec<u8>) {
+    out.push_bytes(std.bytes.of_str("\u{1b}_Ga=d,d=I,i=$id,q=2;\u{1b}\\"))
+    m.held.retain { h => h.id != id }
+    m.placed.retain { p => p.id != id }
+}
+
+/// Gets an image ready for the host, and makes room for it there.
+priv fn App.start_image(mut a: App, from: Source, mut out: Vec<u8>) needs { Gh, Mem } {
+    let .Some(i) = a.pane_at(from.pane) else { return }
+    let .Some(p) = a.panes[i].vt.pixels(from.image) else { return }
+    let bytes = p.data.len()
+    let total = bytes
+    for h in a.images.held { total += h.bytes }
+    while total > a.images.most {
+        let oldest: Option<u64> = .None
+        for j in 0..a.images.held.len() {
+            if a.images.held[j].seen == a.images.frame { continue }
+            if oldest is .Some(o) && a.images.held[o].seen <= a.images.held[j].seen { continue }
+            oldest = .Some(j)
+        }
+        let .Some(o) = oldest else { break }
+        total -= a.images.held[o].bytes
+        a.images.delete(a.images.held[o].id, mut out)
+    }
+    // Numbers that no other program is likely to use in this terminal.
+    if a.images.next_id == 0 { a.images.next_id = 10_000 + ((now() / 1000) % 2_000_000).to_u32() * 1000 }
+    let id = a.images.next_id
+    a.images.next_id += 1
+    let head = "a=t,t=d,f=${if p.alpha { "32" } else { "24" }},s=${p.w},v=${p.h},i=$id,q=2"
+    let mark = p.mark()
+    let Pixels { data, .. } = p
+    if a.images.packs && packed(data) is .Some(z) {
+        head.push(",o=z")
+        data = move z
+    }
+    a.images.sending = .Some(Sending { id, from: from.clone(), bytes, mark, head, data: move data, at: 0 })
+}
+
+/// The next `most` bytes of the image that is on its way, as commands.
+fn Images.send(mut m: Images, most: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let .Some(s) = std.mem.replace(mut m.sending, Option<Sending>.None) else { return out }
+    m.flying = true
+    let n = s.data.len()
+    let end = if n - s.at <= most { n } else { s.at + most }
+    out.reserve((end - s.at) / 3 * 4 + (end - s.at) / CHUNK * 16 + 200)
+    let text: [u8; 4096] = [0; 4096]
+    while s.at < end {
+        let to = std.num.min<u64>(s.at + CHUNK, end)
+        out.push_bytes(b"\x1b_G")
+        if s.at == 0 {
+            out.push_bytes(std.bytes.of_str(s.head))
+            out.push(',')
+        }
+        out.push_bytes(if to < n { b"m=1;" } else { b"m=0;" })
+        let size = std.enc.base64_encode_into(s.data.view_of()[s.at..to], std.enc.Base64.Standard, mut text)
+        out.push_bytes(text[0..size])
+        out.push_bytes(b"\x1b\\")
+        s.at = to
+    }
+    if s.at < n { m.sending = .Some(move s) } else { m.held.push(Held { id: s.id, from: s.from.clone(), bytes: s.bytes, mark: s.mark, seen: m.frame }) }
+    out
+}
+
+/// The next slice, as large as the host took the last ones in a few milliseconds.
+fn Images.next_slice(mut m: Images, at: u64) -> Vec<u8> {
+    m.began = at
+    m.send(m.slice)
+}
+
+/// Whether the host may still be taking pixels.
+fn Images.flies(m: Images) -> bool { m.flying }
+
+/// It has all of them.
+fn Images.landed(mut m: Images, at: u64) {
+    m.flying = false
+    if m.began == 0 { return }
+    let fits = m.slice * SLICE_NS / std.num.max<u64>(at - m.began, 1000)
+    m.began = 0
+    let next = std.num.min<u64>(std.num.min<u64>(fits, m.slice * 2), SLICE_MOST)
+    m.slice = std.num.max<u64>(next / CHUNK * CHUNK, SLICE_LEAST)
+}
+
+/// The pixels as a zlib stream. `.None` when a sample shrinks to more than a quarter, as in a photo: compressing
+/// all of it would hold up the main loop and save little.
+fn packed(data: [u8]) -> Option<Vec<u8>> {
+    if data.len() > SAMPLES * SAMPLE {
+        let some: Vec<u8> = Vec.with_capacity<u8>(SAMPLES * SAMPLE)
+        let step = (data.len() - SAMPLE) / (SAMPLES - 1)
+        for i in 0..SAMPLES { some.push_bytes(data[i * step..i * step + SAMPLE]) }
+        let small: Vec<u8> = []
+        let _ = std.compress.deflate.deflate_zlib_level_into(some, 1, mut small)
+        if small.len() > some.len() / 4 { return .None }
+    }
+    let out: Vec<u8> = []
+    let _ = std.compress.deflate.deflate_zlib_level_into(data, 1, mut out)
+    if out.len() < data.len() { .Some(move out) } else { .None }
+}
+
+/// Brings the placements on the host to `goals`. One that stays as it is costs nothing, and one that moves keeps
+/// its number, so that the host never shows the image twice.
+priv fn Images.place(mut m: Images, goals: [(u32, Cutout)], mut out: Vec<u8>) {
+    let stays: Vec<bool> = []
+    for _p in m.placed { stays.push(false) }
+    let fresh: Vec<(u32, Cutout)> = []
+    for g in goals {
+        let same: Option<u64> = .None
+        for i in 0..stays.len() { if !stays[i] && m.placed[i].id == g.0 && m.placed[i].piece == g.1 { same = .Some(i); break } }
+        if same is .Some(i) { stays[i] = true } else { fresh.push(g) }
+    }
+    if fresh.len() > 0 { out.push_bytes(b"\x1b7") }
+    for g in fresh {
+        let free: Option<u64> = .None
+        let last: u32 = 0
+        for i in 0..m.placed.len() {
+            if m.placed[i].id != g.0 { continue }
+            last = std.num.max<u32>(last, m.placed[i].place)
+            if !stays[i] && free is .None { free = .Some(i) }
+        }
+        let place = if free is .Some(i) { m.placed[i].place } else { last + 1 }
+        if free is .Some(i) {
+            stays[i] = true
+            m.placed[i].piece = g.1
+        } else {
+            stays.push(true)
+            m.placed.push(Placed { id: g.0, place, piece: g.1 })
+        }
+        out.push_bytes(std.bytes.of_str(g.1.command(g.0, place)))
+    }
+    if fresh.len() > 0 { out.push_bytes(b"\x1b8") }
+    let i: u64 = 0
+    while i < m.placed.len() {
+        if stays[i] { i += 1; continue }
+        out.push_bytes(std.bytes.of_str("\u{1b}_Ga=d,d=i,i=${m.placed[i].id},p=${m.placed[i].place},q=2;\u{1b}\\"))
+        let _ = m.placed.try_remove(i)
+        let _ = stays.try_remove(i)
+    }
+}
+
+fn Cutout.command(p: Cutout, id: u32, place: u32) -> str {
+    let out = "\u{1b}[${p.y + 1};${p.x + 1}H\u{1b}_Ga=p,i=$id,p=$place,z=${p.z},C=1,q=2,w=${p.sw},h=${p.sh}"
+    if p.cols > 0 { out.push(",c=${p.cols}") }
+    if p.rows > 0 { out.push(",r=${p.rows}") }
+    if p.sx > 0 { out.push(",x=${p.sx}") }
+    if p.sy > 0 { out.push(",y=${p.sy}") }
+    if p.left > 0 { out.push(",X=${p.left}") }
+    if p.top > 0 { out.push(",Y=${p.top}") }
+    out.push(";\u{1b}\\")
+    out
+}
+
+/// The host may have moved its images, as it does with a new size: the next frame places all of them again.
+fn Images.unsettle(mut m: Images) { for p in mut m.placed { p.piece = Cutout {} } }
+
+/// What deletes everything that jane has on the host, and forgets it. After this all images are sent again.
+fn Images.clear(mut m: Images) -> Vec<u8> {
+    let out: Vec<u8> = []
+    // Half an image ends here. The host throws it away.
+    if m.sending is .Some(s) && s.at > 0 { out.push_bytes(b"\x1b_Gm=0,q=2;\x1b\\") }
+    for h in m.held { out.push_bytes(std.bytes.of_str("\u{1b}_Ga=d,d=I,i=${h.id},q=2;\u{1b}\\")) }
+    m.sending = .None
+    m.held.clear()
+    m.flying = false
+    m.began = 0
+    m.placed.clear()
+    m.places.clear()
+    out
+}
+
+/// What is left of `r` beside `c`.
+priv fn beside(r: Box4, c: Box4, mut out: Vec<Box4>) {
+    let (x, y) = (std.num.max<u16>(r.x, c.x), std.num.max<u16>(r.y, c.y))
+    let (right, bottom) = (std.num.min<u16>(r.right(), c.right()), std.num.min<u16>(r.bottom(), c.bottom()))
+    if x >= right || y >= bottom {
+        out.push(r)
+        return
+    }
+    if y > r.y { out.push(Box4 { x: r.x, y: r.y, w: r.w, h: y - r.y }) }
+    if x > r.x { out.push(Box4 { x: r.x, y, w: x - r.x, h: bottom - y }) }
+    if right < r.right() { out.push(Box4 { x: right, y, w: r.right() - right, h: bottom - y }) }
+    if bottom < r.bottom() { out.push(Box4 { x: r.x, y: bottom, w: r.w, h: r.bottom() - bottom }) }
+}
+
+/// The parts of an image that can be seen in `area` beside `covers`.
+fn cut(s: Shot, area: Box4, covers: [Box4], cell_w: u32, cell_h: u32) -> Vec<Cutout> {
+    let out: Vec<Cutout> = []
+    if area.w == 0 || area.h == 0 || cell_w == 0 || cell_h == 0 || s.w == 0 || s.h == 0 || s.sw == 0 || s.sh == 0 { return out }
+    let (cw, ch) = (cell_w.to_i64(), cell_h.to_i64())
+    // Where the pixels of the image start and end, from the corner of the area.
+    let (x0, y0) = (s.col.to_i64() * cw + s.left.to_i64(), s.row.to_i64() * ch + s.top.to_i64())
+    let (x1, y1) = (x0 + s.w.to_i64(), y0 + s.h.to_i64())
+    let (left, top) = (std.num.max<i64>(x0, 0) / cw, std.num.max<i64>(y0, 0) / ch)
+    let (right, bottom) = (std.num.min<i64>((x1 + cw - 1) / cw, area.w.to_i64()), std.num.min<i64>((y1 + ch - 1) / ch, area.h.to_i64()))
+    if x1 <= 0 || y1 <= 0 || right <= left || bottom <= top { return out }
+    let parts: Vec<Box4> = [Box4 { x: area.x + left.to_u16(), y: area.y + top.to_u16(), w: (right - left).to_u16(), h: (bottom - top).to_u16() }]
+    for c in covers {
+        let next: Vec<Box4> = []
+        for p in parts { beside(p, c, mut next) }
+        parts = move next
+        if parts.len() > MAX_PIECES { return out }
+    }
+    for p in parts {
+        let (cell_x, cell_y) = ((p.x - area.x).to_i64() * cw, (p.y - area.y).to_i64() * ch)
+        let across = span(x0, x1, s.sx, s.sw, cell_x, cell_x + p.w.to_i64() * cw)
+        let down = span(y0, y1, s.sy, s.sh, cell_y, cell_y + p.h.to_i64() * ch)
+        let piece = Cutout { x: p.x, y: p.y, left: (across.from - cell_x).to_u32(), top: (down.from - cell_y).to_u32(), sx: across.source, sy: down.source, sw: across.pixels, sh: down.pixels, z: s.z }
+        let (w, h) = (across.to - across.from, down.to - down.from)
+        if w != piece.sw.to_i64() || h != piece.sh.to_i64() { piece.stretch(p, w, h, cw, ch) }
+        out.push(piece)
+    }
+    out
+}
+
+/// What of an image falls between two lines on the screen, and which of its own pixels those are.
+@derive(Copy)
+priv struct Reach { from: i64, to: i64, source: u32, pixels: u32 }
+
+priv fn span(start: i64, end: i64, source: u32, pixels: u32, from: i64, to: i64) -> Reach {
+    let (a, b) = (std.num.max<i64>(start, from), std.num.min<i64>(end, to))
+    // The nearest whole pixel, as the protocol takes no parts of one.
+    let size = end - start
+    let at = ((a - start) * pixels.to_i64() * 2 + size) / (size * 2)
+    let past = ((b - start) * pixels.to_i64() * 2 + size) / (size * 2)
+    // A large pixel can show in several parts.
+    let first = std.num.min<i64>(at, pixels.to_i64() - 1)
+    Reach { from: a, to: b, source: source + first.to_u32(), pixels: std.num.max<i64>(past - first, 1).to_u32() }
+}
+
+/// Says in cells how large the host shall draw a piece of `w` by `h` pixels. Where one side ends within a cell, the
+/// host works that side out from the other one.
+priv fn Cutout.stretch(mut p: Cutout, room: Box4, w: i64, h: i64, cw: i64, ch: i64) {
+    let near = (h * p.sw.to_i64() - w * p.sh.to_i64()).abs() <= p.sw.to_i64() + p.sh.to_i64()
+    // One that only just ends in the last cell fills it, as the host may round up.
+    let (whole_w, whole_h) = ((w + 2) % cw <= 2, (h + 2) % ch <= 2)
+    if whole_w || !whole_h || !near { p.cols = std.num.min<i64>((w + cw - 1) / cw, room.w.to_i64()).to_u16() }
+    if whole_h || !whole_w || !near { p.rows = std.num.min<i64>((h + ch - 1) / ch, room.h.to_i64()).to_u16() }
+}

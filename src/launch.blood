@@ -37,7 +37,7 @@ priv fn App.room_of(a: App, pane: str) -> (u16, u16) {
 fn App.launched(mut a: App, l: Launch, why: str, r: std.json.Value) needs { Gh } {
     if a.launching.find_index({ t => t == l.tab }) is .Some(i) { let _ = a.launching.try_remove(i) }
     let term = if why != "" { "" } else { qualified(l.machine, bare(l.machine, text_of(r, "address"))) }
-    if a.pane_at(l.waiting) is .Some(i) && term != "" { a.panes[i].address = term.clone() }
+    if term != "" { a.term_came(l.waiting, term) }
     let here = a.pane() == l.pane
     a.settle(l.machine, l.waiting, term)
     if term == "" {

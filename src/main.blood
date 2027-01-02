@@ -2,7 +2,7 @@
 namespace jane
 
 pub fn main() -> u8 {
-    provide { Gh, Hooks, std.sys.Host, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks = std.tasks.PoolTasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } { start() }
+    provide { Gh, Hooks, Mem, std.sys.Host, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks = std.tasks.PoolTasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } { start() }
 }
 
 fn say(text: str) needs { std.os.Libc } { std.os.write_stderr(std.bytes.of_str("jane: $text\n")) }
@@ -11,7 +11,7 @@ fn say(text: str) needs { std.os.Libc } { std.os.write_stderr(std.bytes.of_str("
 /// container. Two machines can have the same name. Prints nothing when it cannot tell.
 const WHICH_PROCESSES: str = "PATH=$$PATH:/usr/sbin; b=$$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.bootsessionuuid 2>/dev/null); n=$$(readlink /proc/self/ns/pid 2>/dev/null | tr -dc 0-9); [ -z \"$$b\" ] || echo \"$$b.$$n\""
 
-priv fn start() -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.ProcSys, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
+priv fn start() -> u8 needs { Gh, Hooks, Mem, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.ProcSys, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
     let command = match read_command(std.os.args()) {
         .Ok(c) => c.clone()
         .Err(why) => {
@@ -35,7 +35,7 @@ fn print(text: str) -> u8 needs { std.sys.Stdio } { if (try std.sys.Stdio.write_
 /// The config file, which `--config` may name.
 priv fn config_file(named: str) -> str needs { std.sys.Env } { if named != "" { named.clone() } else { config_path(std.sys.Env.var_non_empty("HOME") ?? "/") } }
 
-priv fn open_jane(how: Opening) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
+priv fn open_jane(how: Opening) -> u8 needs { Gh, Hooks, Mem, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
     let home = std.sys.Env.var_non_empty("HOME") ?? "/"
     if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) {
         say("needs a terminal; `jane --help` says what else it can do")
@@ -65,6 +65,7 @@ priv fn open_jane(how: Opening) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs
         say("this shell runs in terminal $inside of hc. To open jane here anyway, set allow_nested = true under [experimental] in $file")
         return 2
     }
+    decode_pngs()
     let a = App.new(move config, home)
     a.updates = Updates.open(if remote { remote_update(std.sys.Env.var_non_empty("HC_SSH") ?? "", how.remote, how.session) } else { hc_call(place, home, ["update", "--json"]) })
     a.files.config = file.clone()
@@ -73,6 +74,7 @@ priv fn open_jane(how: Opening) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs
     a.editor = std.sys.Env.var_non_empty("EDITOR") ?? ""
     a.start(.Host, "/bin/sh", ["-c", WHICH_PROCESSES], 5)
     a.telling.folder = folder_of(file)
+    a.clip.there = has_clipboard()
     a.telling.run_dir = std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") ?? std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
     a.telling.muted = std.sys.Env.var("JANE_DISABLE_SOUND") is .Some(_) || std.sys.Env.var("HERDR_DISABLE_SOUND") is .Some(_)
     if remote { a.away = Away { remote: true, label: how.remote.clone(), kept_as: remote_name(how.remote, how.session) } }

@@ -57,7 +57,7 @@ fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
                 return
             }
             let act = a.config.act(p, false)
-            if act != Act.None { a.run(act) } else { a.forward(p) }
+            if act == Act.PasteImage { a.paste_key(p) } else if act != Act.None { a.run(act) } else { a.forward(p) }
         }
         .Prefix => {
             a.mode = a.rest()
@@ -106,8 +106,13 @@ fn App.paste(mut a: App, text: [u8]) needs { Gh } {
     }
     if a.mode != Mode.Terminal && a.mode != Mode.Prefix { return }
     a.unpick()
-    a.paste_into(if a.has_popup() { a.popup.term.clone() } else { a.focused() }, text)
+    let address = a.typed_to()
+    // Terminals paste nothing when the clipboard holds an image.
+    if text.len() == 0 && a.pane_at(address) is .Some(i) && a.panes[i].vt.is_open() { a.paste_image(address, a.panes[i].vt.paste(text)) } else { a.paste_into(address, text) }
 }
+
+/// The terminal that gets keys and pastes: that of the popup, or else of the focused pane.
+fn App.typed_to(a: App) -> str { if a.has_popup() { a.popup.term.clone() } else { a.focused() } }
 
 /// Pastes text into a terminal as its program wants it.
 fn App.paste_into(mut a: App, address: str, text: [u8]) needs { Gh } {
