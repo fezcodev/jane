@@ -23,6 +23,8 @@ What keeps it fast, and should stay that way:
 
 `./dev bench` measures this.
 
+Blood switches the modes of the host terminal, such as the cursor's shape, with a limit of 25 ms for each, and gives the terminal up after that. So jane first waits until the terminal takes something (`wait_for_room`). Otherwise one that stands still for a moment would end jane.
+
 ## State
 
 `App` (`app.blood`) holds everything; the comments in it name the file each part belongs to. Two flags say what is due: `dirty` for a new frame, `stale` for working out again where everything goes (`App.relayout`).

@@ -120,6 +120,24 @@ class Screen:
             except OSError:
                 self.ended = True
 
+    def fill(self):
+        """Prints dots until the terminal's buffer is full. It stays full until the next `pump`, as when a terminal
+        stands still for a moment."""
+        libc = C.CDLL(None)
+        libc.ptsname.restype = C.c_char_p
+        tty = os.open(libc.ptsname(self.fd), os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
+        was = termios.tcgetattr(tty)
+        # Linux keeps some room back from a terminal that is not in raw mode.
+        termios.tcsetattr(tty, termios.TCSANOW, [was[0], was[1] & ~termios.OPOST, *was[2:]])
+        for size in (100, 1) * 20:
+            try:
+                while True:
+                    os.write(tty, b"." * size)
+            except BlockingIOError:
+                time.sleep(0.002)
+        termios.tcsetattr(tty, termios.TCSANOW, was)
+        os.close(tty)
+
     def mouse(self, button, x, y, up=False):
         if self.pixels:
             x, y = x * CELL_W + CELL_W // 2, y * CELL_H + CELL_H // 2

@@ -1,5 +1,5 @@
 """`jane --remote`: how it starts, what it says when it cannot, and the compression of the line."""
-import os, re
+import os, re, time
 from bed import Failed, same
 
 SHELL = r"[$#%]$"
@@ -94,6 +94,16 @@ def test_a_wrong_password_ends_jane_with_the_reason(t):
     t.until("jane ends", lambda: t.app.ended)
     t.see("jane: cannot log in to box: me@box: Permission denied")
     same(t.app.close(), 1)
+
+
+def test_a_terminal_that_stands_still_after_the_password(t):
+    open(t.root + "/locked", "w").close()
+    t.remote(ASKS)
+    t.see("me@box's password:$")
+    t.app.fill()
+    t.send("secret\r")
+    time.sleep(1)
+    works(t)
 
 
 def packs(t):

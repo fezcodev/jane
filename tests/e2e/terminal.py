@@ -1,5 +1,5 @@
 """What happens inside one pane: typing, full-screen programs, the scrollback, copying, pasting."""
-import shutil
+import shutil, time
 from bed import same
 
 
@@ -82,6 +82,16 @@ def test_a_flood_ends_with_the_right_screen(t):
     t.ready()
     t.send("seq -f %.0f 1 3000000; echo DO''NE\r")
     t.see(r"^.{26}3000000 *[▐▕]?\n.{26}DONE", 60)
+
+
+def test_a_terminal_that_stands_still_while_the_cursor_changes(t):
+    t.ready()
+    t.send("sleep 0.5; printf '\\033[6 q'\r")
+    t.wait(0.2)
+    t.app.fill()
+    time.sleep(1)
+    t.send("echo sum-$((40+2))\r")
+    t.see("sum-42")
 
 
 def test_copy_mode(t):
