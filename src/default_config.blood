@@ -47,10 +47,11 @@ const DEFAULT_CONFIG: str = r##"# The config of jane
 # text = "#cdd6f4"
 
 [terminal]
-# The shell for new panes. Empty means the shell that hc starts on the machine.
+# The shell for new panes, on every machine. A name such as "fish" is looked up
+# on each of them. Empty means the shell that hc starts on the machine.
 # default_shell = ""
 
-# How the shell starts: "auto", "login", or "non_login".
+# How the shell in default_shell starts: "auto", "login", or "non_login".
 # shell_mode = "auto"
 
 # The folder for new panes, tabs and spaces:

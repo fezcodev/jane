@@ -105,6 +105,18 @@ def test_jane_can_draw_the_cursor_itself(t):
     t.send("\x1b[D")
     t.until("it is on a letter", lambda: marked() == [(x + 8, y)])
     t.see("ready> ab$")
+    # On text that is swapped already, it is the one cell that is not. Another pane that prints changes nothing of it.
+    t.act("v")
+    t.see(r"[$#%] +│$")
+    t.send("i=0; while sleep .1; do i=$((i+1)); echo tick $i; done\r")
+    t.see("tick 2")
+    t.act("h")
+    t.send("\x05\x15clear; printf '\\033[7mabcdef\\033[0m\\033[3D'; cat\r")
+    t.see("│abcdef")
+    x, y = t.find("(?<=│)abcdef")
+    for _ in range(6):
+        t.until("a gap in the swapped text", lambda: marked() == [(x + n, y) for n in (0, 1, 2, 4, 5)])
+        t.wait(0.13)
 
 
 def test_the_screen_is_sent_again_when_the_window_gets_the_focus(t):

@@ -23,16 +23,14 @@ fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs 
     if a.overlays.len() > 0 { a.draw_overlays(mut g, mut l) } else if a.switching() { HostCursor {} } else { a.cursor }
 }
 
-/// Draws the cursor as a cell with its colors swapped, in place of that of the host.
-fn draw_cursor(mut g: terminal.Grid, x: u64, y: u64) {
+/// Swaps the colors of a cell, which is the cursor that jane draws in place of that of the host. The same again takes it away.
+fn swap_cell(mut g: terminal.Grid, x: u64, y: u64) {
     if x >= g.cols || y >= g.rows { return }
     let i = y * g.cols + x
-    let s = terminal.cell_style(g, x, y)
     let mark = terminal.pack_cell_a(0, terminal.ATTR_REVERSE, 0)
-    if terminal.attr_has(s.attr, terminal.ATTR_REVERSE) { return }
-    g.next_a.set(i, g.next_a.get(i) | mark)
+    g.next_a.set(i, g.next_a.get(i) ^ mark)
     // The second half of a wide character looks like the first.
-    if x + 1 < g.cols && terminal.cell_width(g, x + 1, y) == 0 { g.next_a.set(i + 1, g.next_a.get(i + 1) | mark) }
+    if x + 1 < g.cols && terminal.cell_width(g, x + 1, y) == 0 { g.next_a.set(i + 1, g.next_a.get(i + 1) ^ mark) }
     terminal.mark_row_damaged(mut g, y)
 }
 
