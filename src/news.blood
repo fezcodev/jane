@@ -4,7 +4,7 @@
 /// Then it goes where the config wants it: into a card, to the host terminal or to the system.
 namespace jane
 
-const AGAIN_NS: u64 = 50_000_000
+const NEWS_AGAIN_NS: u64 = 50_000_000
 /// hc may say that an agent is idle a moment before it counts the turn.
 const GRACE_NS: u64 = 1_000_000_000
 /// A new terminal gets its pane only after a while. News of it waits for that, but not forever.
@@ -43,7 +43,7 @@ fn App.agent_changed(mut a: App, address: str, before: Mood) {
     let attention = after == Mood.Blocked
     if !attention && !(before is .Working | .Blocked && after is .Idle | .Done) { return }
     if a.config.toasts.delivery == Delivery.Off && !a.config.sounds.enabled { return }
-    a.drop_cards(a.slot.doc.pane_of(address))
+    a.drop_cards(a.doc.pane_of(address))
     a.telling.news.retain { n => n.address != address || n.kind is .Words { .. } }
     let at = now()
     let delay = a.config.toasts.delay * 1_000_000_000
@@ -83,7 +83,7 @@ fn App.tell_news(mut a: App, mut w: Wire) needs { std.os.Libc } {
             continue
         }
         let .Some(k) = a.term_at(n.address) else { continue }
-        if a.slot.doc.pane_of(n.address) == "" {
+        if a.doc.pane_of(n.address) == "" {
             if a.terms[k].is_live() && a.terms[k].space != "" && at < n.since + a.config.toasts.delay * 1_000_000_000 + PANE_NS { a.telling.news.push(News { due: at + PANE_AGAIN_NS, ..n.clone() }) }
             continue
         }
@@ -92,7 +92,7 @@ fn App.tell_news(mut a: App, mut w: Wire) needs { std.os.Libc } {
             .Attention { check } => { if !check || mood == Mood.Blocked { a.tell_agent(mut w, n.address, true) } }
             .Finished => {
                 if mood == Mood.Done { a.tell_agent(mut w, n.address, false) }
-                else if mood != Mood.Blocked && at < n.since + GRACE_NS { a.telling.news.push(News { due: at + AGAIN_NS, ..n.clone() }) }
+                else if mood != Mood.Blocked && at < n.since + GRACE_NS { a.telling.news.push(News { due: at + NEWS_AGAIN_NS, ..n.clone() }) }
             }
             .Words { title, body } => {
                 if a.terms[k].has_status { continue }
@@ -111,25 +111,25 @@ fn App.still_news(a: App, c: Card) -> bool {
     if c.pane == "" { return true }
     if a.in_view(c.pane) { return false }
     if c.mood == Mood.None { return true }
-    a.terms.any({ t => t.mood() == c.mood && a.slot.doc.pane_of(t.address) == c.pane })
+    a.terms.any({ t => t.mood() == c.mood && a.doc.pane_of(t.address) == c.pane })
 }
 
 priv fn App.tell_agent(mut a: App, mut w: Wire, address: str, attention: bool) needs { std.os.Libc } {
-    let pane = a.slot.doc.pane_of(address)
-    let .Some(at) = a.slot.doc.place(pane) else { return }
+    let pane = a.doc.pane_of(address)
+    let .Some(at) = a.doc.place(pane) else { return }
     let .Some(k) = a.term_at(address) else { return }
     let agent = a.terms[k].agent()
     let quiet = a.host_focused && a.in_view(pane)
     if a.config.sounds.enabled && !a.telling.muted && !a.config.sounds.silent.contains(agent) && (attention || !quiet) { a.sound(mut w, attention) }
     let name = if agent == "" { "agent" } else { agent }
     let place = "${a.space_name(at.0)} · ${at.0 + 1}"
-    if a.slot.doc.spaces[at.0].tabs.len() > 1 { place.push(" · ${a.tab_name(at.0, at.1)}") }
+    if a.doc.spaces[at.0].tabs.len() > 1 { place.push(" · ${a.tab_name(at.0, at.1)}") }
     a.tell(mut w, address, Card { title: if attention { "$name needs attention" } else { "$name finished" }, body: place, dot: if attention { .Red } else { .Blue }, seconds: if attention { 8 } else { 5 }, mood: if attention { .Blocked } else { .Done } })
 }
 
 /// Gives it out, unless the user looks at it.
 priv fn App.tell(mut a: App, mut w: Wire, address: str, move c: Card) needs { std.os.Libc } {
-    let pane = a.slot.doc.pane_of(address)
+    let pane = a.doc.pane_of(address)
     let seen = a.in_view(pane)
     let quiet = seen && a.host_focused
     match a.config.toasts.delivery {

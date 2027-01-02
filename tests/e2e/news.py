@@ -2,6 +2,8 @@
 import json, os, re, socket, threading, time
 from bed import Failed, same
 
+# The sidebar says the state of an agent in a word.
+WORDS = '\n[ui.sidebar.agents]\nrows = [["state_icon", "workspace", "state_text"], ["agent"]]\n'
 QUICK = '[ui.toast]\ndelivery = "%s"\ndelay_seconds = 0\n'
 
 
@@ -29,7 +31,7 @@ def tabs(t):
 
 
 def with_agents(t, config, *names):
-    t.config(config)
+    t.config(config + WORDS)
     t.ready()
     agents = [Agent(t, n) for n in names]
     t.until("a tab for each agent", lambda: len(tabs(t)) == len(names) + 1)

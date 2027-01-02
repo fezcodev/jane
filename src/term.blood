@@ -24,11 +24,26 @@ struct Term {
     place: str = ""
     /// The last turn that somebody saw, plus one. 0 when hc has no such label.
     seen: u64 = 0
+    /// Who started it, as hc names that terminal, its own name, and the kind of thing it was started as.
+    parent: str = ""
+    name: str = ""
+    template: str = ""
+    /// What the agent says that it does.
+    doing: str = ""
+    tags: Vec<(str, str)> = []
+}
+
+/// The label of this name, or empty.
+fn Term.tag(t: Term, name: str) -> str {
+    if t.tags.find_index({ x => x.0 == name }) is .Some(i) { t.tags[i].1.clone() } else { "" }
 }
 
 fn Term.labels(mut t: Term, v: std.json.Value) {
-    t.space = text_of(v, "herdr.space")
-    t.tab = text_of(v, "herdr.tab")
+    t.tags.clear()
+    if v is .Object { keys, .. } { for i in 0..keys.len() { t.tags.push((keys[i].clone(), text_of(v, keys[i]))) } }
+    let machine = machine_of(t.address)
+    t.space = qualified(machine, text_of(v, "herdr.space"))
+    t.tab = qualified(machine, text_of(v, "herdr.tab"))
     t.place = text_of(v, "where")
     let seen = text_of(v, "herdr.seen")
     t.seen = if seen == "" { 0 } else { (seen.trim().parse_u64() ?? 0) + 1 }
@@ -46,12 +61,15 @@ fn Term.set_status(mut t: Term, v: std.json.Value) {
         if x.as_str_view() is .Some(word) {
             t.status = word.to_owned()
             t.app = ""
+            t.doing = ""
         } else {
             t.status = text_of(x, "state")
             t.app = text_of(x, "app")
+            t.doing = text_of(x, "title")
         }
     } else {
         t.has_status = false
+        t.doing = ""
     }
     if v.get_view("status_ms") is .Some(_) { t.status_ms = num_of(v, "status_ms") }
 }
@@ -60,6 +78,7 @@ fn Term.read(v: std.json.Value) -> Term {
     let t = Term {
         address: text_of(v, "address"), state: text_of(v, "state"), reason: text_of(v, "reason"), cwd: text_of(v, "cwd")
         title: text_of(v, "title"), turn: num_of(v, "turn"), keep: flag_of(v, "keep"), created_ms: num_of(v, "created_ms")
+        parent: text_of(v, "parent"), name: text_of(v, "name"), template: text_of(v, "template")
         cols: std.num.min<u64>(num_of(v, "cols"), 65535).to_u16(), rows: std.num.min<u64>(num_of(v, "rows"), 65535).to_u16()
     }
     if v.get_view("argv") is .Some(argv) && argv.at_view(0) is .Some(first) && first.as_str_view() is .Some(s) { t.program = s.to_owned() }

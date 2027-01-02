@@ -1,5 +1,10 @@
 namespace jane
 
+priv fn config_of(text: str) -> Config { Config.read(std.bytes.of_str(text)) }
+
+/// The problems of a text, without the word in front of each.
+priv fn told_config(text: str) -> Vec<str> { config_of(text).problems.map({ p => if p.starts_with("config: ") { p[8..p.len()].clone() } else { p.clone() } }) }
+
 priv fn press(code: u32, mods: u8) -> Press { Press { code, mods, kind: terminal.KEY_PRESS, key: 0 } }
 priv fn shifted(code: u32, key: u32) -> Press { Press { code, mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS, key } }
 
@@ -17,12 +22,14 @@ test "the defaults" {
     assert c.act(press(terminal.KEY_TAB, terminal.MOD_SHIFT), true) == Act.CyclePrevious
     assert c.act(press('3', 0), true) == Act.TabNumber { n: 2 }
     assert c.act(press('y', 0), true) == Act.None
-    assert c.keys_of(.SplitDown) == "minus"
+    assert c.keys_of(.SplitDown) == "-"
+    assert c.whole_keys_of(.SplitDown) == "prefix+-"
     assert c.keys_of(.TabNumber { n: 0 }) == "1..9"
 }
 
 test "every action has its own name and its default key" {
     let c = Config.standard()
+    assert c.problems.len() == 0
     let names: Vec<str> = []
     for k in all_known() {
         assert !names.contains(k.name)
@@ -54,39 +61,90 @@ sidebar_width = 30
     assert c.keys_of(.NewTab) == "t / ctrl+alt+t"
     assert c.theme.accent == terminal.rgb(255, 128, 0)
     assert c.theme.red == terminal.ansi(9)
-    assert c.sidebar == 30
+    assert c.chrome.sidebar_width == 30
 }
 
-test "what makes no sense is told, and the rest still counts" {
-    let c = Config.read(std.bytes.of_str("
-[keys]
-new_tab = \"t\"
-fly = \"prefix+f\"
-zoom = \"prefix+nonsense\"
-detach = \"prefix+d\"
-[theme]
-name = \"pink\"
-custom = { accent = \"#12\" }
-"))
-    assert c.problems.len() == 5
-    assert c.act(press('d', 0), true) == Act.Detach
-    assert Config.read(std.bytes.of_str("[keys")).problems.len() == 1
+test "one value of the wrong kind, and nothing of the file counts" {
+    for text in [
+        "[ui", "[ui]\nmouse_scroll_lines = 0", "[ui]\nright_click_passthrough_modifier = \"shift\"", "[ui]\nconfirm_close = 1", "[keys]\nprefix = 5", "[keys]\nhelp = [\"prefix+h\", 1]"
+        "[[keys.command]]\ncommand = \"x\"\nwidth = \"80\"", "[[keys.command]]\ncommand = \"x\"\nwidth = \"0%\"", "[[keys.command]]\ncommand = \"x\"\ntype = \"script\"", "[keys.command]\ncommand = \"x\""
+        "[terminal]\nshell_mode = \"sometimes\"", "onboarding = \"yes\"", "ui = 3", "[theme]\nname = 5", "[theme.custom]\naccent = 5", "[experimental]\ncjk_ime_agents = \"pi\"", "[server]\nheadless_cols = -1"
+    ] {
+        let c = config_of("theme.name = \"nord\"\n$text")
+        assert c.problems.len() == 1
+        assert c.problems[0].ends_with("; jane uses its defaults")
+        assert c.theme == Config.standard().theme
+    }
+    assert told_config("[ui]\nconfirm_close = 1")[0] == "ui.confirm_close must be true or false; jane uses its defaults"
+    assert told_config("[terminal]\nshell_mode = \"x\"")[0] == "terminal.shell_mode must be \"auto\", \"login\" or \"non_login\"; jane uses its defaults"
 }
 
-test "a range of digits that would never reach a program again is refused" {
-    let c = Config.read(std.bytes.of_str("[keys]\nswitch_tab = \"1..9\""))
-    assert c.problems.len() == 1
-    assert c.act(press('1', 0), false) == Act.None
-    let alt = Config.read(std.bytes.of_str("[keys]\nswitch_tab = \"alt+1..9\""))
-    assert alt.problems.len() == 0
-    assert alt.act(press('2', terminal.MOD_ALT), false) == Act.TabNumber { n: 1 }
+test "what jane does not know is told, and the rest counts" {
+    let c = told_config("mystery = 1\n[toast]\nenabled = true\n[[plugins]]\nname = \"x\"\n[ui]\nwidth = 3\nconfirm_close = false\n[keys]\n\"odd key\" = \"prefix+z\"\n[[keys.command]]\ncommand = \"ls\"\nkey = \"prefix+alt+l\"\nbogus = true\n")
+    assert c == [
+        "jane does not know keys.command.0.bogus", "jane does not know keys.\"odd key\"", "jane does not know ui.width"
+        "jane does not know mystery", "jane does not know [toast]; did you mean [ui.toast]?", "jane does not know [plugins]"
+    ]
+    assert !config_of("[ui]\nwidth = 3\nconfirm_close = false").ui.confirm_close
 }
 
-test "a binding on the prefix key is told, also when the prefix comes later in the file" {
-    let c = Config.read(std.bytes.of_str("[keys]\nzoom = \"ctrl+a\"\nlast_pane = \"prefix+ctrl+a\"\nhelp = \"ctrl+b\"\nprefix = \"ctrl+a\""))
-    assert c.problems.len() == 2
-    assert c.keys_of(.Zoom) == ""
-    assert c.act(press('b', terminal.MOD_CTRL), false) == Act.Help
+test "the sections that belong to hc, and those that jane has not built, are no mistake" {
+    assert told_config("onboarding = true\n[session]\nresume_agents_on_restore = false\nstartup_per_agent_delay_ms = 0\n[server]\nheadless_cols = 0\nheadless_rows = 0\n[update]\nchannel = \"preview\"\n[remote]\nmanage_ssh_config = false\n[experimental]\npane_history = true\n[ui]\npane_gaps = false\n[ui.sidebar.agents]\nrow_gap = 1\n").len() == 0
+}
+
+test "every setting has the default that Herdr gives it" {
+    let c = Config.standard()
+    assert c.terminal.default_shell == "" && c.terminal.shell_mode == ShellMode.Auto && c.terminal.new_cwd is .Follow && c.images
+    assert c.ui.mouse_capture && c.ui.copy_on_select && c.ui.redraw_on_focus_gained && c.ui.confirm_close && c.ui.prompt_new_tab_name && !c.ui.prompt_new_workspace_name
+    assert c.ui.host_cursor == HostCursorMode.Auto && c.ui.mouse_scroll_lines == 3 && c.ui.right_click_passthrough_modifier == 0
+    assert c.worktrees.directory == "~/.herdr/worktrees" && c.advanced.scrollback_limit_bytes == 10_000_000 && c.update.version_check
+    assert !c.experimental.allow_nested && !c.experimental.reveal_hidden_cursor_for_cjk_ime && c.experimental.cjk_ime_cursor_shape is .Block
+    // An empty file says the same as none.
+    assert config_of("").problems.len() == 0 && config_of("").theme == c.theme
+}
+
+test "settings are read" {
+    let c = config_of("
+[terminal]
+default_shell = \"fish\"
+shell_mode = \"non_login\"
+new_cwd = \"~/code\"
+[ui]
+mouse_scroll_lines = 5
+right_click_passthrough_modifier = \"Ctrl + alt\"
+host_cursor = \"drawn\"
+[advanced]
+scrollback_lines = 5
+[experimental]
+kitty_graphics = false
+cjk_ime_agents = [\"pi\"]
+cjk_ime_cursor_shape = \"bar\"
+")
+    assert c.problems.len() == 0
+    assert c.terminal.default_shell == "fish" && c.terminal.shell_mode == ShellMode.NonLogin && c.terminal.new_cwd is .Path { path: "~/code" }
+    assert c.ui.mouse_scroll_lines == 5 && c.ui.right_click_passthrough_modifier == terminal.MOD_CTRL | terminal.MOD_ALT && c.ui.host_cursor == HostCursorMode.Drawn
+    assert c.advanced.scrollback_limit_bytes == 5 && !c.images
+    assert c.experimental.cjk_ime_agents == ["pi"] && c.experimental.cjk_ime_cursor_shape is .BarBlink
+}
+
+test "a mark at the start of the file does no harm" {
+    let text: Vec<u8> = [0xef, 0xbb, 0xbf]
+    text.append_cloned(std.bytes.of_str("[ui]\nsidebar_width = 30"))
+    let c = Config.read(text)
+    assert c.problems.len() == 0 && c.chrome.sidebar_width == 30
+}
+
+test "a reload keeps a section that is wrong, and a prefix that works" {
+    let old = config_of("[theme]\nname = \"nord\"\n[ui]\nsidebar_width = 30\n[terminal]\ndefault_shell = \"zsh\"\n[keys]\nprefix = \"ctrl+a\"")
+    let (next, whole) = old.read_over(std.bytes.of_str("[theme]\nname = \"dracula\"\n[ui]\nsidebar_width = 22\nconfirm_close = 1\n[terminal]\ndefault_shell = \"fish\""), true)
+    assert !whole && next.problems.len() == 1
+    assert next.themes.name == "dracula" && next.chrome.sidebar_width == 30 && next.terminal.default_shell == "fish"
+    // A section that is gone has its defaults again.
+    assert next.is_prefix(press('b', terminal.MOD_CTRL))
+    let (same, _) = old.read_over(std.bytes.of_str("[theme"), true)
+    assert same.theme == old.theme && same.problems.len() == 1
+    let (kept, _) = old.read_over(std.bytes.of_str("[keys]\nprefix = \"ctrl+nope\"\nnew_tab = \"prefix+y\""), true)
+    assert kept.is_prefix(press('a', terminal.MOD_CTRL)) && kept.act(press('y', 0), true) == Act.None
 }
 
 test "a character that needs shift on another keyboard is still that character" {

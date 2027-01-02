@@ -3,14 +3,30 @@ namespace jane
 
 enum Drag {
     None
-    Seam { node: str, index: u64, column: bool, start: u16, len: u16, first: f64, second: f64 }
+    Seam { node: str, index: u64, column: bool, start: u16, grab: i64, len: u16, first: f64, second: f64 }
     Select { address: str, x: u16, y: u64 }
     Program { address: str }
     Word { address: str }
+    /// A workspace or a tab: a click, or a move when it is let go elsewhere.
+    Press { what: Click, x: u16, y: u16, to_x: u16, to_y: u16 }
+    /// The edge of the sidebar, the line between its two lists, and a scrollbar there.
+    Edge
+    Divide
+    Bar { agents: bool, grab: u16 }
 }
 
 /// Something on the screen that a click does.
-enum Click { Tab { id: str }, Space { id: str }, Pane { id: str }, NewTab, NewSpace, Help, Sidebar, Close, Notice, UpdateHc }
+enum Click {
+    Tab { id: str }, Space { id: str }, Pane { id: str }, NewTab, NewSpace, Sidebar, Close, Menu, Logo, Sort, Do { act: Act }
+    /// `child` is a terminal without a pane that the agent started, or empty.
+    Agent { pane: str, child: str }
+    Machine { name: str }, FoldMachine { name: str }, Why { machine: str }, Fold { group: str }
+    Edge, Divide, SpacesBar, AgentsBar, TabsBack, TabsOn
+    /// Opens and closes the list of the narrow layout.
+    Switch
+    /// Tells of an update, and lets hc update itself.
+    Notice, UpdateHc
+}
 
 struct Hit { area: Box4, click: Click }
 
@@ -23,6 +39,12 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
     }
     if kind == terminal.MOUSE_DRAG || kind == terminal.MOUSE_RELEASE {
         a.dragged(kind, button, mods, x, y)
+        return
+    }
+    if kind == terminal.MOUSE_MOVE { a.hover_around(x, y) }
+    if (kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN) && a.wheel_around(kind == terminal.MOUSE_SCROLL_UP, x, y) { return }
+    if a.switching() {
+        if kind == terminal.MOUSE_PRESS && button == 0 { let _ = a.press_around(x, y) }
         return
     }
     // Without a line the panes may be covered.
@@ -47,6 +69,7 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
         let id = a.tiles.tiles[t].id.clone()
         let address = a.tiles.tiles[t].term.clone()
         if id != a.pane() { a.show_pane(id) }
+        if a.mode == Mode.Navigate { a.leave_navigate() }
         if a.to_program(t, kind, button, mods, x, y) {
             a.drag = .Program { address }
             return
@@ -74,12 +97,10 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
     }
     if a.tiles.seams.find_index({ s => s.hit.has(x, y) }) is .Some(s) {
         let m = a.tiles.seams[s]
-        a.drag = .Seam { node: m.node.clone(), index: m.index, column: m.column, start: m.start, len: m.len, first: m.first, second: m.second }
+        a.drag = .Seam { node: m.node.clone(), index: m.index, column: m.column, start: m.start, grab: m.pos.to_i64() - (if m.column { y } else { x }).to_i64(), len: m.len, first: m.first, second: m.second }
         return
     }
-    let .Some(h) = a.hits.find_index({ h => h.area.has(x, y) }) else { return }
-    a.dirty = true
-    a.click(a.hits[h].click.clone())
+    if button == 0 { let _ = a.press_around(x, y) }
 }
 
 fn App.click(mut a: App, move what: Click) needs { Gh, std.sys.Random } {
@@ -88,8 +109,38 @@ fn App.click(mut a: App, move what: Click) needs { Gh, std.sys.Random } {
         .Space { id } => a.show_space(id)
         .Pane { id } => a.show_pane(id)
         .NewTab => a.new_tab()
-        .NewSpace => a.new_space(a.new_folder(), [])
-        .Help => a.run(.Help)
+        .NewSpace => a.new_space()
+        .Menu => a.open_menu()
+        .Do { act } => a.run(act)
+        .Logo => a.play(.Shine { step: 0 })
+        .Sort => {
+            a.side.sort = .Some(if a.sort() == Sort.Priority { .Spaces } else { .Priority })
+            a.side.agents.start = 0
+            a.save_side()
+            a.rows_old()
+        }
+        .Agent { pane, child } => {
+            if child != "" { a.peek(child) } else { a.show_pane(pane) }
+        }
+        .Machine { name } => a.click_machine(name)
+        .FoldMachine { name } => a.fold_machine(name)
+        .Why { machine } => { if a.model.machines.any({ m => m.name == machine && m.ails() }) { a.explain(machine) } else { a.click_machine(machine) } }
+        .Fold { group } => a.fold(group)
+        .TabsBack => {
+            a.side.tabs_from = if a.side.tabs_from > 0 { a.side.tabs_from - 1 } else { 0 }
+            a.pictures_old()
+        }
+        .TabsOn => {
+            a.side.tabs_from = std.num.min<u64>(a.side.tabs_from + 1, a.side.tabs_most)
+            a.pictures_old()
+        }
+        .Switch => {
+            a.side.switcher.start = 0
+            a.navigate()
+            a.side.reveal = false
+        }
+        // A press starts something, and nothing else does.
+        .Edge | .Divide | .SpacesBar | .AgentsBar => ()
         .Close => ()
         .Notice => a.open_notice()
         .UpdateHc => {
@@ -131,19 +182,20 @@ fn App.wheel(mut a: App, t: u64, kind: u8, mods: u8, x: u16, y: u16) needs { Gh 
     a.dirty = true
 }
 
-fn App.dragged(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs { Gh } {
+fn App.dragged(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {
     let done = kind == terminal.MOUSE_RELEASE
     match a.drag.clone() {
         .None => ()
         // The word stays marked until the next press.
         .Word { .. } => ()
+        .Press { .. } | .Edge | .Divide | .Bar { .. } => a.drag_around(x, y, done)
         .Program { address } => {
             if a.tiles.tiles.find_index({ t => t.term == address }) is .Some(t) { let _ = a.to_program(t, kind, button, mods, x, y) }
         }
-        .Seam { node, index, column, start, len, first, second } => {
+        .Seam { node, index, column, start, grab, len, first, second } => {
             if !done {
                 let at = if column { y } else { x }
-                a.set_seam(node, index, at.to_i64() - start.to_i64() + 1, len, first + second)
+                a.set_seam(node, index, at.to_i64() + grab - start.to_i64(), len, first + second)
             }
         }
         .Select { address, x: ax, y: ay } => {
@@ -164,5 +216,9 @@ fn App.dragged(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs
             }
         }
     }
-    if done { a.drag = .None }
+    if done {
+        // The line where something would go leaves with it.
+        if a.drag is .Press { .. } { a.pictures_old() }
+        a.drag = .None
+    }
 }

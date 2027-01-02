@@ -1,0 +1,109 @@
+/// Terminals that an agent started and that have no pane: they hang under the pane that they came from.
+namespace jane
+
+/// A popup terminal carries this label. It belongs to its window, so no list shows it.
+const POPUP_LABEL: str = "jane.popup"
+
+/// A chain of parents longer than this is not followed.
+const DEEPEST: u64 = 32
+
+/// Whether the terminal can be somebody's child in a list.
+priv fn Term.is_helper(t: Term) -> bool { t.parent != "" && t.is_live() && t.tag(POPUP_LABEL) == "" }
+
+/// The parent's address as this hc names it: hc can put the name of its own core in front.
+fn App.parent_of(a: App, t: Term) -> str {
+    let at = t.parent.find("/") catch { NotFound => return t.parent.clone() }
+    let core = t.parent[0..at].clone()
+    if core == a.core || core == a.core_id { t.parent[at + 1..t.parent.len()].clone() } else { t.parent.clone() }
+}
+
+/// An error blocks it. Done is idle, because the parent's done is the news.
+priv fn Term.kid_mood(t: Term) -> Mood {
+    if !t.has_status { return .Unknown }
+    match t.status { "working" => .Working, "blocked" | "error" => .Blocked, _ => .Idle }
+}
+
+fn Term.kid_name(t: Term) -> str {
+    if t.name != "" { return t.name.clone() }
+    if t.template != "" { return t.template.clone() }
+    let agent = t.agent()
+    if agent != "" { agent } else { base_name(t.address) }
+}
+
+/// Puts the children of every agent into the model, the oldest first, each with the lines of the tree before it.
+fn App.add_kids(a: App, mut m: Model, panes: Vec<(str, str)>) {
+    let below: Map<str, Vec<u64>> = Map.new()
+    for k in 0..a.terms.len() {
+        if !a.terms[k].is_helper() || panes.any({ p => p.1 == a.terms[k].address }) { continue }
+        let parent = a.parent_of(a.terms[k])
+        let list = below.remove(parent) ?? []
+        list.push(k)
+        below.insert(parent, move list)
+    }
+    if below.len() == 0 { return }
+    for i in 0..m.agents.len() {
+        let root = m.agents[i].term.clone()
+        let first = m.kids.len()
+        let seen: Vec<str> = [root.clone()]
+        a.walk(mut m.kids, below, root, root, "", mut seen, 0)
+        m.agents[i].first_kid = first
+        m.agents[i].kid_count = m.kids.len() - first
+        for k in first..m.kids.len() { if m.kids[k].mood.rank() > m.agents[i].kids.rank() { m.agents[i].kids = m.kids[k].mood } }
+    }
+}
+
+priv fn App.walk(a: App, mut out: Vec<KidRow>, below: Map<str, Vec<u64>>, root: str, parent: str, lead: str, mut seen: Vec<str>, depth: u64) {
+    if depth >= DEEPEST { return }
+    let list = below.get_cloned(parent) ?? []
+    list.sort_by { (x: u64, y: u64) -> Ordering => if a.terms[x].created_ms != a.terms[y].created_ms { a.terms[x].created_ms.cmp(a.terms[y].created_ms) } else { a.terms[x].address.cmp(a.terms[y].address) } }
+    for n in 0..list.len() {
+        let t = a.terms[list[n]]
+        if seen.contains(t.address) { continue }
+        seen.push(t.address.clone())
+        let last = n + 1 == list.len()
+        out.push(KidRow {
+            address: t.address.clone(), root: root.clone(), lead: if last { "$lead└─ " } else { "$lead├─ " }, name: t.kid_name()
+            title: if t.doing != "" { t.doing.clone() } else { still(t.title) }, mood: t.kid_mood()
+        })
+        a.walk(mut out, below, root, t.address, if last { "$lead   " } else { "$lead│  " }, mut seen, depth + 1)
+    }
+}
+
+/// The live terminals below these that no pane shows, the nearest first. They end with them.
+fn App.helpers_of(a: App, roots: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    if !a.terms.any({ t => t.is_helper() }) { return out }
+    let panes = a.doc.panes()
+    let queue = roots.clone()
+    let next: u64 = 0
+    while next < queue.len() {
+        for t in a.terms {
+            if !t.is_helper() || a.parent_of(t) != queue[next] || queue.contains(t.address) || panes.any({ p => p.1 == t.address }) { continue }
+            out.push(t.address.clone())
+            queue.push(t.address.clone())
+        }
+        next += 1
+    }
+    out
+}
+
+/// Puts a terminal's id on the clipboard, as its own machine names it.
+fn App.copy_id(mut a: App, address: str) {
+    let id = base_name(address)
+    if id != "" { a.copied(id) }
+}
+
+/// Ends an agent: its pane closes, or the child `child` ends with everything below it.
+fn App.close_agent(mut a: App, pane: str, child: str) needs { Gh, std.sys.Random } {
+    if child != "" {
+        let .Some(i) = a.term_at(child) else { return }
+        if !a.terms[i].is_live() || a.doc.pane_of(child) != "" { return }
+        for x in a.helpers_of([child.clone()]) { a.kill(x) }
+        a.kill(child)
+        return
+    }
+    a.close(.ClosePane { pane: pane.clone() })
+}
+
+/// Looks into a terminal without a pane.
+fn App.peek(mut a: App, address: str) { a.fail_with("$address has no pane, and jane cannot show it yet") }

@@ -12,13 +12,17 @@ const KIND_AUTOMATIC: u8 = 6
 /// What a request was for, so that its answer finds its way.
 enum Ask {
     Events
-    DocGet
-    DocSet
+    DocGet { machine: str, turn: u64 }
+    DocSet { machine: str, turn: u64 }
+    Machines
+    Git { machine: str, folders: Vec<str>, slow: bool }
     Attach { address: str, serial: u64 }
     Run { launch: Launch }
     Check { address: str }
     Status
     Kill { address: str }
+    /// A command of the tab bar.
+    Entry { entry: u64, line: str, on: str }
     Probe
     Upload { step: Sent }
     /// A program that hc runs.
@@ -59,12 +63,17 @@ fn App.lost(mut a: App) needs { Gh } {
     a.asks.clear()
     a.uploads_lost()
     a.early.clear()
-    a.checking.clear()
+    a.checked.clear()
     a.seen.clear()
+    a.killing.clear()
     a.event_text.clear()
-    a.slot.reading = false
-    a.slot.sent = 0
-    a.slot.stale = true
+    a.machines.asked = false
+    a.launching.clear()
+    a.forget_status()
+    a.rows_old()
+    for c in mut a.checkouts { c.asked = false }
+    for m in mut a.machines.list { m.slot.lost() }
+    a.unsettle()
     for p in mut a.panes { p.go_offline() }
     a.dirty = true
 }
@@ -91,6 +100,7 @@ fn App.greeted(mut a: App, line: [u8]) -> str {
     }
     a.online = true
     a.ask("events.subscribe", "{}", .Events)
+    a.ask_machines()
     a.dirty = true
     ""
 }
@@ -189,9 +199,13 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
     let r = if v.get_view("result") is .Some(x) { x.to_owned() } else { std.json.Value.Null }
     match what {
         .Quiet => ()
+        .Kill { address } => {
+            a.ending.retain { e => e != address }
+            // One that was not ended shows again, in a pane of its own.
+            if why != "" && kind != "not_found" { a.killing.retain { k => k != address } }
+        }
         .Status => a.got_status(r)
         .Ran { what } => a.ran(what, r)
-        .Kill { address } => a.ending.retain { e => e != address }
         .Probe => { a.pulse.probing = false }
         .Upload { step } => a.uploaded(step, at, why, kind, text_of(r, "path"))
         .Events => {
@@ -200,45 +214,16 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
             a.snapshot(r)
             a.replay(a.events_channel)
         }
-        .DocGet => {
-            a.slot.reading = false
-            if why != "" { a.fail_with("cannot read the layout: $why"); return }
-            let version = num_of(r, "version")
-            if version != a.slot.version || !a.slot.ready {
-                a.slot.base = if r.get_view("value") is .Some(value) { value.encode() } else { "null" }
-                a.slot.version = version
-                a.slot.rebase()
-            }
-            let first = !a.slot.ready
-            a.slot.ready = true
-            a.slot.stale = a.slot.known > a.slot.version
-            a.laid_out()
-            if first && a.slot.doc.spaces.len() == 0 { a.new_space(a.start_folder(), []) }
-        }
-        .DocSet => {
-            if why == "" {
-                a.slot.took(num_of(r, "version"))
-            } else if kind == "conflict" {
-                a.slot.sent = 0
-                a.slot.stale = true
-            } else {
-                a.slot.queue.drop_front(std.num.min<u64>(a.slot.sent, a.slot.queue.len()))
-                a.slot.sent = 0
-                a.slot.stale = true
-                a.slot.rebase()
-                a.fail_with("cannot save the layout: $why")
-            }
-            a.laid_out()
-        }
+        .DocGet { machine, turn } => a.got_layout(machine, turn, why, kind, r)
+        .DocSet { machine, turn } => a.wrote_layout(machine, turn, why, kind, r)
+        .Git { machine, folders, slow } => a.got_git(machine, folders, slow, r)
+        .Machines => a.got_machines(why, r)
+        .Entry { entry, line, on } => a.got_entry(entry, line, on, why, r)
         .Attach { address, serial } => a.attached(address, serial, why, num_of(r, "channel").to_u32())
-        .Run { launch } => {
-            if why != "" { a.fail_with("cannot start a shell: $why"); return }
-            a.launched(launch, r)
-        }
+        .Run { launch } => a.launched(launch, why, r)
         .Check { address } => {
-            a.checking.retain { c => c != address }
             let reason = text_of(r, "reason")
-            if kind == "not_found" || reason == "exited" || reason == "killed" { a.edit(.Gone { term: address }) }
+            if kind == "not_found" || reason == "exited" || reason == "killed" { let _ = a.try_edit(.Gone { term: address }) }
         }
     }
 }

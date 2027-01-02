@@ -29,24 +29,23 @@ droid = \"on\"
     assert Config.read(std.bytes.of_str("[ui.toast]\nenabled = true\ndelivery = \"off\"\n")).toasts.delivery == Delivery.Off
 }
 
-test "what makes no sense keeps its default" {
+test "a mistake in what jane tells" {
+    for text in [
+        "[ui.toast]\ndelivery = \"loud\"", "[ui.toast]\ndelay_seconds = 3601", "[ui.toast]\nherdr = { position = \"top-center\" }"
+        "[ui.sound]\nenabled = \"yes\"", "[ui.sound.agents]\nclaude = \"sometimes\"", "[ui]\nsound = true"
+    ] { assert Config.read(std.bytes.of_str(text)).problems[0].ends_with("; jane uses its defaults") }
+    // These spoil nothing else.
     let c = Config.read(std.bytes.of_str("
 [ui]
 window_title = \"{x}\"
 [ui.toast]
-delivery = \"loud\"
-delay_seconds = 3601
-herdr = { position = \"top-center\" }
+delay_seconds = 5
 sideways = 1
 [ui.sound]
-enabled = \"yes\"
 path = \"a.wav\"
 [ui.sound.agents]
-claude = \"sometimes\"
 nobody = \"off\"
 "))
-    assert c.problems.len() == 9
-    assert c.toasts.delivery == Delivery.Off && c.toasts.delay == 1 && c.toasts.corner == Corner.BottomRight
-    assert c.sounds.enabled && c.sounds.path == "" && c.sounds.silent.len() == 1
-    assert c.window_title.parts.len() == 0
+    assert c.problems.len() == 4
+    assert c.toasts.delay == 5 && c.sounds.path == "" && c.sounds.silent.len() == 1 && c.window_title.parts.len() == 0
 }

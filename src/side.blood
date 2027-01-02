@@ -1,0 +1,83 @@
+/// What the user changed around the panes by mouse or key, which wins over the config, and where things there are.
+namespace jane
+
+struct SideState {
+    collapsed: Option<bool> = .None
+    /// 0 is the width of the config.
+    width: u16 = 0
+    /// How much of the sidebar's height the workspaces get.
+    split: f64 = 0.5
+    sort: Option<Sort> = .None
+    /// Groups of worktrees that show only their first workspace, by the names in `Model.groups`.
+    folded: Vec<str> = []
+    /// The same for machines, for as long as jane runs.
+    folded_machines: Vec<str> = []
+
+    /// The first row of each list, and where the lists were drawn last.
+    spaces: Listing = Listing {}
+    agents: Listing = Listing {}
+    /// The same in the narrow layout's switcher, which counts lines.
+    switcher: Listing = Listing {}
+    /// The chosen workspace, or the one that is shown, must be in view.
+    reveal: bool = true
+
+    /// The first tab, when they do not fit, and the last one that may be the first.
+    tabs_from: u64 = 0
+    tabs_most: u64 = 0
+    reveal_tab: bool = true
+
+    /// The machine whose state the mouse is on.
+    hover: str = ""
+    /// When its edge was clicked last. A second click soon after takes back the width of the config.
+    edge_ns: u64 = 0
+    /// Where a workspace can be dropped, and the line under the list.
+    slots: Vec<Slot4> = []
+    foot: u16 = 0
+}
+
+/// A list on the screen. The bar is empty when everything fits.
+@derive(Copy)
+struct Listing { start: u64 = 0, body: Box4 = Box4 {}, bar: Box4 = Box4 {}, m: Metrics = Metrics {} }
+
+/// A place between two rows: what is dropped there goes before this workspace, or to the end.
+struct Slot4 { before: str, y: u16 }
+
+fn App.collapsed(a: App) -> bool { a.side.collapsed ?? a.config.chrome.start_collapsed }
+
+fn App.sort(a: App) -> Sort { a.side.sort ?? a.config.chrome.sort }
+
+/// The columns of the sidebar. The narrow layout has none.
+fn App.sidebar_width(a: App) -> u16 {
+    if a.collapsed() { return if a.config.chrome.collapse_hides { 0 } else { COMPACT } }
+    a.config.chrome.fit_width(if a.side.width > 0 { a.side.width } else { a.config.chrome.sidebar_width })
+}
+
+/// Keeps `App.side` over a restart. Called after each change of what is above its first empty line.
+fn App.save_side(mut _a: App) {}
+
+/// Whether the switcher of the narrow layout fills the screen.
+fn App.switching(a: App) -> bool { a.regions.narrow && a.mode == Mode.Navigate && !a.covered() }
+
+/// Whether new work goes to another machine than the one on the screen: one without workspaces that was clicked on.
+fn App.has_chosen(a: App) -> bool { a.target_machine() != a.active_machine() }
+
+/// Whether the mouse does anything around the panes.
+fn App.takes_mouse(a: App) -> bool { a.config.ui.mouse_capture }
+
+/// Folds a group of worktrees, or shows all of it.
+fn App.fold(mut a: App, group: str) {
+    if a.side.folded.contains(group) { a.side.folded.retain { g => g != group } } else { a.side.folded.push(group.clone()) }
+    a.save_side()
+    a.rows_old()
+}
+
+fn App.fold_machine(mut a: App, name: str) {
+    if a.side.folded_machines.contains(name) { a.side.folded_machines.retain { n => n != name } } else { a.side.folded_machines.push(name.clone()) }
+    a.rows_old()
+}
+
+/// The rows of the menu of jane itself, which the narrow layout lists too.
+fn App.menu_rows(_a: App) -> Vec<(str, Act)> { [("keybinds", .Help), ("detach", .Detach)] }
+
+/// Opens that menu.
+fn App.open_menu(mut a: App) needs { Gh, std.sys.Random } { if a.update_ready() { a.open_notice() } else { a.run(.Help) } }

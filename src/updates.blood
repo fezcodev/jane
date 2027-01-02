@@ -82,6 +82,7 @@ priv fn App.set_updates(mut a: App, move jane: Option<Update>, move hc: Option<U
     if latest_of(hc) != latest_of(a.updates.hc) { a.updates.why = "" }
     a.updates.jane = move jane
     a.updates.hc = move hc
+    a.pictures_old()
     if !a.update_ready() { a.overlays.retain { o => !(o is .Notice { .. }) } }
     a.dirty = true
 }

@@ -25,8 +25,7 @@ fn App.walled(a: App) -> bool { a.overlays.any({ o => o is .Wall { .. } }) }
 /// Every terminal at once, live, each as large as fits. The border says how its agent is doing.
 fn App.draw_wall(mut a: App, mut g: terminal.Grid, mut l: Lanes, at: u64) -> HostCursor needs { Gh } {
     let look = a.config.theme
-    let s = a.regions.surface
-    let s2 = Box4 { x: s.x, y: a.regions.tabs.y, w: s.w, h: s.bottom() - a.regions.tabs.y }
+    let s2 = a.regions.main()
     fill(mut g, s2, terminal.Color.Default)
     a.window = s2
     let all = a.everything()

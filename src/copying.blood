@@ -25,7 +25,12 @@ fn App.copy_out(mut a: App) needs { Gh } {
     let .Some(i) = a.pane_at(a.picked.address) else { return }
     let text = a.panes[i].vt.selected_text()
     if text.len() == 0 { return }
-    a.host_out.push_str(terminal.clip_seq(text.into_str_lossy()))
+    a.copied(text.into_str_lossy())
+}
+
+/// Puts text on the clipboard of the host terminal, and says so.
+fn App.copied(mut a: App, text: str) {
+    a.host_out.push_str(terminal.clip_seq(text))
     if a.config.toasts.copied { a.note("copied to clipboard") }
 }
 

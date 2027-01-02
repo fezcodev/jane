@@ -16,26 +16,46 @@ fn Box4.area(b: Box4) -> ui.tokens.Area { ui.tokens.Area.new(b.x, b.y, b.w, b.h)
 
 fn less(a: u16, b: u16) -> u16 { if a > b { a - b } else { 0 } }
 
+/// `narrow` is the layout for small windows: a header in place of the sidebar and the tab bar.
 @derive(Copy)
-struct Regions { sidebar: Box4 = Box4 {}, tabs: Box4 = Box4 {}, surface: Box4 = Box4 {} }
+struct Regions { sidebar: Box4 = Box4 {}, tabs: Box4 = Box4 {}, header: Box4 = Box4 {}, surface: Box4 = Box4 {}, narrow: bool = false }
+
+/// The sides on which a pane has a line.
+@derive(Copy, Eq)
+struct Edges { left: bool = false, top: bool = false, right: bool = false, bottom: bool = false }
+
+const ALL_EDGES: Edges = Edges { left: true, top: true, right: true, bottom: true }
 
 /// One pane on the screen. `gutter` is the column for the scrollbar, in `inner` but not in `content`.
-struct Tile { id: str, term: str, title: str, rect: Box4, inner: Box4, content: Box4, gutter: bool }
+struct Tile { id: str, term: str, title: str, rect: Box4, inner: Box4, content: Box4, gutter: bool, edges: Edges }
 
-/// The line between two neighbours, which the mouse can drag.
-struct Seam { node: str, index: u64, column: bool, hit: Box4, start: u16, len: u16, first: f64, second: f64 }
+/// The line between two neighbours, which the mouse can drag at `hit`. The second one begins at `pos`, and `area` is
+/// what both share with the others in their row.
+struct Seam { node: str, index: u64, column: bool, pos: u16, area: Box4, hit: Box4, start: u16, len: u16, first: f64, second: f64 }
 
 struct Tiles { tiles: Vec<Tile> = [], seams: Vec<Seam> = [], zoomed: bool = false }
 
-fn regions(cols: u16, rows: u16, sidebar: u16) -> Regions {
-    let w = std.num.min<u16>(sidebar, less(cols, 1))
-    let main = less(cols, w)
-    if rows < 2 { return Regions { sidebar: Box4 { x: 0, y: 0, w, h: rows }, surface: Box4 { x: w, y: 0, w: main, h: rows } } }
-    Regions {
-        sidebar: Box4 { x: 0, y: 0, w, h: rows }
-        tabs: Box4 { x: w, y: 0, w: main, h: 1 }
-        surface: Box4 { x: w, y: 1, w: main, h: rows - 1 }
+/// `sidebar` is its width, and `tabs` how many the shown workspace has.
+fn regions(cols: u16, rows: u16, sidebar: u16, tabs: u64, c: Chrome) -> Regions {
+    if cols <= c.narrow {
+        let h = std.num.min<u16>(rows, 2)
+        return Regions { header: Box4 { x: 0, y: 0, w: cols, h }, surface: Box4 { x: 0, y: h, w: cols, h: rows - h }, narrow: true }
     }
+    let w = std.num.min<u16>(sidebar, less(cols, 1))
+    let side = Box4 { x: 0, y: 0, w, h: rows }
+    let main = Box4 { x: w, y: 0, w: cols - w, h: rows }
+    if rows < 2 || (c.hide_lone_tab && tabs == 1) { return Regions { sidebar: side, surface: main } }
+    Regions {
+        sidebar: side
+        tabs: Box4 { y: if c.tabs_below { rows - 1 } else { 0 }, h: 1, ..main }
+        surface: Box4 { y: if c.tabs_below { 0 } else { 1 }, h: rows - 1, ..main }
+    }
+}
+
+/// All that is beside the sidebar: the panes and the tab bar or the header.
+fn Regions.main(r: Regions) -> Box4 {
+    let y = std.num.min<u16>(r.surface.y, r.tabs.y)
+    Box4 { x: r.surface.x, y, w: r.surface.w, h: std.num.max<u16>(r.surface.bottom(), r.tabs.bottom()) - y }
 }
 
 fn weight_of(n: Node) -> f64 { if n.weight > 0.0 { n.weight } else { 1.0 } }
@@ -64,20 +84,23 @@ fn share(total: u16, weights: Vec<f64>) -> Vec<u16> {
     out
 }
 
-@derive(Copy)
-struct TileLook { border: bool, alternate: bool }
-
-fn tile(id: str, term: str, title: str, rect: Box4, look: TileLook) -> Tile {
-    let inner = if look.border { Box4 { x: rect.x + 1, y: rect.y + 1, w: less(rect.w, 2), h: less(rect.h, 2) } } else { rect }
-    let gutter = !look.alternate && inner.w > 4
+/// `plain` says that the terminal has no scrollback to show a bar for.
+priv fn tile(f: Framed, rect: Box4, edges: Edges, plain: bool, c: Chrome) -> Tile {
+    let (left, top): (u16, u16) = (if edges.left { 1 } else { 0 }, if edges.top { 1 } else { 0 })
+    let (right, bottom): (u16, u16) = (if edges.right { 1 } else { 0 }, if edges.bottom { 1 } else { 0 })
+    let inner = Box4 { x: std.num.min<u16>(rect.x + left, rect.right()), y: std.num.min<u16>(rect.y + top, rect.bottom()), w: less(rect.w, left + right), h: less(rect.h, top + bottom) }
+    let gutter = c.scrollbars && !plain && inner.w > 4
     let content = if gutter { Box4 { w: inner.w - 1, ..inner } } else { inner }
-    Tile { id: id.clone(), term: term.clone(), title: title.clone(), rect, inner, content, gutter }
+    Tile { id: f.id.clone(), term: f.term.clone(), title: f.title.clone(), rect, inner, content, gutter, edges }
 }
 
-fn place(n: Node, area: Box4, mut frames: Vec<(str, str, str, Box4)>, mut seams: Vec<Seam>) {
+/// A pane and its place, before its lines are known.
+struct Framed { id: str, term: str, title: str, rect: Box4 }
+
+fn place(n: Node, area: Box4, mut frames: Vec<Framed>, mut seams: Vec<Seam>) {
     if n.hidden { return }
     match n.shape {
-        .Block => frames.push((n.id.clone(), n.term.clone(), n.title.clone(), area))
+        .Block => frames.push(Framed { id: n.id.clone(), term: n.term.clone(), title: n.title.clone(), rect: area })
         .Stack => { if n.shown_child() is .Some(i) { place(n.kids[i], area, mut frames, mut seams) } }
         .Row | .Column => {
             let column = n.shape == Shape.Column
@@ -96,34 +119,61 @@ fn place(n: Node, area: Box4, mut frames: Vec<(str, str, str, Box4)>, mut seams:
                 let len = sizes[k]
                 let rect = if column { Box4 { x: area.x, y: at, w: area.w, h: len } } else { Box4 { x: at, y: area.y, w: len, h: area.h } }
                 place(n.kids[shown[k]], rect, mut frames, mut seams)
-                if k + 1 < shown.len() && at + len > 0 {
-                    let line = at + len - 1
-                    let hit = if column { Box4 { x: area.x, y: line, w: area.w, h: 2 } } else { Box4 { x: line, y: area.y, w: 2, h: area.h } }
-                    seams.push(Seam { node: n.id.clone(), index: shown[k], column, hit, start: at, len: len + sizes[k + 1], first: weights[k], second: weights[k + 1] })
-                }
+                if k + 1 < shown.len() { seams.push(Seam { node: n.id.clone(), index: shown[k], column, pos: at + len, area, hit: Box4 {}, start: at, len: len + sizes[k + 1], first: weights[k], second: weights[k + 1] }) }
                 at += len
             }
         }
     }
 }
 
+/// Where the mouse can take hold of a seam: on the lines of both panes, or in the gap between them.
+priv fn Seam.grip(s: Seam, c: Chrome, tiles: Vec<Tile>) -> Box4 {
+    let lines = c.borders != PaneBorders.Off
+    if !lines && !c.gaps { return Box4 {} }
+    let from = if c.gaps { less(s.pos, 1) } else { s.pos }
+    let to = if lines { s.pos + 1 } else { s.pos }
+    let hit = if s.column { Box4 { y: from, h: to - from, ..s.area } } else { Box4 { x: from, w: to - from, ..s.area } }
+    if !lines && tiles.any({ t => t.rect.meets(hit) }) { Box4 {} } else { hit }
+}
+
+fn Box4.meets(b: Box4, o: Box4) -> bool { b.x < o.right() && o.x < b.right() && b.y < o.bottom() && o.y < b.bottom() }
+
 /// Lays a tab out. `zoom` is the pane that fills it, or empty. `alternate` lists the terminals
 /// on the alternate screen, which have no scrollbar.
-fn lay_out(tab: Tab, area: Box4, zoom: str, alternate: Vec<str>) -> Tiles {
+fn lay_out(tab: Tab, area: Box4, zoom: str, alternate: Vec<str>, c: Chrome) -> Tiles {
     let out = Tiles {}
-    let frames: Vec<(str, str, str, Box4)> = []
+    let frames: Vec<Framed> = []
     let seams: Vec<Seam> = []
     place(tab.root, area, mut frames, mut seams)
     let many = frames.len() > 1
-    for f in frames {
-        if zoom != "" && f.0 == zoom {
-            out.tiles.push(tile(f.0, f.1, f.2, area, TileLook { border: many, alternate: alternate.contains(f.1) }))
-            out.zoomed = true
-            return out
-        }
+    let lined = c.borders == PaneBorders.Always || (many && c.borders == PaneBorders.Auto)
+    if zoom != "" && frames.find_index({ f => f.id == zoom }) is .Some(i) {
+        out.tiles.push(tile(frames[i], area, if lined && c.outer_borders { ALL_EDGES } else { Edges {} }, alternate.contains(frames[i].term), c))
+        out.zoomed = true
+        return out
     }
-    for f in frames { out.tiles.push(tile(f.0, f.1, f.2, f.3, TileLook { border: many, alternate: alternate.contains(f.1) })) }
-    out.seams = move seams
+    for f in frames {
+        let r = f.rect
+        let right = frames.any { o => o.rect.x == r.right() && overlap(r.y, r.h, o.rect.y, o.rect.h) > 0 }
+        let below = frames.any { o => o.rect.y == r.bottom() && overlap(r.x, r.w, o.rect.x, o.rect.w) > 0 }
+        if c.gaps && c.borders == PaneBorders.Off {
+            if right && r.w > 1 { r.w -= 1 }
+            if below && r.h > 1 { r.h -= 1 }
+        }
+        let edges = if lined { ALL_EDGES } else { Edges {} }
+        if lined && !c.gaps {
+            if right { edges.right = false }
+            if below { edges.bottom = false }
+        }
+        if lined && !c.outer_borders {
+            if r.x == area.x { edges.left = false }
+            if r.y == area.y { edges.top = false }
+            if r.right() == area.right() { edges.right = false }
+            if r.bottom() == area.bottom() { edges.bottom = false }
+        }
+        out.tiles.push(tile(f, r, edges, alternate.contains(f.term), c))
+    }
+    for s in seams { out.seams.push(Seam { hit: s.grip(c, out.tiles), ..s.clone() }) }
     out
 }
 

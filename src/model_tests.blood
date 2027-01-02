@@ -1,0 +1,104 @@
+namespace jane
+
+priv fn block(pane: str, term: str) -> Node { Node { id: pane.clone(), shape: .Block, term: term.clone() } }
+
+priv fn tab_of(id: str, kids: Vec<Node>) -> Tab { Tab { id: id.clone(), root: Node { id: "r-$id", kids: kids.clone() } } }
+
+priv fn agent(address: str, status: str, since: u64) -> Term { Term { address: address.clone(), state: "live", has_status: true, status: status.clone(), app: "claude-code", status_ms: since, cwd: "/w/$address" } }
+
+/// Two workspaces: `alpha` with two tabs and three agents, and one without a name or an agent.
+priv fn model_sample() -> App needs { Gh, std.sys.Fs } {
+    let a = App.new(Config.standard(), "/me")
+    a.doc.spaces.push(Space { id: "s1", name: "alpha", tabs: [tab_of("t1", [block("p1", "a"), block("p2", "b")]), tab_of("t2", [block("p3", "c")])] })
+    a.doc.spaces.push(Space { id: "s2", tabs: [tab_of("t3", [block("p4", "d")])] })
+    a.terms.push(agent("a", "working", 10))
+    a.terms.push(agent("b", "blocked", 5))
+    a.terms.push(agent("c", "working", 20))
+    a.terms.push(Term { address: "d", state: "live", cwd: "/me/code/" })
+    a
+}
+
+priv fn named(a: App) -> str {
+    let out = ""
+    for i in a.agent_order() { out.push(a.model.agents[i].term) }
+    out
+}
+
+test "rows follow the layout, and the list can put the most urgent first" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = model_sample()
+        a.remodel()
+        assert a.model.spaces.len() == 2
+        assert a.model.spaces[0].name == "alpha" && a.model.spaces[0].custom && a.model.spaces[0].mood == Mood.Blocked
+        assert a.model.spaces[1].name == "code" && !a.model.spaces[1].custom && a.model.spaces[1].mood == Mood.None
+        assert a.model.agents.len() == 3
+        assert a.model.agents[0].tab == "1" && a.model.agents[2].tab == "2" && a.model.agents[0].agent == "claude"
+        assert named(a) == "abc"
+        a.side.sort = .Some(.Priority)
+        assert named(a) == "bca"
+        a.keys.free()
+    }
+}
+
+test "children hang under the pane that they came from" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = model_sample()
+        a.core = "host"
+        a.terms.push(Term { parent: "host/a", name: "second", created_ms: 2, ..agent("k2", "working", 0) })
+        a.terms.push(Term { parent: "a", template: "review", created_ms: 1, ..agent("k1", "error", 0) })
+        a.terms.push(Term { parent: "k1", created_ms: 3, title: "⠋ looking", ..agent("k3", "done", 0) })
+        // One that ended, a popup, and one whose parent is its own child.
+        a.terms.push(Term { parent: "a", state: "finished", ..Term { address: "k4" } })
+        a.terms.push(Term { parent: "a", state: "live", tags: [(POPUP_LABEL, "1")], ..Term { address: "k5" } })
+        a.terms.push(Term { parent: "k7", state: "live", ..Term { address: "k6" } })
+        a.terms.push(Term { parent: "k6", state: "live", ..Term { address: "k7" } })
+        a.remodel()
+        assert a.model.agents[0].kid_count == 3 && a.model.agents[1].kid_count == 0
+        let k = a.model.kids
+        assert k[0].address == "k1" && k[0].lead == "├─ " && k[0].name == "review" && k[0].mood == Mood.Blocked
+        assert k[1].address == "k3" && k[1].lead == "│  └─ " && k[1].name == "claude" && k[1].title == "looking" && k[1].mood == Mood.Idle
+        assert k[2].address == "k2" && k[2].lead == "└─ " && k[2].name == "second"
+        assert a.model.agents[0].kids == Mood.Blocked
+        let below = a.helpers_of(["a"])
+        assert below.len() == 3 && below.contains("k3")
+        // What hangs under a blocked child is urgent too.
+        a.terms[1].status = "idle"
+        a.remodel()
+        a.side.sort = .Some(.Priority)
+        assert named(a) == "acb"
+        a.keys.free()
+    }
+}
+
+test "the rows of the sidebar come from the config" {
+    let c = Config.read(std.bytes.of_str(std.text.join([
+        "[ui]"
+        "sidebar_width = 30"
+        "sidebar_collapsed_mode = \"hidden\""
+        "pane_borders = \"always\""
+        "agent_panel_sort = \"priority\""
+        "status_indicators = \"symbols\""
+        "tab_bar_right = [{ type = \"zoom\" }, { type = \"datetime\" }, { type = \"command\", command = \"uptime\", interval_seconds = 9 }]"
+        "[ui.sidebar.agents]"
+        "row_gap = 1"
+        "rows = [[\"state_icon\", { token = \"$$model\", fg = \"#ff0000\", rules = [{ contains = \"big\", ignore_case = true, bold = true }, { equals = \"none\", hide = true }] }]]"
+        "[ui.sidebar.agents.rows_by_agent]"
+        "pi = [[\"agent\"]]"
+    ], "\n")))
+    assert c.problems.len() == 0
+    let x = c.chrome
+    assert x.sidebar_width == 30 && x.collapse_hides && x.symbols && x.borders == PaneBorders.Always && x.sort == Sort.Priority
+    assert x.bar.len() == 3
+    assert x.agent_gap == 1 && x.agent_rows.len() == 1 && x.agent_rows[0][1].token == Token.Label { name: "model" }
+    let piece = x.agent_rows[0][1].clone()
+    assert piece.look_for("none") is .None
+    assert piece.look_for("A BIG one") is .Some(l) && l.bold == .Some(true) && l.fg is .Some(_)
+    assert piece.look_for("small") is .Some(m) && m.bold is .None && m.fg is .Some(_)
+    assert x.rows_for("pi").len() == 1 && x.rows_for("pi")[0][0].token == Token.Agent && x.rows_for("claude")[0].len() == 2
+}
+
+test "what makes no sense in the sidebar's config is told" {
+    for bad in ["sidebar_width = \"wide\"", "pane_borders = \"sometimes\"", "[ui.sidebar.spaces]\nrows = [[\"agent\"]]", "[ui.sidebar.agents]\nrows = [[{ token = \"agent\", rules = [{ bold = true }] }]]", "[ui.sidebar.agents.rows_by_agent]\nnobody = []", "tab_bar_right = [{ type = \"weather\" }]"] {
+        assert Config.read(std.bytes.of_str("[ui]\n$bad\n")).problems.len() == 1
+    }
+}

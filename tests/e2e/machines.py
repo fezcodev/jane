@@ -1,0 +1,208 @@
+"""Workspaces on machines that hc links to, each a second core on this host."""
+import os, signal, time
+from bed import Failed, same
+
+
+def shells(t, name):
+    return [x for x in t.client(name).call("terminal.list")["terminals"] if x["state"] == "live"]
+
+
+def far_space(t, name="box", folder="/usr"):
+    """A workspace on the linked machine, made by another program there."""
+    c = t.client(name)
+    term = c.call("terminal.run", argv=["/bin/sh", "-c", "echo I am $0 in $PWD; exec cat", name], cwd=folder, keep=True, size={"cols": 80, "rows": 24})["address"]
+    c.change(lambda d: d["spaces"].append({"id": "sp1", "name": "far-work", "folder": folder, "tabs": [{"id": "tb1", "name": "", "root": {"id": "tb1", "type": "row", "children": [
+        {"id": "p1", "type": "block", "content": {"terminal": term}}]}}]}))
+    return c, term
+
+
+def test_workspaces_of_a_linked_machine_show_and_work(t):
+    t.link("box")
+    c, term = far_space(t)
+    t.ready()
+    t.see("far-work")
+    t.click(*t.find("far-work"))
+    t.see("I am box in /usr")
+    t.send("typed there\r")
+    t.see("typed there\n.*typed there")
+    # A new tab and a split belong to the machine of the workspace.
+    t.act("v")
+    t.until("a second terminal there", lambda: len(shells(t, "box")) == 2)
+    t.act("c")
+    t.until("a third terminal there", lambda: len(shells(t, "box")) == 3)
+    same(len(t.terminals()), 4)
+    t.until("the layout there", lambda: len(c.layout()[0]["spaces"][0]["tabs"]) == 2)
+    layout, _ = c.layout()
+    if "box/" in str(layout):
+        raise Exception(f"ids with the name of the machine in the layout: {layout}")
+    here, _ = t.client().layout()
+    same(len(here["spaces"]), 1)
+    # A new workspace too. Closing ends the terminals there.
+    t.act("N")
+    t.until("a second workspace there", lambda: len(c.layout()[0]["spaces"]) == 2)
+    t.act("D")
+    t.send("\r")
+    t.until("one workspace there", lambda: len(c.layout()[0]["spaces"]) == 1)
+    t.act("X")
+    t.until("one tab there", lambda: len(c.layout()[0]["spaces"][0]["tabs"]) == 1)
+    t.until("two terminals there", lambda: len(shells(t, "box")) == 2)
+
+
+def test_passing_a_machine_with_the_keys_chooses_nothing(t):
+    t.link("box")
+    c, _ = far_space(t)
+    t.ready()
+    t.see("far-work")
+    # Over the heading of the machine to its workspace, and away.
+    t.act("w")
+    t.send("\x1b[B")
+    t.see("new · box")
+    t.send("\x1b[B")
+    t.gone("new · box")
+    t.send("\x1b")
+    t.act("c")
+    t.until("a tab here", lambda: len(t.client().layout()[0]["spaces"][0]["tabs"]) == 2)
+    same(len(c.layout()[0]["spaces"][0]["tabs"]), 1)
+
+
+def test_a_command_in_the_tab_bar_runs_on_the_machine_that_shows(t):
+    t.config('[ui]\ntab_bar_right = [{ type = "command", command = "cat $HOME/name", interval_seconds = 3600 }]\n')
+    far = t.link("box")
+    for root, name in ((t.root, "this-one"), (far, "the-far-one")):
+        with open(root + "/name", "w") as f:
+            f.write(name)
+    far_space(t)
+    t.ready()
+    t.see("this-one$")
+    t.click(*t.find("far-work"))
+    t.see("the-far-one$")
+    t.act("w")
+    t.send("\x1b[A\x1b[A\r")
+    t.see("this-one$")
+
+
+def test_a_layout_with_an_id_twice_ends_nothing(t):
+    t.ready()
+    c = t.client()
+    other = c.call("terminal.run", argv=["sleep", "300"], keep=True)["address"]
+
+    def twin(d):
+        pane = d["spaces"][0]["tabs"][0]["root"]["children"][0]
+        d["spaces"].append({"id": "sp9", "name": "twin", "folder": "/", "tabs": [{"id": "tb9", "name": "", "root": {"id": "tb9", "type": "row", "children": [
+            {"id": pane["id"], "type": "block", "content": {"terminal": other}}]}}]})
+
+    c.change(twin)
+    t.see("twin")
+    t.act("x")
+    t.see("same id")
+    t.wait(0.5)
+    same(len([x for x in t.terminals() if x["state"] == "live"]), 2)
+    same(len(c.layout()[0]["spaces"]), 2)
+
+
+def test_a_layout_that_cannot_be_read_is_left_alone(t):
+    c = t.client()
+    strange = {"spaces": [{"id": "sp", "name": "", "folder": "/", "tabs": [{"id": "tb", "name": "", "root": {"id": "r", "type": "spiral", "children": []}}]}]}
+    c.call("doc.set", name="herdr-app", value=strange, version=0)
+    t.start()
+    t.see("spiral")
+    t.act("N")
+    t.wait(1)
+    same(c.layout(), (strange, 1))
+    same(t.terminals(), [])
+
+
+def test_a_linked_machine_goes_away_and_comes_back(t):
+    far = t.link("box")
+    far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    # The line ends, and hc cannot start a new one.
+    os.rename(far + "/bin", far + "/gone")
+    t.kill_line(far)
+    t.wait(4)
+    t.see("far-work")
+    t.see("I am box")
+    if "line to box" in t.app.text():
+        raise Failed("hc's note is in the last screen:\n" + t.app.text())
+    t.send("lost")
+    t.see("keys do not reach it")
+    t.wait(1)
+    t.act("c")
+    t.see("box is not connected")
+    # Nothing else waits for it.
+    t.act("w")
+    t.send("\x1b[A\x1b[A\r")
+    t.see(r"ready>$")
+    t.send("echo ST''ILL\r")
+    t.see("STILL")
+    t.click(*t.find("far-work"))
+    os.rename(far + "/gone", far + "/bin")
+    t.wait(1)
+    t.until("hc links again", lambda: t.client().call("machine.list")["machines"][0]["state"] == "connected", 40)
+    t.wait(3)
+    t.send("back\r")
+    t.see("back\n.*back")
+
+
+def test_nothing_waits_for_a_machine_that_hangs(t):
+    t.link("box")
+    c, _ = far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    pid = c.call("server.status")["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        # A change there shows at once, and is written once the machine answers.
+        t.act("T")
+        t.send("\x15later\r")
+        t.see("later", 1)
+        t.act("c")
+        t.act("p")
+        t.act("w")
+        t.send("\x1b[A\x1b[A\r")
+        t.see(r"ready>$", 2)
+        for n in range(10):
+            began = time.monotonic()
+            t.send(f"echo h''i{n}\r")
+            t.see(f"^.*hi{n}", 1)
+            if time.monotonic() - began > 0.5:
+                raise Failed("typing waits")
+        t.act("c")
+        t.see(r"^.{27,40} 2 ", 3)
+    finally:
+        os.kill(pid, signal.SIGCONT)
+    t.until("the name there", lambda: c.layout()[0]["spaces"][0]["tabs"][0]["name"] == "later", 20)
+    t.until("the new tab there", lambda: len(c.layout()[0]["spaces"][0]["tabs"]) == 2, 20)
+
+
+def test_a_slow_machine(t):
+    t.link("box", slow=300)
+    c, _ = far_space(t)
+    t.ready()
+    t.see("far-work", 20)
+    t.click(*t.find("far-work"))
+    t.see("I am box", 10)
+    # What is typed for a new terminal goes to it, also before it is there.
+    t.act("c")
+    t.send("echo ty''ped\r")
+    t.see(r"^.{26}.* 2 ", 1)
+    t.see(r"^.{26}typed", 10)
+    t.act("p")
+    t.see("I am box")
+    if "typed" in t.app.text():
+        raise Failed("the old terminal got the keys:\n" + t.app.text())
+    for key in "vcv":
+        t.act(key)
+    t.act("T")
+    t.send("\x15named\r")
+    t.until("three tabs there", lambda: len(c.layout()[0]["spaces"][0]["tabs"]) == 3, 20)
+    t.until("five terminals there", lambda: len(shells(t, "box")) == 5, 20)
+    t.wait(4)
+    value, version = c.layout()
+    panes = str(value).count("'block'")
+    same((len(value["spaces"]), panes), (1, 5))
+    t.wait(3)
+    same(c.layout()[1], version)

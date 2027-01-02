@@ -2,6 +2,10 @@
 namespace jane
 
 const HISTORY: u64 = 2000
+const ATTACH_AGAIN_NS: u64 = 5_000_000_000
+/// What hc sends first to a terminal that it paints anew, and what it writes when a line is lost.
+const RESET: [u8] = b"\x18\x1b[!p"
+const LINE_LOST: [u8] = b"\x18\r\x1b[0m\x1b[2K[line to "
 const SYNC_LIMIT_NS: u64 = 1_000_000_000
 
 @derive(Copy, Eq)
@@ -36,6 +40,10 @@ struct Pane {
     queued: Vec<u8> = []
     synced_ns: u64 = 0
     alternate: bool = false
+    /// The line to its machine is gone, and the last screen stays until hc paints a new one.
+    cut: bool = false
+    /// When to try again after an attach that a linked machine did not answer.
+    again_ns: u64 = 0
     /// `vt` still has the screen of a line that ended, and the current attach fills `next` if the pane is in view.
     stale: bool = false
     next: Vt = Vt {}
@@ -47,7 +55,7 @@ fn App.pane_at(a: App, address: str) -> Option<u64> { a.panes.find_index { p => 
 fn App.input(mut a: App, address: str, data: [u8]) {
     if data.len() == 0 { return }
     let .Some(i) = a.pane_at(address) else { return }
-    if a.drops(i) { return }
+    if a.refuses(i) { return }
     match a.panes[i].link {
         .Attached => a.send_input(i, KIND_DATA, data)
         .Idle | .Attaching => a.panes[i].queued.push_bytes(data)
@@ -68,14 +76,35 @@ priv fn App.ask_kill(mut a: App, address: str) { a.ask("terminal.kill", "{\"term
 fn App.kill_again(mut a: App) {
     for address in std.mem.take(mut a.ending) {
         if a.term_at(address) is .Some(i) && a.terms[i].is_live() {
-            a.ending.push(address.clone())
-            a.ask_kill(address)
+            a.kill(address)
         }
     }
 }
 
 fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     a.panes[i].owed += data.len()
+    if a.panes[i].cut || a.panes[i].address.contains("/") { a.relayed(i, data) } else { a.show_output(i, data) }
+}
+
+/// What a linked machine's terminal prints comes through the hc here, which writes into it when the line is lost. That
+/// would spoil the last screen. Once the line is back, hc sends a reset and the whole screen.
+priv fn App.relayed(mut a: App, i: u64, data: [u8]) needs { Gh } {
+    let n = data.len()
+    let from: u64 = 0
+    if a.panes[i].cut {
+        from = std.bytes.find(data, 0, n, RESET)
+        if from >= n { return }
+        a.panes[i].cut = false
+    }
+    let end = std.bytes.find(data, from, n, LINE_LOST)
+    if end > from { a.show_output(i, data[from..end]) }
+    if end >= n { return }
+    a.panes[i].cut = true
+    a.line_lost(machine_of(a.panes[i].address))
+    a.relayed(i, data[end..n])
+}
+
+priv fn App.show_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     let waits = a.panes[i].next.is_open()
     if waits {
         a.panes[i].paint.feed(data)
@@ -93,7 +122,8 @@ fn App.output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     if waits { return }
     if a.walled() { a.dirty = true }
     if a.panes[i].shown {
-        a.dirty = true
+        // The list of the narrow layout hides it.
+        if !a.switching() { a.dirty = true }
         if a.panes[i].vt.mode(MODE_SYNC) {
             if a.panes[i].synced_ns == 0 { a.panes[i].synced_ns = now() }
         } else {
@@ -156,7 +186,7 @@ fn App.closed(mut a: App, i: u64, data: [u8]) needs { Gh, Hooks } {
         a.panes[i].why = reason.clone()
         if reason is "exited" | "killed" | "finished" {
             let term = a.panes[i].address.clone()
-            a.edit(.Gone { term })
+            let _ = a.try_edit(.Gone { term })
         }
     }
     a.stale = true
@@ -182,6 +212,7 @@ fn App.attach(mut a: App, i: u64, again: bool) needs { Gh, Hooks } {
         a.panes[i].serial = serial
         a.panes[i].link = .Attaching
         a.panes[i].partial = !shown
+        a.panes[i].cut = false
         a.panes[i].led = 0
         a.panes[i].focus = 0
     }
@@ -209,7 +240,8 @@ fn App.attached(mut a: App, address: str, serial: u64, why: str, channel: u32) n
     if why != "" {
         a.panes[i].link = .Ended
         a.panes[i].why = why.clone()
-        a.checking.retain { c => c != address }
+        a.panes[i].again_ns = now() + ATTACH_AGAIN_NS
+        let _ = a.checked.remove(address)
         a.dirty = true
         return
     }

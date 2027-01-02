@@ -5,8 +5,8 @@ namespace jane
 @derive(Copy, Eq)
 struct Chord { code: u32, mods: u8 = 0, prefixed: bool = false }
 
-@derive(Copy)
-struct Bind { chord: Chord, act: Act }
+/// `says` is the key as a person writes it, without `prefix+`.
+struct Bind { chord: Chord, act: Act, says: str }
 
 /// Something a key can be bound to: its name in the config, its default keys, and its line in the help window.
 struct Known { name: str, act: Act, keys: str, group: str, says: str }
@@ -14,36 +14,42 @@ struct Known { name: str, act: Act, keys: str, group: str, says: str }
 priv fn known(name: str, act: Act, keys: str, group: str, says: str) -> Known { Known { name: name.clone(), act, keys: keys.clone(), group: group.clone(), says: says.clone() } }
 
 /// A new action needs its line here, its variant in `Act`, and what it does in `App.run`.
+/// When the config binds one key twice, the action that comes first here keeps it.
 fn all_known() -> Vec<Known> {
     let (g, w, t, p) = ("general", "workspaces", "tabs", "panes")
     [
         known("help", .Help, "prefix+?", g, "this help")
-        known("detach", .Detach, "prefix+q", g, "leave (the terminals keep running)")
-        known("wall", .Wall, "prefix+a", g, "all terminals at once, live")
-        known("goto", .Goto, "prefix+g", g, "go to a pane")
-        known("toggle_sidebar", .Sidebar, "prefix+b", g, "narrow or wide sidebar")
-        known("open_notification_target", .OpenCard, "prefix+o", g, "go to the pane of the last notification")
-        known("previous_agent", .PreviousAgent, "", g, "previous agent")
-        known("next_agent", .NextAgent, "", g, "next agent")
-        known("workspace_picker", .Navigate, "prefix+w", w, "pick a workspace")
+        known("settings", .Settings, "prefix+s", g, "settings")
+        known("machines", .Machines, "prefix+m", g, "machines")
         known("new_workspace", .NewSpace, "prefix+shift+n", w, "new workspace")
+        known("new_worktree", .NewWorktree, "prefix+shift+g", w, "new worktree")
+        known("open_worktree", .OpenWorktree, "", w, "open worktree")
+        known("remove_worktree", .RemoveWorktree, "", w, "delete the checkout of a worktree")
         known("rename_workspace", .RenameSpace, "prefix+shift+w", w, "rename workspace")
         known("close_workspace", .CloseSpace, "prefix+shift+d", w, "close workspace")
+        known("workspace_picker", .Navigate, "prefix+w", w, "pick a workspace")
+        known("goto", .Goto, "prefix+g", g, "go to a pane")
+        known("detach", .Detach, "prefix+q", g, "leave (the terminals keep running)")
+        known("reload_config", .ReloadConfig, "prefix+shift+r", g, "read the config again")
+        known("open_notification_target", .OpenCard, "prefix+o", g, "go to the pane of the last notification")
         known("previous_workspace", .PreviousSpace, "", w, "previous workspace")
         known("next_workspace", .NextSpace, "", w, "next workspace")
+        known("previous_agent", .PreviousAgent, "", g, "previous agent")
+        known("next_agent", .NextAgent, "", g, "next agent")
+        known("focus_agent", .AgentNumber { n: 0 }, "", g, "go to agent")
         known("new_tab", .NewTab, "prefix+c", t, "new tab")
         known("rename_tab", .RenameTab, "prefix+shift+t", t, "rename tab")
         known("previous_tab", .PreviousTab, "prefix+p", t, "previous tab")
         known("next_tab", .NextTab, "prefix+n", t, "next tab")
+        known("move_tab_previous", .MoveTabPrevious, "", t, "move the tab to the left")
+        known("move_tab_next", .MoveTabNext, "", t, "move the tab to the right")
         known("switch_tab", .TabNumber { n: 0 }, "prefix+1..9", t, "go to tab")
+        known("switch_workspace", .SpaceNumber { n: 0 }, "", w, "go to workspace")
         known("close_tab", .CloseTab, "prefix+shift+x", t, "close tab")
-        known("split_vertical", .SplitRight, "prefix+v", p, "split to the right")
-        known("split_horizontal", .SplitDown, "prefix+minus", p, "split below")
-        known("close_pane", .ClosePane, "prefix+x", p, "close pane")
         known("rename_pane", .RenamePane, "prefix+shift+p", p, "name the pane")
-        known("zoom", .Zoom, "prefix+z", p, "zoom")
+        known("edit_scrollback", .EditScrollback, "prefix+e", p, "open the scrollback in an editor")
+        known("clear_pane", .ClearPane, "", p, "clear the screen and the scrollback")
         known("copy_mode", .CopyMode, "prefix+[", p, "copy mode")
-        known("resize_mode", .ResizeMode, "prefix+r", p, "resize")
         known("focus_pane_left", .FocusLeft, "prefix+h", p, "focus the pane to the left")
         known("focus_pane_down", .FocusDown, "prefix+j", p, "focus the pane below")
         known("focus_pane_up", .FocusUp, "prefix+k", p, "focus the pane above")
@@ -52,9 +58,32 @@ fn all_known() -> Vec<Known> {
         known("swap_pane_down", .SwapDown, "prefix+shift+j", p, "swap with the pane below")
         known("swap_pane_up", .SwapUp, "prefix+shift+k", p, "swap with the pane above")
         known("swap_pane_right", .SwapRight, "prefix+shift+l", p, "swap with the pane to the right")
+        known("last_pane", .LastPane, "", p, "the pane you were in before")
         known("cycle_pane_next", .CycleNext, "prefix+tab", p, "next pane")
         known("cycle_pane_previous", .CyclePrevious, "prefix+shift+tab", p, "previous pane")
-        known("last_pane", .LastPane, "", p, "the pane you were in before")
+        known("split_vertical", .SplitRight, "prefix+v", p, "split to the right")
+        known("split_horizontal", .SplitDown, "prefix+minus", p, "split below")
+        known("close_pane", .ClosePane, "prefix+x", p, "close pane")
+        known("zoom", .Zoom, "prefix+z", p, "zoom")
+        known("resize_mode", .ResizeMode, "prefix+r", p, "resize")
+        known("resize_pane_left", .ResizeLeft, "", p, "make the pane narrower")
+        known("resize_pane_down", .ResizeDown, "", p, "make the pane higher")
+        known("resize_pane_up", .ResizeUp, "", p, "make the pane lower")
+        known("resize_pane_right", .ResizeRight, "", p, "make the pane wider")
+        known("toggle_sidebar", .Sidebar, "prefix+b", g, "narrow or wide sidebar")
+        known("wall", .Wall, "prefix+a", g, "all terminals at once, live")
+    ]
+}
+
+/// The keys inside navigate mode, which work there without the prefix. They keep their names out of the help window.
+fn navigate_known() -> Vec<Known> {
+    [
+        known("navigate_workspace_up", .NavUp, "up", "", "")
+        known("navigate_workspace_down", .NavDown, "down", "", "")
+        known("navigate_pane_left", .FocusLeft, "h", "", "")
+        known("navigate_pane_down", .FocusDown, "j", "", "")
+        known("navigate_pane_up", .FocusUp, "k", "", "")
+        known("navigate_pane_right", .FocusRight, "l", "", "")
     ]
 }
 
@@ -62,7 +91,7 @@ priv fn named_keys() -> Vec<(str, u32)> {
     [
         ("space", ' '), ("enter", terminal.KEY_ENTER), ("return", terminal.KEY_ENTER), ("esc", terminal.KEY_ESCAPE), ("escape", terminal.KEY_ESCAPE), ("tab", terminal.KEY_TAB)
         ("backspace", terminal.KEY_BACKSPACE), ("bs", terminal.KEY_BACKSPACE), ("left", terminal.KEY_LEFT), ("right", terminal.KEY_RIGHT), ("up", terminal.KEY_UP), ("down", terminal.KEY_DOWN)
-        ("minus", '-'), ("comma", ','), ("period", '.'), ("slash", '/'), ("backslash", '\\'), ("quote", '\''), ("double_quote", '"'), ("semicolon", ';'), ("colon", ':')
+        ("minus", '-'), ("comma", ','), ("period", '.'), ("slash", '/'), ("backslash", '\\'), ("quote", '\''), ("double_quote", '"'), ("double-quote", '"'), ("semicolon", ';'), ("colon", ':')
         ("percent", '%'), ("ampersand", '&'), ("backtick", '`'), ("plus", '+')
     ]
 }
@@ -70,122 +99,108 @@ priv fn named_keys() -> Vec<(str, u32)> {
 /// The same key always gets the same code and modifiers, however the terminal or the config said it: a shifted
 /// letter is the small letter with shift, and another shifted character is that character alone.
 priv fn settle(code: u32, mods: u8) -> (u32, u8) {
-    let m = mods & (terminal.MOD_SHIFT | terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)
+    let m = mods & (terminal.MOD_SHIFT | terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER | terminal.MOD_HYPER | terminal.MOD_META)
     if code >= 'A' && code <= 'Z' { return (code + 32, m | terminal.MOD_SHIFT) }
     if (m & terminal.MOD_SHIFT) == 0 || !types_text(code) || code == ' ' || (code >= 'a' && code <= 'z') { return (code, m) }
     for c in 33..127 { if c.to_u32() != code && unshifted(c.to_u32()) == code { return (c.to_u32(), m & ~terminal.MOD_SHIFT) } }
     (code, m & ~terminal.MOD_SHIFT)
 }
 
-/// A key as the config writes it, such as `prefix+shift+n`, `ctrl+b` or `backtick`.
-fn Chord.read(text: str) -> Option<Chord> {
-    let rest = text.trim()
-    let prefixed = std.text.ascii_lower_str(rest).starts_with("prefix+")
-    if prefixed { rest = rest[7..rest.len()].clone() }
-    let key = ""
-    let mods: u8 = 0
-    if rest == "+" || rest.ends_with("++") {
-        key = "+"
-        rest = if rest.len() > 2 { rest[0..rest.len() - 2].clone() } else { "" }
+fn read_modifier(word: str) -> u8 {
+    match std.text.ascii_lower_str(word.trim()) {
+        "ctrl" | "control" => terminal.MOD_CTRL
+        "shift" => terminal.MOD_SHIFT
+        "alt" | "option" | "meta" => terminal.MOD_ALT
+        "cmd" | "command" | "super" => terminal.MOD_SUPER
+        "hyper" => terminal.MOD_HYPER
+        _ => 0
     }
-    if rest != "" {
-        for part in rest.split("+") {
-            let word = std.text.ascii_lower_str(part.trim())
-            match word {
-                "ctrl" | "control" => { mods |= terminal.MOD_CTRL }
-                "shift" => { mods |= terminal.MOD_SHIFT }
-                "alt" | "option" | "meta" => { mods |= terminal.MOD_ALT }
-                "cmd" | "command" | "super" => { mods |= terminal.MOD_SUPER }
-                _ => {
-                    if key != "" || word == "" { return .None }
-                    key = part.trim().clone()
-                }
-            }
-        }
-    }
-    let low = std.text.ascii_lower_str(key)
-    let code: u32 = 0
-    for k in named_keys() { if k.0 == low { code = k.1 } }
-    if code == 0 && low.len() > 1 && low.byte(0) == 'f' {
-        let n = low[1..low.len()].parse_u64() ?? 0
-        if n >= 1 && n <= 12 { code = terminal.KEY_F1 + n.to_u32() - 1 }
-    }
-    if code == 0 {
-        let count: u64 = 0
-        for c in key.chars() {
-            code = scalar(c)
-            count += 1
-        }
-        if count != 1 || !types_text(code) { return .None }
-    }
-    let (c, m) = settle(code, mods)
-    .Some(Chord { code: c, mods: m, prefixed })
 }
 
-fn Chord.matches(c: Chord, p: Press) -> bool {
+/// Modifiers alone, such as `ctrl+alt`. Nothing when there is another word, or none.
+fn read_modifiers(text: str) -> Option<u8> {
+    let mods: u8 = 0
+    for part in text.split("+") {
+        let m = read_modifier(part)
+        if m == 0 { return .None }
+        mods |= m
+    }
+    .Some(mods)
+}
+
+/// A key without `prefix+`, as the config writes it: `shift+n`, `ctrl+b`, `backtick` or `ctrl++`.
+priv fn read_key(text: str) -> Option<(u32, u8)> {
+    let rest = text.trim()
+    if rest == "+" { return .Some(('+', 0)) }
+    if rest.ends_with("++") { return if read_modifiers(rest[0..rest.len() - 2]) is .Some(mods) { .Some(('+', mods)) } else { .None } }
+    let (key, mods) = ("", 0u8)
+    for part in rest.split("+") {
+        let m = read_modifier(part)
+        mods |= m
+        if m != 0 { continue }
+        if key != "" || part.trim() == "" { return .None }
+        key = part.trim().clone()
+    }
+    let low = std.text.ascii_lower_str(key)
+    for k in named_keys() { if k.0 == low { return .Some((k.1, mods)) } }
+    if low.len() > 1 && low.byte(0) == 'f' {
+        let n = low[1..low.len()].parse_u64() ?? 0
+        if n >= 1 && n <= 35 { return .Some((terminal.KEY_F1 + n.to_u32() - 1, mods)) }
+    }
+    let (code, count) = (0u32, 0u64)
+    for c in key.chars() {
+        code = scalar(c)
+        count += 1
+    }
+    if count != 1 || !types_text(code) { return .None }
+    .Some(if code >= 'A' && code <= 'Z' { (code + 32, mods | terminal.MOD_SHIFT) } else { (code, mods) })
+}
+
+/// A key as the config writes it, with its place: `prefix+shift+n`, or `ctrl+b` for one that works at any time.
+fn Bind.read(text: str, act: Act) -> Option<Bind> {
+    let rest = text.trim()
+    let prefixed = std.text.ascii_lower_str(rest).starts_with("prefix+")
+    let .Some(key) = read_key(if prefixed { rest[7..rest.len()].clone() } else { rest.clone() }) else { return .None }
+    let (code, mods) = settle(key.0, key.1)
+    .Some(Bind { chord: Chord { code, mods, prefixed }, act, says: key_label(key.0, key.1) })
+}
+
+/// A key that stands alone in the config, such as the prefix.
+fn Chord.read(text: str) -> Option<Chord> {
+    let .Some(key) = read_key(text) else { return .None }
+    let (code, mods) = settle(key.0, key.1)
+    .Some(Chord { code, mods })
+}
+
+/// What a key press is, as the config says it.
+fn Press.settled(p: Press) -> (u32, u8) {
     // A terminal that says the key and another character has applied shift already, by the user's own keyboard.
     let letter = unshifted(p.code) >= 'a' && unshifted(p.code) <= 'z'
     let applied = p.key != 0 && p.key != p.code && types_text(p.code) && !letter
-    let (code, mods) = settle(p.code, if applied { p.mods & ~terminal.MOD_SHIFT } else { p.mods })
+    settle(p.code, if applied { p.mods & ~terminal.MOD_SHIFT } else { p.mods })
+}
+
+fn Chord.matches(c: Chord, p: Press) -> bool {
+    let (code, mods) = p.settled()
     c.code == code && c.mods == mods
 }
 
-fn Chord.label(c: Chord) -> str {
+fn Chord.label(c: Chord) -> str { key_label(c.code, c.mods) }
+
+priv fn key_label(code: u32, mods: u8) -> str {
     let out = ""
-    if (c.mods & terminal.MOD_CTRL) != 0 { out.push("ctrl+") }
-    if (c.mods & terminal.MOD_ALT) != 0 { out.push("alt+") }
-    if (c.mods & terminal.MOD_SHIFT) != 0 { out.push("shift+") }
-    if (c.mods & terminal.MOD_SUPER) != 0 { out.push("super+") }
+    for m in [(terminal.MOD_CTRL, "ctrl+"), (terminal.MOD_ALT, "alt+"), (terminal.MOD_SHIFT, "shift+"), (terminal.MOD_SUPER, "super+"), (terminal.MOD_HYPER, "hyper+"), (terminal.MOD_META, "meta+")] {
+        if (mods & m.0) != 0 { out.push(m.1) }
+    }
     for k in named_keys() {
-        if k.1 == c.code && (!types_text(c.code) || c.code == ' ' || c.code == '-') {
+        if k.1 == code && (!types_text(code) || code == ' ') {
             out.push(k.0)
             return out
         }
     }
-    if c.code >= terminal.KEY_F1 && c.code < terminal.KEY_F1 + 12 { out.push("f${c.code - terminal.KEY_F1 + 1}") } else { out.push_scalar(c.code) }
+    if code >= terminal.KEY_F1 && code < terminal.KEY_F1 + 35 { out.push("f${code - terminal.KEY_F1 + 1}") } else { out.push_scalar(code) }
     out
 }
 
 /// Whether the chord is a key that types text, which would never reach a program again.
-priv fn Chord.steals_text(c: Chord) -> bool { !c.prefixed && types_text(c.code) && (c.mods & ~terminal.MOD_SHIFT) == 0 }
-
-/// The bindings that one entry of the config makes. Nothing when a key in it makes no sense.
-fn read_binds(act: Act, keys: str) -> Option<Vec<Bind>> {
-    let out: Vec<Bind> = []
-    if keys.trim() == "" { return .Some(out) }
-    let one = keys.trim()
-    if act is .TabNumber { .. } && one.ends_with("1..9") {
-        for n in 0..9 {
-            let .Some(chord) = Chord.read("${one[0..one.len() - 4]}${n + 1}") else { return .None }
-            if chord.steals_text() { return .None }
-            out.push(Bind { chord, act: .TabNumber { n: n } })
-        }
-        return .Some(out)
-    }
-    let .Some(chord) = Chord.read(one) else { return .None }
-    if chord.steals_text() { return .None }
-    out.push(Bind { chord, act })
-    .Some(out)
-}
-
-/// What a key does: after the prefix (or in navigate mode), or directly.
-fn Config.act(c: Config, p: Press, prefixed: bool) -> Act {
-    for b in c.binds { if b.chord.prefixed == prefixed && b.chord.matches(p) { return b.act } }
-    .None
-}
-
-fn Config.is_prefix(c: Config, p: Press) -> bool { c.prefix.matches(p) }
-
-/// The keys of an action as a person reads them, or nothing. Those after the prefix come without it.
-fn Config.keys_of(c: Config, act: Act) -> str {
-    let out = ""
-    for b in c.binds {
-        let same = if act is .TabNumber { .. } { b.act == Act.TabNumber { n: 0 } } else { b.act == act }
-        if !same { continue }
-        if out != "" { out.push(" / ") }
-        let label = b.chord.label()
-        if act is .TabNumber { .. } && label.ends_with("1") { label.push("..9") }
-        out.push(label)
-    }
-    out
-}
+fn Chord.steals_text(c: Chord) -> bool { !c.prefixed && types_text(c.code) && (c.mods & ~terminal.MOD_SHIFT) == 0 }

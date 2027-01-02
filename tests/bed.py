@@ -1,10 +1,13 @@
 """A test bed: an hc core of its own, and jane on it in a terminal of its own."""
-import base64, json, os, re, socket, struct, subprocess
+import base64, json, os, re, socket, struct, subprocess, sys
+from hc import Client
 from screen import Screen
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CORE = HERE + "/tools/core.sh"
 PREFIX = "\x02"
+# What the emulated terminal can do, whatever terminal or runner the tests themselves run in.
+TERMINAL = ("TERM=xterm-256color", "COLORTERM=truecolor")
 SSH = """#!/bin/sh
 echo $$ >> "$HOME/dials"
 PATH=${PATH#*/near:}
@@ -31,6 +34,35 @@ class Bed:
             with open(f"{self.root}/bin/{name}", "w") as f:
                 f.write(f'#!/bin/sh\nline=$(printf "|%s" "$@")\necho "{name}$line" >>"{self.root}/told"\nfor f; do :; done\n[ ! -f "$f" ] || cp "$f" "{self.root}/played"\n[ ! -e "{self.root}/no-{name}" ]\n')
                 os.fchmod(f.fileno(), 0o755)
+        self.far = {}
+
+    def link(self, name, slow=0):
+        """Starts a second core and links the first to it, as another machine. Returns its folder.
+
+        With `slow`, everything on the line takes so many milliseconds each way."""
+        far = self.core("start")
+        self.far[name] = far
+        os.mkdir(far + "/bin")
+        for program in ("hc", "herdr-core"):
+            os.symlink(os.environ["HC_BIN"], f"{far}/bin/{program}")
+        where = " ".join([f"HOME={far}", f"PATH={far}/bin:/usr/local/bin:/usr/bin:/bin", "SHELL=/bin/bash", "HC_SETTLE_MS=0", "LANG=C.UTF-8", "BASH_SILENCE_DEPRECATION_WARNING=1"]
+            + [f"XDG_{x}={far}/{y}" for x, y in (("RUNTIME_DIR", "run"), ("STATE_HOME", "state"), ("CONFIG_HOME", "config"))])
+        via = f"env -i {where} sh -c"
+        if slow:
+            via = f"env -i {where} {sys.executable} {HERE}/tests/slow.py 1e9 {slow / 1000}"
+        self.hc("machine", "add", "--via", via, "--session", "t", "--name", name)
+        return far
+
+    def kill_line(self, far):
+        """Ends the line to a linked machine, as a network that fails does."""
+        for line in subprocess.run(["ps", "-eo", "pid=,command="], capture_output=True, text=True).stdout.splitlines():
+            pid, command = line.split(None, 1)
+            if command.startswith(far + "/bin/") and " connect" in command:
+                os.kill(int(pid), 9)
+
+    def client(self, name=None):
+        """Another program on the same core, or on that of a linked machine."""
+        return Client((self.far[name] if name else self.root) + "/run/herdr-core/t.sock")
 
     def core(self, *args):
         done = subprocess.run([CORE, *args], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
@@ -97,13 +129,13 @@ class Bed:
         """Starts jane. The one before, if any, is closed."""
         self.leave()
         jane = os.environ.get("JANE", HERE + "/jane")
-        self.app = Screen([CORE, "run", self.root, "env", f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args], cols, rows)
+        self.app = Screen([CORE, "run", self.root, "env", *TERMINAL, f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args], cols, rows)
         return self.app
 
     def another(self, cols=120, rows=34):
         """One more jane on the same core, beside `app`. The caller closes it."""
         jane = os.environ.get("JANE", HERE + "/jane")
-        return Screen([CORE, "run", self.root, jane, "--socket", self.socket], cols, rows)
+        return Screen([CORE, "run", self.root, "env", *TERMINAL, jane, "--socket", self.socket], cols, rows)
 
     def remote(self, before="", session="", args=(), env=(), **size):
         """Starts jane with `--remote box`, and a stand-in for ssh that runs the command here. It notes the process id
@@ -119,7 +151,7 @@ class Bed:
         jane = os.environ.get("JANE", HERE + "/jane")
         where = ["--remote", "box", *(["--session", session] if session else [])]
         path = f"PATH={self.root}/near:{self.root}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        self.app = Screen([CORE, "run", self.root, "env", path, *env, jane, *where, *args], **{"cols": 120, "rows": 34, **size})
+        self.app = Screen([CORE, "run", self.root, "env", *TERMINAL, path, *env, jane, *where, *args], **{"cols": 120, "rows": 34, **size})
         return self.app
 
     def dials(self):
@@ -159,7 +191,8 @@ class Bed:
 
     def stop(self):
         self.leave()
-        self.core("stop", self.root)
+        for root in [self.root, *self.far.values()]:
+            self.core("stop", root)
 
     def send(self, data):
         self.app.send(data)

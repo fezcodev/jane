@@ -14,19 +14,19 @@ Measured against Herdr's own TUI, version 0.9.5, plus what a client of `hc` can 
 | | Status | Notes |
 |---|---|---|
 | Workspaces, tabs, panes from the shared layout | done | Members of the layout that jane does not know are kept. |
-| Workspace name | part | Own name, else the folder of its first terminal. Missing: the top folder of its git checkout. |
+| Workspace name | done | Own name, else the top folder of the git checkout of its first terminal, else the folder itself. |
 | Tab name | done | Own name, else its number. |
-| Last workspace closed | part | Closing it makes a new one. Missing: the empty screen when another client closed it. |
+| Last workspace closed | done | Closing it makes a new one. When another client closed it, the empty screen says how to begin. |
 | Name of a pane | done | |
 | Blocks without a terminal | part | A placeholder. Missing: a file tree for folders. |
 | Zoom, focus, shown workspace and tab belong to this client | part | Missing: kept over a restart. |
 | Agents and their state (blocked, working, done, idle) | done | From what the program reports to `hc`. |
-| Child agents without a pane | missing | |
+| Child agents without a pane | part | They hang under the agent that started them, in the sidebar and in the narrow layout, and the most urgent one raises its parent. Missing: looking into one. |
 | Seen marks, shared with other clients | done | |
 | Terminals outlive jane | done | |
-| Several clients on one core | part | The layout follows other clients. Not tested with two people at once. |
+| Several clients on one core | done | Changes made at the same time all count. `./dev twins` tests it at random. |
 | Named sessions | done | `--session NAME`, or `HC_SESSION`. Also with `--remote`. |
-| Linked machines | missing | |
+| Linked machines | part | Their workspaces and agents show among those of this machine, each under a line for its machine, and work like them. A machine that is away keeps its last screens, faint. Missing: the windows to add, hide and repair machines. |
 
 ## Modes
 
@@ -34,7 +34,7 @@ Measured against Herdr's own TUI, version 0.9.5, plus what a client of `hc` can 
 |---|---|---|
 | Terminal | done | Keys are encoded by Ghostty's library for what the program asked for. |
 | Prefix | done | Twice sends it. |
-| Navigate | part | Up, down, enter, tab, and the bare key of every prefix binding. Missing: machine rows, own keys. |
+| Navigate | done | Up, down, enter, tab, digits, own keys, and the bare key of every prefix binding. With several machines, left and right fold, and escape on a machine makes it the one for new work until you go to a workspace. |
 | Resize | done | |
 | Copy | part | Moving, selecting, copying. Missing: search, words, whole lines. |
 
@@ -46,7 +46,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 |---|---|---|
 | Binding syntax: modifiers, named keys, `1..9`, lists, unbinding | done | |
 | Conflicts and unsafe bindings are told | done | |
-| `prefix` | part | One key. Missing: a list. |
+| `prefix`, `extra_prefixes` | done | One key or a list. |
 | `help`, `detach`, `goto`, `toggle_sidebar`, `workspace_picker` | done | Bindable. |
 | `wall` | done | Only in jane: `prefix+a` shows all terminals at once, live. |
 | `new_workspace`, `rename_workspace`, `close_workspace` | done | Bindable. |
@@ -54,14 +54,15 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `new_tab`, `rename_tab`, `previous_tab`, `next_tab`, `switch_tab`, `close_tab` | done | Bindable. |
 | `split_vertical`, `split_horizontal`, `close_pane`, `rename_pane`, `zoom`, `copy_mode`, `resize_mode` | done | Bindable. |
 | `focus_pane_*`, `swap_pane_*`, `cycle_pane_*` | done | Bindable. |
-| `navigate_*` | missing | Fixed keys for now. |
+| `navigate_*` | done | Bindable, without the prefix. |
 | `open_notification_target` | done | Bindable. |
-| `settings`, `machines`, `reload_config` | missing | |
-| `new_worktree`, `open_worktree`, `remove_worktree` | missing | |
-| `move_tab_previous`, `move_tab_next`, `switch_workspace`, `focus_agent` | missing | |
-| `edit_scrollback`, `clear_pane`, `resize_pane_*`, `remote_image_paste` | missing | |
-| `[keys.indexed]` (an older form) | missing | |
-| `[[keys.command]]` of type `shell`, `pane`, `popup` | missing | |
+| `settings`, `machines`, `reload_config` | missing | They have their keys, which say that jane cannot do it yet. |
+| `new_worktree`, `open_worktree`, `remove_worktree` | missing | As above. |
+| `switch_workspace`, `focus_agent`, `resize_pane_*` | done | Bindable, no default, as in Herdr. |
+| `move_tab_previous`, `move_tab_next`, `edit_scrollback`, `clear_pane` | missing | As above. |
+| `remote_image_paste` | missing | |
+| `[keys.indexed]` (an older form) | done | |
+| `[[keys.command]]` of type `shell`, `pane`, `popup` | part | Read and bound. Missing: running them. |
 | `[[keys.command]]` of type `plugin_action` | not planned | jane has no plugins. |
 
 ## Screen
@@ -69,15 +70,15 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | | Status | Notes |
 |---|---|---|
 | Sidebar, tab bar, panes | done | |
-| Narrow layout for phones | missing | Under 65 columns the sidebar hides. |
+| Narrow layout for phones | done | Up to `ui.mobile_width_threshold` columns (64): a header to touch, and one list of agents, workspaces, tabs and the menu. |
 | Line at the bottom for modes and errors | done | |
-| Sidebar: workspaces with state and git branch | part | Missing: ahead and behind, own rows and rules, worktree groups, scrolling, drag to resize. |
-| Sidebar: agents, the most urgent first | part | Missing: second lines, other sort orders, scrolling. |
-| Narrow sidebar | done | |
-| Glyph styles for states | missing | One style. |
-| Wordmark | part | Plain text. |
-| Tab bar: names, new-tab button | part | Missing: arrows when they do not fit, drag to reorder, entries on the right, at the bottom. |
-| Pane borders, title in the border | part | Missing: the settings for them. |
+| Sidebar: workspaces with state and git branch | part | With own rows and rules (`ui.sidebar.spaces`), folding groups, scrolling, and its width by mouse. Missing: the git data for ahead and behind and for the groups of worktrees. |
+| Sidebar: agents, by workspace or the most urgent first | done | With own rows and rules, also by agent, and `$name` for a label of the terminal (`ui.sidebar.agents`). |
+| Collapsed sidebar: a rail of four columns, or none | done | |
+| Glyph styles for states | done | `ui.status_indicators`. |
+| Wordmark | done | jane's own, in one row, without a line under it. It writes itself at the start, and a click lets light run through it. `ui.logo_motion = false` keeps it still. |
+| Tab bar: names, new-tab button, arrows when they do not fit, entries on the right, at the bottom | done | The clock knows the usual signs of `strftime`. |
+| Pane borders, title in the border | done | |
 | Scrollbar | part | Shown. Missing: click and drag. |
 | Marked text, cursor of copy mode | done | |
 | Links: hover and click | missing | |
@@ -98,7 +99,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | Settings | missing | |
 | Worktrees | missing | |
 | Machine manager | missing | |
-| Update notice | part | Newer releases of jane and `hc` with their notes; `u` updates `hc`. Missing: the menu entry and a short message. |
+| Update notice | part | Newer releases of jane and `hc` with their notes; `u` updates `hc`. It shows as a dot before `menu`, in navigate mode and in the narrow layout. Missing: a short message. |
 | Agent integrations, onboarding, product news | not planned | They belong to Herdr's app and to `hc`. |
 
 ## Mouse
@@ -107,13 +108,13 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 |---|---|---|
 | Click on workspaces, tabs, panes, agents | done | |
 | Drag pane borders | done | |
-| Drag the sidebar's edge, its two parts, and tabs | missing | |
+| Drag the sidebar's edge, its two parts, its scrollbars, workspaces and tabs | done | |
 | Wheel in panes | done | Programs that ask for the mouse get it. |
 | Wheel in windows | done | |
-| Wheel in the sidebar | missing | |
+| Wheel in the sidebar and on the tabs | done | |
 | Select by dragging, a word by double click, copied at once | part | Missing: the setting that turns copying off. |
 | Right click, and passing it on | missing | |
-| `mouse_capture = false` | missing | |
+| `mouse_capture = false` | done | From the next start. |
 
 ## Titles, notifications, sounds
 
@@ -126,27 +127,29 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | Sounds per state and per agent (`ui.sound`) | done | jane computes its own two sounds. `path`, `done_path` and `request_path` name others, as MP3. `JANE_DISABLE_SOUND` or `HERDR_DISABLE_SOUND` turns them off. |
 | Several clients on one machine | done | Of those that share a core, one plays the sounds and asks the system. |
 | Bell, and OSC 52 for the clipboard | done | Programs cannot read the clipboard. |
-| Light and dark themes by the host's background | part | jane knows the mode of the host. Missing: themes that follow it. |
+| Light and dark themes by the host's background | done | `theme.auto_switch`. |
 
 ## Config
 
-`~/.config/jane/config.toml`, or `--config FILE`. What makes no sense is told at the start, and the rest counts.
+`~/.config/jane/config.toml`, or `--config FILE`. After a value of the wrong kind the defaults count, as in Herdr. Anything else that makes no sense is told at the start, and the rest counts.
 
 | | Status | Notes |
 |---|---|---|
 | `[keys]` | part | See above. |
-| `[theme]` `name`, `custom` | part | One theme, `terminal`, which uses the colors of your terminal. Each color can be changed. Missing: the other 17 themes, light and dark. |
-| `ui.sidebar_width` | done | |
+| `[theme]` `name`, `custom` | done | All 18 themes, and each of the 19 colors by itself. |
+| `[theme]` `auto_switch`, `dark_name`, `light_name`, `custom.dark`, `custom.light` | done | Follows what the terminal says about its mode, or else about its background. |
+| The sidebar, the tab bar, the borders and the narrow layout in `[ui]` | done | Also `[ui.sidebar]`. A color of a token may also be a name. Tokens, entries and rules with a key that jane does not know are told, and still count. |
+| `ui.accent` (an older form) | done | |
 | `ui.toast`, `ui.sound`, `ui.window_title` | done | |
-| The rest of `[ui]`, with the sidebar | missing | |
+| Every other setting below | part | Read and checked, and a mistake in it is told. Missing: what it does. |
 | `[terminal]`: shell, folder of new terminals, images | missing | New terminals start in the folder of the focused one. |
 | `[update]` | done | `version_check`. `channel` and `manifest_check` have no meaning here and are accepted. |
 | `worktrees.directory`, `advanced.scrollback_limit_bytes` | missing | The scrollback holds 10 MB for each pane. |
 | `experimental.allow_nested` | part | For another `hc` than the one around it. In its own it never opens, because it would show itself in itself. |
 | Cursor settings for CJK input | missing | |
 | `experimental.switch_ascii_input_source_in_prefix` | missing | Possible through C on macOS; nobody has tried. |
-| `[session]`, `[server]`, `[remote]`, `onboarding` | not planned | They belong to `hc`. They should be accepted without a complaint. |
-| Reload, preferences kept over a restart | missing | |
+| `[session]`, `[server]`, `[remote]`, `onboarding` | not planned | They belong to `hc`. They are accepted without a complaint. |
+| Reload, preferences kept over a restart | missing | The width of the sidebar, its parts, its order and what is folded in it last as long as jane runs. |
 
 ## Command line
 

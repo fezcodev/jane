@@ -13,16 +13,22 @@ jane is unofficial and not affiliated with Herdr.
 
 ![All terminals at once](docs/wall.svg)
 
+In a window as narrow as a phone's, one list leads everywhere:
+
+<img src="docs/narrow.svg" width="280" alt="The list of agents and workspaces in a narrow window">
+
 ## What works
 
 - Terminals in workspaces, tabs and split panes, drawn with Ghostty's terminal library
 - The mouse: select and copy, scroll back, move borders, click tabs and agents
-- Copy mode, a finder for panes, and a list of agents with what each is doing
+- Copy mode and a finder for panes
+- A sidebar with workspaces, and with every agent, its state and the agents that it started. You choose what its rows say
+- A layout for phones and other narrow windows
 - `ctrl+b a`: all terminals at once, live, with those that wait for you marked
 - Tells you when an agent waits for you or is done, with a sound, and as a notification if you turn that on
 - `jane --remote HOST`: the terminals on another machine, over ssh. A dead line is left after about 2.5 seconds, and the last screen stays until the new one is there
 
-**Not yet:** a settings window, more themes, images, worktrees. [docs/parity.md](docs/parity.md) has the whole list.
+**Not yet:** a settings window, images, worktrees. [docs/parity.md](docs/parity.md) has the whole list.
 
 ## Install
 
@@ -44,7 +50,7 @@ jane update 0.1.0     # or a certain one, which is also the way back
 
 To remove it, delete `~/.local/bin/jane` and `~/.config/jane`.
 
-**Updates.** At the start and every 30 minutes, jane looks for a newer release of itself and of `hc`, and shows `● update` at the top of the sidebar. A click says what is new. For that it reads one small public file from GitHub and one from herdr.dev. It sends nothing about you or your terminals; the two servers see your address, as with every download. To turn it off:
+**Updates.** At the start and every 30 minutes, jane looks for a newer release of itself and of `hc`, and then puts a dot before `menu` in the sidebar. A click there says what is new. For that it reads one small public file from GitHub and one from herdr.dev. It sends nothing about you or your terminals; the two servers see your address, as with every download. To turn it off:
 
 ```toml
 [update]
@@ -90,12 +96,21 @@ prefix = "backtick"                       # instead of ctrl+b
 new_tab = ["prefix+c", "ctrl+alt+t"]      # the names are in src/bindings.blood
 zoom = ""                                 # no key
 
-[theme.custom]                            # the names are in src/theme.blood
+[theme]
+name = "tokyo-night"                      # catppuccin by default; the names are in src/themes.blood
+
+[theme.custom]                            # single colors on top; the names are in src/theme.blood
 accent = "#ff8000"
 
 [ui]
 sidebar_width = 30
+agent_panel_sort = "priority"             # the agents that wait for you come first
+status_indicators = "symbols"             # states differ by shape, and not only by color
+tab_bar_right = [{ type = "zoom" }, { type = "datetime", format = "%H:%M" }, { type = "command", command = "uptime -p" }]
 window_title = "{hostname}: {workspace}"  # also {tab}, {pane}, {terminal_title}; "" leaves the title alone
+
+[ui.sidebar.agents]                       # the rows for each agent; [ui.sidebar.spaces] has those of a workspace
+rows = [["state_icon", "workspace", "tab"], [{ token = "state_text", rules = [{ equals = "blocked", fg = "#ff5555" }] }, "terminal_title_stripped"]]
 
 [ui.toast]
 delivery = "system"                       # when an agent waits or is done: off, herdr (a card in jane), terminal, system
@@ -108,6 +123,8 @@ request_path = "waits.mp3"                # your own sounds, beside this file
 [ui.sound.agents]
 codex = "off"
 ```
+
+`name = "terminal"` takes the 16 colors of your terminal. A value of the wrong kind, such as a text where a number belongs, makes jane use its defaults for everything, and it says so.
 
 `ctrl+b o` opens the pane that the card on the screen is about.
 

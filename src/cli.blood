@@ -45,7 +45,7 @@ fn read_command(args: [str]) -> Result<Command, str> {
                 if i + 1 < args.len() { return .Err("update takes one version at most") }
                 let to = if i < args.len() { args[i].clone() } else { "" }
                 if to != "" && !is_version(to) { return .Err("$to is no version; they look like 0.2.0") }
-                return .Ok(.Update { to: bare(to) })
+                return .Ok(.Update { to: unmarked(to) })
             }
             _ => return .Err("there is no argument $word")
         }
@@ -56,12 +56,12 @@ fn read_command(args: [str]) -> Result<Command, str> {
     .Ok(.Open { how })
 }
 
-priv fn bare(version: str) -> str { if version.starts_with("v") { version[1..version.len()].clone() } else { version.clone() } }
+priv fn unmarked(version: str) -> str { if version.starts_with("v") { version[1..version.len()].clone() } else { version.clone() } }
 
-priv fn is_version(text: str) -> bool { (try semver.Version.parse(bare(text))) is .Ok(_) }
+priv fn is_version(text: str) -> bool { (try semver.Version.parse(unmarked(text))) is .Ok(_) }
 
 /// Whether release `a` is newer than `b`. What cannot be read is never newer.
 fn newer(a: str, b: str) -> bool {
-    let (one, two) = (try semver.Version.parse(bare(a)), try semver.Version.parse(bare(b)))
+    let (one, two) = (try semver.Version.parse(unmarked(a)), try semver.Version.parse(unmarked(b)))
     match (one, two) { (.Ok(x), .Ok(y)) => x > y, _ => false }
 }

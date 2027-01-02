@@ -9,8 +9,8 @@ def start(t, jane=None, hc=None, line="exit 1", **more):
 
 
 def open_notice(t):
-    t.see("● update", 15)
-    t.click(*t.find("● update"))
+    t.see("● menu", 15)
+    t.click(*t.find("● menu"))
     t.see("● update ready")
 
 
@@ -38,7 +38,7 @@ def test_the_notes_scroll_in_a_small_window(t):
 def test_nothing_new_shows_nothing(t):
     start(t, jane="0.0.1", hc="0.0.1")
     t.wait(8)
-    same("● update" in t.app.text(), False)
+    same("● menu" in t.app.text(), False)
 
 
 def test_the_config_turns_the_check_off(t):
@@ -47,7 +47,7 @@ def test_the_config_turns_the_check_off(t):
         f.write("[update]\nversion_check = false\n")
     start(t, jane="99.0.0")
     t.wait(8)
-    same("● update" in t.app.text(), False)
+    same("● menu" in t.app.text(), False)
 
 
 def test_hc_updates_from_the_window(t):
@@ -56,7 +56,7 @@ def test_hc_updates_from_the_window(t):
     t.see("hc  .* → 99.0.0")
     t.send("u")
     t.see("Updating hc")
-    t.gone("● update", 10)
+    t.gone("● menu", 10)
     with open(t.root + "/asked") as f:
         same(f.read(), f"update --json {t.socket}\n")
 
@@ -104,3 +104,15 @@ def test_over_ssh_it_updates_the_hc_over_there(t):
     with open(t.root + "/there") as f:
         same(f.read(), "update --json t\n")
     same(os.path.exists(t.root + "/asked"), False)
+
+
+def test_a_new_release_shows_in_navigate_mode_and_in_a_narrow_window(t):
+    start(t, jane="99.0.0")
+    t.see("● menu", 15)
+    t.act("w")
+    t.see("NAVIGATE .* update ready$")
+    t.start(env=t.newer(None, "exit 1", "99.0.0"), cols=48, rows=30)
+    t.act("w")
+    t.see("● update ready", 15)
+    t.click(*t.find("● update ready"))
+    t.see("run `jane update`")

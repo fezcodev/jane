@@ -1,0 +1,106 @@
+/// Reading one table of the config file. A value of the wrong kind spoils the whole section, and a key that
+/// nobody asked for is only told.
+namespace jane
+
+struct Section {
+    /// Where it is in the file, such as `ui.toast`. Empty for the whole file.
+    at: str = ""
+    entries: Vec<toml.Entry> = []
+    asked: Vec<str> = []
+    /// Nothing of the section counts when there is something in here.
+    wrong: Vec<str> = []
+    /// What the user should know although the section counts.
+    notes: Vec<str> = []
+    /// It counts at the start, but a reload keeps what was there before.
+    weak: bool = false
+}
+
+fn Section.of(at: str, v: toml.Value) -> Section {
+    let s = Section { at: at.clone() }
+    if v is .Table { entries } { for e in entries { s.entries.push(e.clone()) } } else { s.wrong.push("config: $at must be a table") }
+    s
+}
+
+fn Section.path(s: Section, key: str) -> str { if s.at == "" { key.clone() } else { "${s.at}.$key" } }
+
+fn Section.fail(mut s: Section, key: str, why: str) { s.wrong.push("config: ${s.path(key)} $why") }
+
+fn Section.note(mut s: Section, key: str, why: str) { s.notes.push("config: ${s.path(key)} $why") }
+
+/// For what has a sensible stand-in at the start, but must not replace something that works.
+fn Section.weaken(mut s: Section, key: str, why: str) {
+    s.note(key, why)
+    s.weak = true
+}
+
+fn Section.value(mut s: Section, key: str) -> Option<toml.Value> {
+    s.asked.push(key.clone())
+    let .Some(i) = s.entries.find_index({ e => e.key == key }) else { return .None }
+    .Some(s.entries[i].value.clone())
+}
+
+/// A table inside this one. Give it back with `join`.
+fn Section.table(mut s: Section, key: str) -> Section {
+    if s.value(key) is .Some(v) { Section.of(s.path(key), v) } else { Section { at: s.path(key) } }
+}
+
+/// Takes over what was found in a table inside this one.
+fn Section.join(mut s: Section, move inner: Section) {
+    inner.finish()
+    s.wrong.append_cloned(inner.wrong)
+    s.notes.append_cloned(inner.notes)
+    s.weak = s.weak || inner.weak
+}
+
+/// Tells the keys that nobody asked for.
+fn Section.finish(mut s: Section) {
+    for e in s.entries { if !s.asked.contains(e.key) { s.notes.push("config: jane does not know ${s.path(plain_key(e.key))}") } }
+}
+
+/// A key as the file writes it: in quotes when it must be.
+fn plain_key(key: str) -> str { if toml.is_valid_bare_key(key) { key.clone() } else { toml.format_toml_string(key) } }
+
+fn Section.flag(mut s: Section, key: str, otherwise: bool) -> bool { s.maybe_flag(key) ?? otherwise }
+
+fn Section.maybe_flag(mut s: Section, key: str) -> Option<bool> {
+    let .Some(v) = s.value(key) else { return .None }
+    if v is .Bool { v: on } { return .Some(on) }
+    s.fail(key, "must be true or false")
+    .None
+}
+
+fn Section.text(mut s: Section, key: str, otherwise: str) -> str {
+    let .Some(v) = s.value(key) else { return otherwise.clone() }
+    if v is .Str { v: text } { return text.clone() }
+    s.fail(key, "must be a text in quotes")
+    otherwise.clone()
+}
+
+fn Section.texts(mut s: Section, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(v) = s.value(key) else { return out }
+    let fits = v is .Array { .. }
+    if v is .Array { items } { for x in items { if x is .Str { v: text } { out.push(text.clone()) } else { fits = false } } }
+    if !fits { s.fail(key, "must be a list of texts") }
+    out
+}
+
+fn Section.number(mut s: Section, key: str, otherwise: u64, least: u64, most: u64) -> u64 {
+    let .Some(v) = s.value(key) else { return otherwise }
+    if v is .Int { v: n } && n >= least.to_i64() && n <= most.to_i64() { return n.to_u64() }
+    s.fail(key, "must be a whole number from $least to $most")
+    otherwise
+}
+
+/// One of some words, as its place in the list.
+fn Section.choice(mut s: Section, key: str, words: [str], otherwise: u64) -> u64 {
+    let .Some(v) = s.value(key) else { return otherwise }
+    if v is .Str { v: text } && words.find_index({ w => w == text }) is .Some(i) { return i }
+    let list = ""
+    for i in 0..words.len() {
+        if i > 0 { list.push(if i + 1 == words.len() { " or " } else { ", " }) }
+        list.push("\"${words[i]}\"")
+    }
+    s.fail(key, "must be $list")
+    otherwise
+}

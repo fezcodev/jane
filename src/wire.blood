@@ -361,7 +361,7 @@ priv fn Wire.failed(mut w: Wire, mut a: App, kind: Trouble, why: str, at: u64) n
     }
     w.refused = kind == Trouble.Login
     a.cut(why, kind != Trouble.Line)
-    if kind == Trouble.Line { w.retry(at) } else if kind == Trouble.Login && !a.slot.ready { w.wants_terminal = true }
+    if kind == Trouble.Line { w.retry(at) } else if kind == Trouble.Login && !a.is_loaded() { w.wants_terminal = true }
 }
 
 priv fn Wire.retry(mut w: Wire, since: u64) {

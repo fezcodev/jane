@@ -71,15 +71,37 @@ struct App {
     mode_told: bool = false
 
     // upkeep.blood
-    checking: Vec<str> = []
+    /// Something about the terminals or the layout is not as it was at the last tick.
+    moved: bool = true
+    kept_up_ns: u64 = 0
+    /// When hc was last asked whether a terminal is still there.
+    checked: Map<str, u64> = Map.new()
+    /// The tabs of terminals that are about to come.
+    launching: Vec<str> = []
     places: Map<str, str> = Map.new()
     seen: Map<str, u64> = Map.new()
 
+    // model.blood
+    model: Model = Model {}
+
+    // picture.blood
+    pictures: Pictures = Pictures {}
+
+    // logo.blood
+    logo: Logo = Logo {}
+
+    // status.blood
+    status: Status = Status {}
+
     // git.blood
-    branches: Map<str, Branch> = Map.new()
+    checkouts: Vec<Checkout> = []
+
+    // machines.blood
+    machines: Machines = Machines {}
 
     // doc.blood and view.blood
-    slot: Slot = Slot {}
+    /// The spaces of all shown machines, which only machines.blood changes.
+    doc: Doc = Doc {}
     cols: u16 = 80
     rows: u16 = 24
     space: str = ""
@@ -90,14 +112,15 @@ struct App {
     last_pane: str = ""
     zoomed: Vec<str> = []
     host_focused: bool = true
-    collapsed: bool = false
+    side: SideState = SideState {}
     regions: Regions = Regions {}
     tiles: Tiles = Tiles {}
 
     // input.blood
     keys: Keys
     mode: Mode = .Terminal
-    nav: str = ""
+    // nav.blood
+    nav: Option<Nav> = .None
 
     // mouse.blood
     drag: Drag = .None

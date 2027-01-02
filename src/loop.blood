@@ -9,7 +9,7 @@ priv struct Shown { rev: u64 = 0, at: u64 = 0, shape: terminal.CursorShape = .De
 
 /// Runs until the user leaves. Returns the exit code.
 fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
-    let h = terminal.Host.open_options(terminal.HostOptions {})
+    let h = terminal.Host.open_options(terminal.HostOptions { mouse: a.config.ui.mouse_capture })
     if !h.is_tty() {
         let _ = h.close()
         say("needs a terminal")
@@ -30,8 +30,8 @@ fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Cl
             code = h.close()
             if a.quit || why != "" || !w.wants_terminal { break }
             why = w.ask(mut a, wake)
-            if why != "" && !a.slot.ready { break }
-            h = terminal.Host.open_options(terminal.HostOptions {})
+            if why != "" && !a.is_loaded() { break }
+            h = terminal.Host.open_options(terminal.HostOptions { mouse: a.config.ui.mouse_capture })
         }
         if a.updates.busy { say("waiting until hc is updated") }
         todo.close()
@@ -78,6 +78,8 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
     let u = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, ws.ws_col, ws.ws_row)
     a.resized(ws.ws_col, ws.ws_row, ws.ws_xpixel.to_u32(), ws.ws_ypixel.to_u32())
     a.timers.set(.Tick, now() + TICK_NS)
+    a.start_status()
+    a.play(.Write { step: 0 })
     if a.updates.on { a.timers.set(.Updates, now() + CHECK_FIRST_NS) }
     let keys: [u8; 65536] = [0; 65536]
     let shown = Shown {}
@@ -87,6 +89,7 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         a.take_screens()
         if a.stale { a.relayout() }
         if a.is_away() { a.look_away(std.sys.Clock.wall().ns.to_u64()) }
+        a.freshen()
         let held = a.held_until()
         if a.dirty && held == 0 && now() >= shown.at + FRAME_NS && !show(mut a, mut h, mut u, mut shown) { break }
         if !a.dirty || held > 0 { a.pay() }
