@@ -16,6 +16,8 @@ def test_two_prefixes_and_numbered_keys(t):
     t.see(r"^.{27,40} 2 ")
     # The prefix twice types it.
     t.see(r"^.{26}.*[$#%]$")
+    t.send("PS1='ready> '; clear\r")
+    t.see(r"^.{26}ready>$")
     t.send("echo ``")
     t.see(r"echo `$")
 

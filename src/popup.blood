@@ -34,7 +34,7 @@ struct Popup {
     tile: Option<Tile> = .None
 }
 
-/// A program that has not started after this long may never do so.
+/// A program that has not started after this long may never do so, and a machine that is silent for so long may hang.
 priv const STUCK_NS: u64 = 1_000_000_000
 priv const OWNER_LABEL: str = "jane.owner"
 
@@ -186,6 +186,10 @@ fn App.popup_key(mut a: App, p: Press) -> bool needs { Gh } {
     let term = a.popup.term.clone()
     // A program that no key reaches must not keep the user in.
     let stuck = a.why_stuck()
+    // Only an answer shows that a linked machine still gets keys. hc takes long to notice when one hangs.
+    if machine_of(term) != "" && !is_pending(term) && !a.popup.peek && a.checking(term) is .None {
+        a.ask("terminal.get", "{\"terminal\":${quote(term)}}", .Check { address: term.clone() })
+    }
     let peek = a.popup.peek || stuck != ""
     if !peek && a.mode == Mode.Prefix {
         a.mode = .Terminal
@@ -211,12 +215,19 @@ fn App.popup_key(mut a: App, p: Press) -> bool needs { Gh } {
     true
 }
 
+/// Since when hc owes an answer about this terminal.
+priv fn App.checking(a: App, term: str) -> Option<u64> {
+    for x in a.asks.values_view() { if x.what is .Check { address } && address == term { return .Some(x.at) } }
+    .None
+}
+
 /// Why the program of a popup that jane started gets no keys, or empty.
 priv fn App.why_stuck(a: App) -> str {
     let p = a.popup
     if p.peek { return "" }
     if a.is_cut_off(p.term) { return "${machine_of(p.term)} is not connected" }
-    if is_pending(p.term) && now() > p.asked_ns + STUCK_NS { "${if p.machine == "" { "hc" } else { p.machine.clone() }} does not answer" } else { "" }
+    let since = if is_pending(p.term) { Option.Some(p.asked_ns) } else { a.checking(p.term) }
+    if since is .Some(at) && now() > at + STUCK_NS { "${if p.machine == "" { "hc" } else { p.machine.clone() }} does not answer" } else { "" }
 }
 
 /// The keys that leave a popup which does not take every key.
