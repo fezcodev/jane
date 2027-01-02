@@ -117,6 +117,11 @@ fn App.paste_into(mut a: App, address: str, text: [u8]) needs { Gh } {
     if !a.panes[i].vt.is_open() { return }
     a.pulse.typed = now()
     if a.refuses(i) { return }
+    // Only its program knows whether lines come framed, and unframed each of them would run.
+    if a.panes[i].link is .Idle | .Attaching && (std.bytes.find_byte(text, 0, text.len(), 10) < text.len() || std.bytes.find_byte(text, 0, text.len(), 13) < text.len()) {
+        a.fail_with("the terminal is still starting: paste again in a moment")
+        return
+    }
     let bytes = a.panes[i].vt.paste(text)
     a.panes[i].vt.to_bottom()
     a.soak(i)

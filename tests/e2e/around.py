@@ -143,7 +143,7 @@ def test_workspaces_and_tabs_move_by_the_mouse(t):
     (x, y), (to, _) = t.find("red"), t.find("blue")
     t.drag(x, y, to, y)
     t.see("green .*blue .*red")
-    same([tab["name"] for tab in c.layout()[0]["spaces"][0]["tabs"]], ["green", "blue", "red"])
+    t.until("hc has it too", lambda: [tab["name"] for tab in c.layout()[0]["spaces"][0]["tabs"]] == ["green", "blue", "red"])
 
 
 def test_more_tabs_than_fit(t):

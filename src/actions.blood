@@ -36,7 +36,7 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .TabNumber(n) => { if here && n < a.doc.spaces[a.space_at].tabs.len() { a.show_tab(a.doc.spaces[a.space_at].tabs[n].id.clone()) } }
         .SplitRight => a.split(false)
         .SplitDown => a.split(true)
-        .ClosePane => a.ask_close_pane(a.pane())
+        .ClosePane => { if a.sees_pane() { a.ask_close_pane(a.pane()) } else { a.fail_with("the focused pane is not on the screen") } }
         .RenamePane => a.ask_pane_name(a.pane())
         .Zoom => {
             let id = a.tab()

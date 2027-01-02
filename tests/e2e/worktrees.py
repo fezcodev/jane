@@ -44,7 +44,12 @@ def round_trip(t, c, root):
     t.send("\r")
     t.until("a worktree", lambda: "topic-one" in git(path, "worktree", "list"))
     made = os.path.realpath(root) + "/.herdr/worktrees/app/topic-one"
-    t.until("its workspace", lambda: [s["folder"] for s in c.layout()[0]["spaces"]][-1] == made)
+
+    def folders():
+        # The test's folder has two names where /tmp is a link.
+        return [os.path.realpath(s["folder"]) for s in c.layout()[0]["spaces"]]
+
+    t.until("its workspace", lambda: folders()[-1] == made)
     t.gone("create and open")
     # It hangs under the workspace of the repository.
     t.see("topic/one", 15)
@@ -54,7 +59,7 @@ def round_trip(t, c, root):
     # Its workspace closes, and comes back from the list.
     t.act("D")
     t.send("\r")
-    t.until("no workspace for it", lambda: made not in str(c.layout()[0]))
+    t.until("no workspace for it", lambda: made not in folders())
     x, y = t.find("app-space")
     t.click(x, y)
     t.app.mouse(2, x, y)
@@ -65,7 +70,7 @@ def round_trip(t, c, root):
     t.send("/topic")
     t.see("1/2 checkouts")
     t.send("\r")
-    t.until("its workspace again", lambda: made in str(c.layout()[0]))
+    t.until("its workspace again", lambda: made in folders())
     t.see("topic/one", 15)
     with open(made + "/file", "a") as f:
         f.write("two\n")
@@ -76,10 +81,13 @@ def round_trip(t, c, root):
     t.see("worktrees/app/topic-one")
     t.send("\r")
     t.see("will be deleted for good")
+    # A key that is still held down is no second yes.
+    t.send("\r\r")
+    t.wait(1)
     same(os.path.exists(made), True)
-    t.send("\r")
+    t.send("y")
     t.until("no worktree", lambda: not os.path.exists(made))
-    t.until("no workspace for it", lambda: made not in str(c.layout()[0]))
+    t.until("no workspace for it", lambda: made not in folders())
     if "topic/one" not in git(path, "branch"):
         raise Failed("the branch is gone")
 

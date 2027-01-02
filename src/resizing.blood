@@ -24,42 +24,50 @@ priv fn App.divider(a: App, side: Side) -> Option<(str, u64)> {
 
 /// A key moves the border of the focused pane on the side that it names, or else the one on the other side.
 fn App.push_seam(mut a: App, side: Side) needs { Gh } {
-    if a.space == "" || a.tiles.zoomed { return }
+    if !a.has_tab() || a.tiles.zoomed { return }
     let .Some(d) = a.divider(side) else { return }
     let .Some(i) = a.tiles.seams.find_index({ s => s.node == d.0 && s.index == d.1 }) else { return }
     let s = a.tiles.seams[i]
     let step = (if s.column { s.area.h } else { s.area.w }).to_f64() * RESIZE_STEP
     let first = s.len.to_f64() * s.first / (s.first + s.second)
-    let e = a.weighed(d.0, d.1, if side is .Down | .Right { first + step } else { first - step }, s.len, s.first + s.second)
+    let e = a.weighed(d.0, a.beside(d.0, d.1), if side is .Down | .Right { first + step } else { first - step }, s.len, s.first + s.second)
     if e is .Some(x) { a.edit(x.clone()) }
+}
+
+/// What lies on the two sides of a border. Another program can change the tree while it is dragged, so its place alone
+/// does not tell which border it was.
+fn App.beside(a: App, node: str, index: u64) -> (str, str) {
+    let .Some(at) = a.doc.place(node) else { return ("", "") }
+    let .Some(n) = a.doc.spaces[at.0].tabs[at.1].root.find(node) else { return ("", "") }
+    n.neighbors(index) ?? ("", "")
 }
 
 /// The change that gives the pane before a border so many of the `len` cells that it shares with the one after it.
 /// Each of them keeps a tenth.
-priv fn App.weighed(a: App, node: str, index: u64, cells: f64, len: u16, weight: f64) -> Option<Edit> {
+priv fn App.weighed(a: App, node: str, kids: (str, str), cells: f64, len: u16, weight: f64) -> Option<Edit> {
     let .Some(at) = a.doc.place(node) else { return .None }
     let .Some(n) = a.doc.spaces[at.0].tabs[at.1].root.find(node) else { return .None }
     if len == 0 || !n.allows("resizable") { return .None }
     let first = std.num.min<f64>(std.num.max<f64>(cells / len.to_f64(), 0.1), 0.9) * weight
-    .Some(.Weigh { node: node.clone(), index, first, second: weight - first })
+    .Some(.Weigh { node: node.clone(), one: kids.0.clone(), other: kids.1.clone(), first, second: weight - first })
 }
 
 /// The mouse drags a border. The layout changes only here until the button is let go.
 fn App.drag_seam(mut a: App, x: u16, y: u16, done: bool) needs { Gh } {
-    let .Seam { node, index, column, start, grab, len, weight, .. } = a.drag.clone() else { return }
+    let .Seam { node, kids, column, start, grab, len, weight, .. } = a.drag.clone() else { return }
     let cells = (if column { y } else { x }).to_i64() + grab - start.to_i64()
-    let moved = a.weighed(node, index, cells.to_f64(), len, weight)
-    if done { if moved is .Some(e) { a.edit(e.clone()) } } else { a.drag = .Seam { node: node.clone(), index, column, start, grab, len, weight, to: moved } }
+    let moved = a.weighed(node, kids, cells.to_f64(), len, weight)
+    if done { if moved is .Some(e) { a.edit(e.clone()) } } else { a.drag = .Seam { node: node.clone(), kids: kids.clone(), column, start, grab, len, weight, to: moved } }
     a.stale = true
     a.dirty = true
 }
 
 /// A tab as it looks while one of its borders is dragged, or nothing for every other tab.
 fn App.preview(a: App, t: Tab) -> Option<Tab> {
-    let .Seam { to: .Some(.Weigh { node, index, first, second }), .. } = a.drag else { return .None }
+    let .Seam { to: .Some(.Weigh { node, one, other, first, second }), .. } = a.drag else { return .None }
     if !t.root.holds(node) { return .None }
     let own = t.clone()
-    own.root.weigh(node, index, first, second)
+    own.root.weigh(node, one, other, first, second)
     .Some(own)
 }
 

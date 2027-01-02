@@ -127,7 +127,7 @@ fn App.draw_goto(mut a: App, mut g: terminal.Grid, mut w: Goto) -> HostCursor {
         let row = Box4 { y: rows.y + i, h: 1, ..rows }
         let host = f.all[f.shown[k]].to is .Machine { .. }
         let last = k + 1 >= f.shown.len() || f.all[f.shown[k + 1]].is_head()
-        draw_spot(mut g, row, f.all[f.shown[k]], look, k == at, last, if many && !host { 2 } else { 0 })
+        a.draw_spot(mut g, row, f.all[f.shown[k]], k == at, last, if many && !host { 2 } else { 0 })
         a.hit(row, f.all[f.shown[k]].to.clone())
     }
     if below == 3 && f.shown.len() > 0 {
@@ -143,7 +143,8 @@ fn App.draw_goto(mut a: App, mut g: terminal.Grid, mut w: Goto) -> HostCursor {
     cursor
 }
 
-priv fn draw_spot(mut g: terminal.Grid, row: Box4, p: Spot, look: Theme, chosen: bool, last: bool, indent: u16) {
+priv fn App.draw_spot(a: App, mut g: terminal.Grid, row: Box4, p: Spot, chosen: bool, last: bool, indent: u16) {
+    let look = a.config.theme
     let plain = chosen || p.stale
     let base = if p.stale { on(faint(look.overlay0), if chosen { look.surface0 } else { look.panel_bg }) } else if chosen { look.badge(look.accent) } else { on(ink(look.text), look.panel_bg) }
     if p.is_head() { base = terminal.style_full(base.fg, base.bg, terminal.attr_with(base.attr, terminal.ATTR_BOLD)) }
@@ -160,7 +161,7 @@ priv fn draw_spot(mut g: terminal.Grid, row: Box4, p: Spot, look: Theme, chosen:
     let x = row.x + indent + p.depth * 2 - 1
     x = put(mut g, x, row.y, less(end, x), if last { "└─ " } else { "├─ " }, soft)
     if p.here { x = put(mut g, x, row.y, less(end, x), "◆ ", base) }
-    x = put(mut g, x, row.y, less(end, x), p.mood.icon(), if plain { base } else { on(ink(p.mood.color(look)), look.panel_bg) })
+    x = put(mut g, x, row.y, less(end, x), a.glyph(p.mood), if plain { base } else { on(ink(p.mood.color(look)), look.panel_bg) })
     let _ = put(mut g, x + 1, row.y, less(end, x + 2), p.label, base)
     if side == 0 { return }
     let _ = put(mut g, end + 1, row.y, 11, if p.depth > 1 { "child" } else if p.agent != "" { p.agent.clone() } else { "terminal" }, soft)

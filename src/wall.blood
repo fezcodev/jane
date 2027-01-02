@@ -113,7 +113,7 @@ priv fn App.draw_wall_head(mut a: App, mut g: terminal.Grid, row: Box4, f: Finde
         let count: u64 = 0
         for s in f.all { if s.depth == 1 && s.mood == m { count += 1 } }
         if count == 0 && f.mood != m { continue }
-        let label = " ${m.icon()} $count ${m.word()} "
+        let label = " ${a.glyph(m)} $count ${m.word()} "
         let w = width_of(label)
         if room.w < w + 24 { continue }
         let at = Box4 { x: room.right() - w, w, ..row }
@@ -172,7 +172,7 @@ fn App.draw_wall(mut a: App, mut g: terminal.Grid, mut l: Lanes, mut w: Wall) ->
         }
         let m = f.all[f.shown[i]]
         let inner = frame(mut g, area, ink(if i == at { look.accent } else if m.mood.rank() > Mood.Idle.rank() { m.mood.color(look) } else { look.overlay0 }))
-        let x = put(mut g, area.x + 1, area.y, less(area.w, 2), " ${m.mood.icon()} ", ink(m.mood.color(look)))
+        let x = put(mut g, area.x + 1, area.y, less(area.w, 2), " ${a.glyph(m.mood)} ", ink(m.mood.color(look)))
         let title = if m.agent == "" { "${m.detail} " } else { "${m.detail}  ${m.agent} " }
         let _ = put(mut g, x, area.y, less(area.right(), x + 1), title, if i == at { bold(look.accent) } else { ink(look.subtext0) })
         a.hit(area, m.to.clone())

@@ -15,6 +15,7 @@ priv struct Shown { rev: u64 = 0, next: u64 = 0, shape: terminal.CursorShape = .
 
 /// Runs until the user leaves. Returns the exit code.
 fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
+    wait_for_room()
     let h = terminal.Host.open_options(terminal.HostOptions { mouse: a.config.ui.mouse_capture })
     if !h.is_tty() {
         let _ = h.close()
@@ -42,6 +43,7 @@ fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs
             if a.quit || why != "" || !w.wants_terminal { break }
             why = w.ask(mut a, wake)
             if why != "" && !a.is_loaded() { break }
+            wait_for_room()
             h = terminal.Host.open_options(terminal.HostOptions { mouse: a.config.ui.mouse_capture })
         }
         if a.updates.busy { say("waiting until hc is updated") }
@@ -66,8 +68,17 @@ fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs
         say(why)
         return 1
     }
+    // Nobody asked to leave, so the terminal failed.
+    if code != 0 && !a.quit { say("the terminal does not work any more (error $code)") }
     code.to_u8()
 }
+
+/// Waits until the terminal takes more. Whoever switches one of its modes calls this or `has_room` before: Blood gives each switch
+/// 25 ms and then gives up the terminal, and one that is behind, or that stands still for a moment, needs longer.
+priv fn wait_for_room() needs { std.os.Libc } { while std.os.term_poll(1, std.os.POLLOUT, -1) == -std.os.EINTR {} }
+
+/// Whether the terminal takes more now.
+priv fn has_room() -> bool needs { std.os.Libc } { std.os.term_poll(1, std.os.POLLOUT, 0) > 0 }
 
 /// Waits for what the host still answers to earlier questions, or ssh would take it for a password.
 priv fn hush(mut h: terminal.Host) needs { std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
@@ -100,13 +111,16 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         if a.chores.len() > 0 { a.do_chores() }
         a.sync()
         a.take_screens()
+        a.open_editor()
         if a.stale { a.relayout() }
         if a.is_away() { a.look_away(std.sys.Clock.wall().ns.to_u64()) }
         a.freshen()
         let held = a.held_until()
         let what = a.to_draw(held > 0)
         let due = if a.answered { 0 } else { shown.next }
-        if what != Draw.Nothing && sink.is_empty() && now() >= due {
+        // A frame may switch modes of the host, which has to take that at once.
+        let stands = what != Draw.Nothing && sink.is_empty() && now() >= due && !has_room()
+        if what != Draw.Nothing && sink.is_empty() && now() >= due && !stands {
             if !show(mut a, mut h, mut u, mut shown, mut sink, what) { break }
             what = .Nothing
         }
@@ -122,7 +136,7 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         // Wait for the host, hc, a job, or the next thing that is due.
         let until = a.timers.next(now() + LONG_TICK_NS)
         if held > 0 { until = std.num.min<u64>(until, held) }
-        if !sink.is_empty() { until = std.num.min<u64>(until, sink.again(now())) } else if what != Draw.Nothing { until = std.num.min<u64>(until, due) }
+        if stands { until = std.num.min<u64>(until, now() + FRAME_NS) } else if !sink.is_empty() { until = std.num.min<u64>(until, sink.again(now())) } else if what != Draw.Nothing { until = std.num.min<u64>(until, due) }
         // A lone Escape byte becomes a key once nothing follows it for 25 ms.
         until = u.wait_deadline(until)
         let t = now()

@@ -2,6 +2,8 @@
 /// hc, and nothing waits for it: a window can be closed while git works, and what git did is told then.
 namespace jane
 
+/// The button that deletes changes too.
+priv const FORCED: u64 = 1_000_000
 const TREES_LOOK_S: u64 = 30
 const TREES_WORK_S: u64 = 600
 /// A window that still waits for git shows itself only after this.
@@ -347,7 +349,8 @@ fn App.trees_key(mut a: App, move w: Trees, p: Press) needs { Gh, std.sys.Random
     let c = p.code
     // Git goes on without its window.
     if c == terminal.KEY_ESCAPE { return }
-    if c == terminal.KEY_ENTER { a.do_trees(move w); return }
+    // What cannot be undone needs another key than the question before it, which may still be held down.
+    if if w.force { c == 'y' && p.is_bare() } else { c == terminal.KEY_ENTER } { a.do_trees(move w); return }
     if w.loaded && !w.busy {
         if w.job == TreeJob.New { w.typed(.Some(p), "") }
         else if w.job == TreeJob.Open {
@@ -373,8 +376,8 @@ fn App.trees_mouse(mut a: App, move w: Trees, m: Poke) -> bool needs { Gh, std.s
     if m.kind == terminal.MOUSE_SCROLL_UP || m.kind == terminal.MOUSE_SCROLL_DOWN { w.step(if m.kind == terminal.MOUSE_SCROLL_UP { -1 } else { 1 }) }
     else if w.scroll.mouse(m, 1) { w.at = std.num.min<u64>(std.num.max<u64>(w.at, w.scroll.first), w.scroll.first + w.scroll.page - 1) }
     else if m.pressed() && m.on is .Search { w.typing = true }
-    else if m.pressed() && m.on is .Button { n } {
-        if n > 0 && !w.busy { w.at = n - 1 }
+    else if m.pressed() && m.on is .Button { n } && w.force == (n == FORCED) {
+        if n > 0 && !w.force && !w.busy { w.at = n - 1 }
         a.do_trees(move w)
         return true
     }
@@ -434,7 +437,10 @@ fn App.draw_trees(mut a: App, mut g: terminal.Grid, mut w: Trees) -> HostCursor 
             for i in skip..lines.len() { let _ = put(mut g, inner.x, inner.y + (i - skip).to_u16(), inner.w, lines[i].0, lines[i].1) }
             if inner.h >= 2 {
                 a.draw_trees_state(mut g, Box4 { y: inner.bottom() - 2, h: 1, ..inner }, w)
-                a.draw_buttons(mut g, Box4 { y: inner.bottom() - 1, h: 1, ..inner }, [Button { label: if w.force { " ↵ delete anyway " } else { " ↵ remove " }, color: look.red, does: .Button { n: 0 } }, cancel])
+                let row = Box4 { y: inner.bottom() - 1, h: 1, ..inner }
+                // The last yes is not where the first one was, for a double click.
+                if w.force { a.draw_buttons(mut g, row, [cancel, Button { label: " y delete anyway ", color: look.red, does: .Button { n: FORCED } }]) }
+                else { a.draw_buttons(mut g, row, [Button { label: " ↵ remove ", color: look.red, does: .Button { n: 0 } }, cancel]) }
             }
             HostCursor {}
         }

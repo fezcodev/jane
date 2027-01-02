@@ -61,9 +61,10 @@ def test_a_reload_keeps_what_the_new_text_gets_wrong(t):
     t.send("\x01R")
     t.see("config reload failed; keeping current config")
     t.see(r"^.{20}ready>$")
-    t.config("")
+    t.config('[ui]\ntab_bar_right = [{ type = "datetime", format = "year %Y" }]\n')
     t.send("\x01R")
     t.see(r"^.{26}ready>$")
+    t.see(r"year 20\d\d")
     t.gone(r"stays as it was|keeps its settings")
 
 

@@ -58,7 +58,7 @@ fn Pane.waits(p: Pane) -> bool { p.stale && p.link != Link.Ended }
 fn App.drops(a: App, i: u64) -> bool { a.panes[i].waits() || a.away.since > 0 && !a.online || a.away.paused || a.is_cut_off(a.panes[i].address) }
 
 /// Whether a terminal is on a linked machine that the hc here does not reach.
-priv fn App.is_cut_off(a: App, address: str) -> bool { address.contains("/") && !a.is_up(machine_of(address)) }
+fn App.is_cut_off(a: App, address: str) -> bool { address.contains("/") && !a.is_up(machine_of(address)) }
 
 /// The same for something that the user typed, who hears why when no line on the screen says so.
 fn App.refuses(mut a: App, i: u64) -> bool {
@@ -77,7 +77,8 @@ fn App.look_away(mut a: App, wall: u64) {
         if a.online && !here && a.pulse.unsure > 0 && a.is_loaded() { a.tell_unsure() }
         return
     }
-    let kept = !a.online || !a.is_current("")
+    // Also when the user has hidden this machine.
+    let kept = !a.online || !a.machines.list[0].is_current()
     let old = kept
     for p in a.panes { if p.waits() && (p.shown || p.is_painted()) { old = true } }
     if !old {

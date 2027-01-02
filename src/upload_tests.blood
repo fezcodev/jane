@@ -100,6 +100,24 @@ test "a large file goes in pieces, and one that hc refuses goes again" {
     }
 }
 
+test "a linked machine that does not answer holds up no file for another" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        a.online = true
+        for to in ["box/t1", "box/t1", "t1", "far/t1"] { put_file(mut a, to, "a.png", [1, 2, 3]) }
+        let none: Vec<u8> = []
+        let calls = went(mut a, mut none)
+        assert calls.map({ c => text_of(c.params, "terminal") }) == ["box/t1", "t1", "far/t1"]
+        a.answer(std.bytes.of_str("{\"id\":${calls[1].id},\"result\":{}}"))
+        a.answer(std.bytes.of_str("{\"id\":${calls[2].id},\"result\":{}}"))
+        assert went(mut a, mut none).len() == 0
+        a.answer(std.bytes.of_str("{\"id\":${calls[0].id},\"result\":{}}"))
+        let last = went(mut a, mut none)
+        assert last.map({ c => text_of(c.params, "terminal") }) == ["box/t1"]
+        a.free()
+    }
+}
+
 test "what is typed behind a long text comes after it, and keys for others do not wait" {
     provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
         let a = App.new(Config.standard(), "/me")

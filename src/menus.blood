@@ -7,7 +7,7 @@ enum Pick {
     /// Tells of an update.
     Updates
     At { id: str, act: Act }
-    RenameSpace { space: str }, CloseSpace { space: str }, Fold { group: str }
+    RenameSpace { space: str }, CloseSpaces { spaces: Vec<str> }, Fold { group: str }
     RenameTab { tab: str }, CloseTab { tab: str }
     RenamePane { pane: str }, UnnamePane { pane: str }, SwapPane { pane: str }, ClosePane { pane: str }
     /// Whether right clicks go to the program in this terminal.
@@ -29,8 +29,7 @@ const RIGHT_CLICK_LABEL: str = "herdr.right-click"
 fn App.menu_rows(a: App) -> Vec<(str, Act)> {
     let out: Vec<(str, Act)> = [("all terminals", .Wall), ("settings", .Settings)]
     if !a.away.remote { out.push(("machines", .Machines)) }
-    out.push(("keybinds", .Help))
-    out.push(("detach", .Detach))
+    for x in [("keybinds", Act.Help), ("reload config", Act.ReloadConfig), ("detach", Act.Detach)] { out.push((x.0.clone(), x.1)) }
     out
 }
 
@@ -48,8 +47,9 @@ fn App.open_menu(mut a: App) {
 fn App.space_menu(a: App, space: str) -> Vec<Entry> {
     let .Some(i) = a.model.spaces.find_index({ s => s.id == space }) else { return [] }
     let s = a.model.spaces[i]
-    let many = a.group_of(space).len() > 1
-    let out = [Entry { label: "Rename", does: .RenameSpace { space: space.clone() } }, Entry { label: if many { "Close group" } else { "Close" }, does: .CloseSpace { space: space.clone() } }]
+    let all = a.group_of(space)
+    let many = all.len() > 1
+    let out = [Entry { label: "Rename", does: .RenameSpace { space: space.clone() } }, Entry { label: if many { "Close group" } else { "Close" }, does: .CloseSpaces { spaces: all } }]
     if s.group > 0 && s.linked { out.push(Entry { label: "Delete worktree checkout...", does: .Trees { job: .Remove, space: space.clone() } }) }
     if s.group > 0 && !s.linked {
         out.push(Entry { label: "New worktree", does: .Trees { job: .New, space: space.clone() } })
@@ -122,7 +122,7 @@ priv fn App.picked_entry(mut a: App, p: Pick) needs { Gh, std.sys.Random } {
             a.run(act)
         }
         .RenameSpace { space } => a.ask_space_name(space)
-        .CloseSpace { space } => a.ask_close_space(space)
+        .CloseSpaces { spaces } => a.ask_close_spaces(spaces)
         .Fold { group } => a.fold(group)
         .RenameTab { tab } => a.ask_tab_name(tab)
         .CloseTab { tab } => a.ask_close_tab(tab)

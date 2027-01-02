@@ -74,12 +74,14 @@ def test_hidden_machines(t):
     t.see("hid box")
     t.see(r"box  hidden")
     t.send("\x1b")
+    t.gone("^.* machines  ")
     t.gone("far-work")
     # The last one that is shown stays.
     t.act("m")
     t.send("\x1b[Hh")
     t.see("cannot hide Local: no other connected machine is shown")
     t.send("\x1b")
+    t.gone("^.* machines  ")
     # It is silent, and stays away over a restart.
     c.call("terminal.label", terminal=term, labels={"x": "y"})
     t.start()
@@ -91,12 +93,14 @@ def test_hidden_machines(t):
     t.send("\x1b[Fh")
     t.see("showing box")
     t.send("\x1b")
+    t.gone("^.* machines  ")
     t.see("far-work")
     # This machine can be hidden too. New work goes to the other one.
     t.act("m")
     t.send("\x1b[Hh")
     t.see("hid Local")
     t.send("\x1b")
+    t.gone("^.* machines  ")
     t.see("I am box in /usr")
     t.gone("▾ Local")
     t.act("c")
@@ -128,6 +132,7 @@ def test_an_agent_on_a_hidden_machine_is_silent(t):
     t.send("\x1b[Fh")
     t.see("hid box")
     t.send("\x1b")
+    t.gone("^.* machines  ")
     t.gone("far-work")
     c.call("terminal.keys", terminal=term, keys=["enter"])
     t.wait(3)
@@ -171,3 +176,23 @@ def test_the_window_while_a_machine_hangs(t):
         t.see("still", 1)
     finally:
         os.kill(pid, signal.SIGCONT)
+
+
+def test_a_lost_line_comes_back_while_this_machine_is_hidden(t):
+    t.link("box")
+    far_space(t)
+    t.ready()
+    t.see("far-work")
+    t.act("m")
+    t.send("\x1b[Hh")
+    t.see("hid Local")
+    t.send("\x1b")
+    t.gone("^.* machines  ")
+    t.see("I am box")
+    t.hc("server", "stop")
+    t.see("reconnecting")
+    t.core("start", t.root)
+    t.gone("keys are off", 30)
+    # The program over there is cat.
+    t.send("arrived\r")
+    t.see("arrived")

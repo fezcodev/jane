@@ -4,7 +4,7 @@ namespace jane
 enum Drag {
     None
     /// The border between two panes, and what letting it go would change now.
-    Seam { node: str, index: u64, column: bool, start: u16, grab: i64, len: u16, weight: f64, to: Option<Edit> }
+    Seam { node: str, kids: (str, str), column: bool, start: u16, grab: i64, len: u16, weight: f64, to: Option<Edit> }
     /// `words`: it began with a double click, and goes on by words.
     Select { address: str, words: bool }
     Program { address: str }
@@ -91,7 +91,7 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
     }
     if button == 0 && a.tiles.seams.find_index({ s => s.hit.has(x, y) }) is .Some(s) && !a.bar_area().has(x, y) {
         let m = a.tiles.seams[s]
-        a.drag = .Seam { node: m.node.clone(), index: m.index, column: m.column, start: m.start, grab: m.pos.to_i64() - (if m.column { y } else { x }).to_i64(), len: m.len, weight: m.first + m.second, to: .None }
+        a.drag = .Seam { node: m.node.clone(), kids: a.beside(m.node, m.index), column: m.column, start: m.start, grab: m.pos.to_i64() - (if m.column { y } else { x }).to_i64(), len: m.len, weight: m.first + m.second, to: .None }
         return
     }
     if tile is .Some(t) {
@@ -239,7 +239,8 @@ fn App.to_program(mut a: App, t: Tile, kind: u8, button: u8, mods: u8, x: u16, y
     let cx = std.num.min<u16>(less(x, c.x), less(c.w, 1))
     let cy = std.num.min<u16>(less(y, c.y), less(c.h, 1))
     let bytes = a.keys.mouse(a.panes[i].vt, kind, button, mods, cx, cy, a.cell_w, a.cell_h)
-    if a.panes[i].vt.scrolled_back() {
+    // A pointer that only moves, or that the program does not ask about, leaves the view where the user scrolled it.
+    if bytes.len() > 0 && kind != terminal.MOUSE_MOVE && a.panes[i].vt.scrolled_back() {
         a.panes[i].vt.to_bottom()
         a.soak(i)
     }

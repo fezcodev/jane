@@ -274,8 +274,9 @@ fn App.sync(mut a: App) {
         let s = a.machines.list[i].slot
         if s.reading || s.sent > 0 || (!s.stale && s.whole() == 0) || at < s.again_ns { continue }
         let name = a.machines.list[i].name.clone()
-        // Much hangs on whether the layout here was read, so that is read in any case.
-        if !a.machines.list[i].is_up() || (name != "" && a.hides(name)) { continue }
+        // Much hangs on whether the layout here was read, so that is read in any case. What was changed on a machine
+        // before it was hidden still goes out.
+        if !a.machines.list[i].is_up() || (name != "" && a.hides(name) && s.queue.len() == 0) { continue }
         let there = if name == "" { "" } else { ",\"on\":${quote(name)}" }
         if !s.stale {
             if !s.ready || s.trouble != "" { continue }
@@ -404,12 +405,14 @@ fn App.got_machines(mut a: App, turn: u64, why: str, r: std.json.Value) needs { 
     let .Some(list) = r.get_view("machines") else { return }
     let .List { items } = list else { return }
     let fresh: Vec<Machine> = []
-    a.machines.temporary.clear()
+    let before = std.mem.take(mut a.machines.temporary)
     for i in 0..items.len() {
         if text_of(items[i], "name") == "" { continue }
         if flag_of(items[i], "temporary") { a.machines.temporary.push(Machine.read(items[i])) } else { fresh.push(Machine.read(items[i])) }
     }
-    if a.has_manager() { a.dirty = true }
+    let now = a.machines.temporary
+    let same = now.len() == before.len() && !now.any({ n => !before.any({ b => b.name == n.name && b.looks_like(n) }) })
+    if !same && a.has_manager() { a.dirty = true }
     a.take_machines(move fresh)
 }
 

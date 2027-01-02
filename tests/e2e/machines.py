@@ -263,6 +263,13 @@ def test_a_workspace_without_tabs_gets_one(t):
     t.click(*t.find("bare-one"))
     t.wait(1)
     t.see("far-work")
+    t.config('[keys]\nmove_tab_next = "prefix+y"\n')
+    t.act("R")
+    t.see("reloaded config")
+    for key in "yn\tpzlL":
+        t.act(key)
+    t.app.send("\x02rhjkl\x1b")
+    t.wait(0.2)
     t.act("c")
     t.until("a tab in it", lambda: len([s for s in c.layout()[0]["spaces"] if s["id"] == "bare"][0]["tabs"]) == 1)
 
@@ -300,3 +307,72 @@ def test_jane_opens_on_the_linked_workspace_that_was_left(t):
     t.gone("┐┌")
     t.act("z")
     t.see("┐┌")
+
+
+def test_a_popup_of_a_machine_that_went_away_can_be_left(t):
+    t.config('[[keys.command]]\nkey = "prefix+y"\ntype = "popup"\ncommand = "echo POPUP; cat"\ndescription = "my popup"\n')
+    far = t.link("box")
+    far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    t.act("y")
+    t.see("POPUP")
+    os.rename(far + "/bin", far + "/gone")
+    t.kill_line(far)
+    t.wait(4)
+    t.send("x")
+    t.see(r"box is not connected\. ctrl\+b q closes the popup")
+    t.act("q")
+    t.gone("my popup")
+    # jane itself is left as ever.
+    t.click(*t.find("· ~"))
+    t.see("ready>")
+    os.rename(far + "/gone", far + "/bin")
+
+
+def test_a_popup_that_a_hanging_machine_never_starts_can_be_left(t):
+    t.config('[keys]\ndetach = "ctrl+alt+q"\n[[keys.command]]\nkey = "prefix+y"\ntype = "popup"\ncommand = "echo POPUP; cat"\ndescription = "my popup"\n')
+    t.link("box")
+    c, _ = far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    pid = c.call("server.status")["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        t.act("y")
+        t.see("my popup")
+        t.wait(1.2)
+        t.send("x")
+        t.see(r"box does not answer\. ctrl\+b q closes the popup")
+        t.act("q")
+        t.gone("my popup")
+        t.click(*t.find("· ~"))
+        t.see("ready>")
+    finally:
+        os.kill(pid, signal.SIGCONT)
+
+
+def test_a_popup_on_a_machine_that_hangs_can_be_left(t):
+    t.config('[[keys.command]]\nkey = "prefix+y"\ntype = "popup"\ncommand = "echo over there; cat"\n')
+    t.link("box")
+    c, _ = far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    t.act("y")
+    t.see("over there")
+    t.send("typed\r")
+    t.see("typed")
+    pid = c.call("server.status")["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        t.send("x")
+        t.wait(1.3)
+        t.send("x")
+        t.see("box does not answer", 2)
+        t.act("q")
+        t.gone("over there", 2)
+    finally:
+        os.kill(pid, signal.SIGCONT)

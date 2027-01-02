@@ -117,3 +117,38 @@ test "a write that is refused for good takes only its own edits with it" {
         a.free()
     }
 }
+
+test "what was changed on a machine before it was hidden is still written, and nothing else is" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        a.online = true
+        a.take_machines([Machine { name: "box", state: "connected" }])
+        let _ = a.machines.list[0].slot.read("", ONE.clone(), 1)
+        let _ = a.machines.list[1].slot.read("box", ONE.clone(), 1)
+        a.gather()
+        a.edit(.RenameTab { tab: "box/tb", name: "new" })
+        a.machines.hidden = ["box"]
+        a.sync()
+        assert a.machines.list[1].slot.sent == 1
+        a.machines.list[1].slot.took("box", 2)
+        a.machines.list[1].slot.stale = true
+        a.sync()
+        assert !a.machines.list[1].slot.reading
+        a.free()
+    }
+}
+
+test "the same list of machines draws nothing" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = App.new(Config.standard(), "/me")
+        a.online = true
+        a.open(.Manager { w: Manager {} })
+        let list = std.json.Value.parse("{\"machines\":[{\"name\":\"box\",\"state\":\"connected\"},{\"name\":\"visit\",\"state\":\"connected\",\"temporary\":true}]}") ?? std.json.Value.Null
+        a.got_machines(a.machines.asks, "", list)
+        assert a.dirty && a.machines.temporary.len() == 1
+        a.dirty = false
+        a.got_machines(a.machines.asks, "", list)
+        assert !a.dirty
+        a.free()
+    }
+}
