@@ -11,7 +11,7 @@ const DEFAULT_CONFIG: str = r##"# The config of jane
 # Remove the leading "# " from a line to change that setting.
 # Run `jane config check` to see problems in this file.
 # Press prefix+shift+r in jane to load changes without a restart.
-# docs/parity.md in jane's repository lists the settings that do nothing yet.
+# Some settings of Herdr do nothing here. The text above each of them says so.
 
 # Herdr's first-run setup screen. jane reads this key and ignores it.
 # onboarding = true
@@ -343,5 +343,6 @@ const DEFAULT_CONFIG: str = r##"# The config of jane
 # cjk_ime_cursor_shape = "steady_block"
 
 # macOS: use an ASCII keyboard input source while the prefix is active.
+# jane reads this key, but does nothing with it yet.
 # switch_ascii_input_source_in_prefix = false
 "##

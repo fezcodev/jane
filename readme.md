@@ -3,7 +3,7 @@
 The missing TUI for [herdr-core](https://herdr.dev) (`hc`): all your terminals and coding agents in one window of text, with workspaces, tabs, splits, the mouse, and every terminal at once in a live view.
 
 > [!WARNING]
-> This is early. jane is written in [Blood](https://github.com/anomalyco/blood), a pre-alpha language, and many things are still missing. There are no releases yet, so for now you build it yourself. Do not trust it with work that you cannot lose.
+> This is early. jane is written in [Blood](https://github.com/anomalyco/blood), a pre-alpha language, and few people have used it so far. There are no releases yet, so for now you build it yourself. Do not trust it with work that you cannot lose.
 
 jane is unofficial and not affiliated with Herdr.
 
@@ -32,7 +32,7 @@ In a window as narrow as a phone's, one list leads everywhere:
 - Tells you when an agent waits for you or is done, with a sound, and as a notification if you turn that on
 - `jane --remote HOST`: the terminals on another machine, over ssh. A dead line is left after about 2.5 seconds, and the last screen stays until the new one is there
 
-**Not yet:** some settings. [docs/parity.md](docs/parity.md) has the whole list.
+**Not yet:** a first release, and switching a Mac's keyboard to ASCII while the prefix is active. [docs/parity.md](docs/parity.md) has the whole list.
 
 ## Install
 

@@ -32,11 +32,11 @@ Measured against Herdr's own TUI, version 0.9.5, plus what a client of `hc` can 
 
 | | Status | Notes |
 |---|---|---|
-| Terminal | done | Keys are encoded by Ghostty's library for what the program asked for. |
+| Terminal | done | Keys are encoded by Ghostty's library for what the program asked for. What is pasted arrives whole or not at all, up to 16 MB, and never turns into keys. |
 | Prefix | done | Twice sends it, also in copy mode, which stays. |
 | Navigate | done | Up, down, enter, tab, digits, own keys, and the bare key of every prefix binding. With several machines, left and right fold, and escape on a machine makes it the one for new work until you go to a workspace. |
 | Resize | done | A key moves a border by a twentieth of its row or column. |
-| Copy | done | All of Herdr's keys: words, paragraphs, pages, whole lines, search in both directions. Every match in view is marked, and the line at the bottom counts them. What is marked stays on its text while more is printed. |
+| Copy | done | All of Herdr's keys: words, paragraphs, pages, whole lines, search in both directions. Every match in view is marked, and the line at the bottom counts them. That line moves to the top while the cursor would be under it. What is marked stays on its text while more is printed. |
 
 ## Key bindings
 
@@ -84,7 +84,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | Scrollbar | done | Click and drag. |
 | Marked text, cursor of copy mode | done | |
 | Links: hover and click | done | With ctrl, as in Herdr: links that a program names (OSC 8), and addresses in the text, also over several rows. |
-| Popup terminals | done | For commands, the scrollback in an editor, and child agents. Text in them can be selected. In a window that is too small to show it, a popup gets no keys. |
+| Popup terminals | done | For commands, the scrollback in an editor, and child agents. The title of a command is its description, or else the command itself. Text in them can be selected. In a window that is too small to show it, a popup gets no keys. |
 | Toasts and banners | done | Cards for news, short notes, and lines at the top right for what lasts, such as a problem in the config. Errors show in the line at the bottom. |
 | Images in panes | done | On host terminals with the kitty graphics protocol, and in popups, too. A terminal keeps its newest 64 MB for each screen. Windows, bars and marked text cut them. Not shown in the view of all terminals and in animations that run by themselves. |
 | No connection | done | The last screen stays, faded, until each pane has its new one. Keys are off meanwhile, and jane connects again by itself. |
@@ -147,13 +147,13 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `ui.host_cursor`, `ui.redraw_on_focus_gained` | done | |
 | `[terminal]`: shell and folder of new terminals | done | Popups, and commands of the config that have no pane, start in the folder of the focused terminal. |
 | `terminal.kitty_graphics` | done | |
-| `[update]` | done | `version_check`. `channel` and `manifest_check` have no meaning here and are accepted. |
+| `[update]` | done | `version_check`. `channel` and `manifest_check` are accepted and do nothing. |
 | `worktrees.directory` | done | |
 | `advanced.scrollback_limit_bytes` | done | For each pane. A change counts for terminals that open after it. |
 | `experimental.allow_nested` | done | For another `hc` than the one around it. In its own it never opens, because it would show itself in itself. |
 | Cursor settings for CJK input | done | |
-| `experimental.switch_ascii_input_source_in_prefix` | missing | Possible through C on macOS; nobody has tried. |
-| `[session]`, `[server]`, `[remote]`, `onboarding` | not planned | They belong to `hc`. They are accepted without a complaint. |
+| `experimental.switch_ascii_input_source_in_prefix` | missing | Accepted, and does nothing. Possible through C on macOS; nobody has tried. |
+| `[session]`, `[server]`, `[remote]`, `onboarding`, `experimental.pane_history` | not planned | They belong to `hc`. They are accepted without a complaint. |
 | Reload | done | Section by section: one with a mistake keeps what it had. |
 | First start without a config | done | Copies the one of rodeo, or else of Herdr. |
 | Settings written into the file | done | Comments and order stay. |
