@@ -46,8 +46,10 @@ fn App.paste_key(mut a: App, p: Press) needs { Gh } {
         return
     }
     if a.picked.address != "" { a.unpick() }
-    a.panes[i].vt.to_bottom()
-    a.soak(i)
+    if a.panes[i].vt.scrolled_back() {
+        a.panes[i].vt.to_bottom()
+        a.soak(i)
+    }
     a.paste_image(address, a.keys.encode(a.panes[i].vt, p))
 }
 

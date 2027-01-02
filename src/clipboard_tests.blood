@@ -13,3 +13,23 @@ test "the best image on the clipboard is chosen, and checked by how it starts" {
     assert extension(b"text") == ""
     assert extension(b"") == ""
 }
+
+test "ctrl+v draws nothing by itself, unless the pane is scrolled back" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        let i = a.pane_at(a.focused()) ?? 99
+        let v = Press { code: 'v', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS, key: 0 }
+        for there in [false, true] {
+            a.clip.there = there
+            a.dirty = false
+            a.wet = false
+            a.paste_key(v)
+            assert a.to_draw(false) == Draw.Nothing
+        }
+        a.panes[i].vt.feed(std.bytes.of_str("line\r\n".repeat(99)))
+        a.panes[i].vt.scroll(-3)
+        a.paste_key(v)
+        assert !a.panes[i].vt.scrolled_back() && a.to_draw(false) != Draw.Nothing
+        a.free()
+    }
+}
