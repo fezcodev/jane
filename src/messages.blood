@@ -185,6 +185,7 @@ fn App.card_gone(mut a: App) {
 
 /// Takes away what was said about a pane, because there is something newer.
 fn App.drop_cards(mut a: App, pane: str) {
+    if pane == "" { return }
     a.messages.waiting.retain { c => c.pane != pane }
     if a.messages.card is .Some(c) && c.pane == pane { a.card_gone() }
 }
