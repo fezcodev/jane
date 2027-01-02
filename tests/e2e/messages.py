@@ -12,6 +12,7 @@ def test_a_problem_in_the_config_stays_in_view(t):
     t.see(r"ui.toast.delivery")
     # In a narrow window the header stays free, which has the way to everything else.
     t.app.resize(48, 20)
+    t.see(r"^ · .* tab 1 │")
     t.see(r"^.{20,}switch")
     t.see(r"ui.toast.delivery")
 
