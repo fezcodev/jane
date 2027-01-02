@@ -444,7 +444,7 @@ fn App.take_machines(mut a: App, move fresh: Vec<Machine>) needs { Gh } {
     for n in next { all.push(n.clone()) }
     a.machines.list = move all
     if !changed { return }
-    for p in mut a.panes { if p.link == Link.Ended && back.contains(machine_of(p.address)) { p.link = .Idle } }
+    for p in mut a.panes { if p.link == Link.Ended && back.contains(machine_of(p.address)) { p.wake() } }
     a.gather()
 }
 

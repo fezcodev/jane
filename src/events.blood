@@ -17,13 +17,9 @@ fn App.snapshot(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
         if before.get_cloned(term.0) is .Some(was) { a.agent_changed(term.0, if term.1 > was.1 { .Working } else { was.0 }) }
     }
     a.news_next()
-    // hc was stopped, or its machine started again: the terminal goes on with a new program. The last screen stays until
-    // the new one is there, and takes no keys.
+    // hc was stopped, or its machine started again.
     for p in mut a.panes {
-        if p.link == Link.Ended && a.terms.any({ t => t.address == p.address && t.is_live() }) {
-            p.link = .Idle
-            p.stale = p.vt.is_open()
-        }
+        if p.link == Link.Ended && a.terms.any({ t => t.address == p.address && t.is_live() }) { p.wake() }
     }
     for m in mut a.machines.list { m.slot.stale = true }
     a.laid_out()
@@ -59,7 +55,7 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
         if at is .Some(i) { let _ = a.terms.try_remove(i) }
         a.terms.push(Term.read(data))
         a.killing.retain { k => k != address }
-        if a.pane_at(address) is .Some(p) && a.panes[p].link == Link.Ended { a.panes[p].link = .Idle }
+        if a.pane_at(address) is .Some(p) && a.panes[p].link == Link.Ended { a.panes[p].wake() }
         a.stale = true
     } else if kind == "removed" {
         a.killing.retain { k => k != address }

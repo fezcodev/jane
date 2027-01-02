@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The files of a release. docs/releasing.md says how a release is made.
 #   tools/release.sh build DIR [VERSION]    jane-SYSTEM.tar.gz for this machine; another version only for tests
+#   tools/release.sh prepare                only gets what the build needs
 #   tools/release.sh finish DIR [VERSION]   what goes beside the builds: checksums, latest.json, install.sh
 #   tools/release.sh shelve DIR SHELF       puts a finished DIR into a folder that install.sh and jane can use
 #                                           as JANE_RELEASES_URL=file://SHELF
@@ -56,14 +57,18 @@ release_tools() {
   export BLOOD_MUSL_SYSROOT="$static"
 }
 
-build() {
-  local out="$1" version="${2:-$(version)}" system work
-  mkdir -p "$out"
-  out="$(cd "$out" && pwd)"
+prepare() {
   "$here/tools/setup.sh"
   . "$here/tools/env.sh"
   static="$JANE_TOOLS/static-musl-$MUSL_VERSION-vt-$GHOSTTY_VT_VERSION"
   release_tools
+}
+
+build() {
+  local out="$1" version="${2:-$(version)}" system work
+  mkdir -p "$out"
+  out="$(cd "$out" && pwd)"
+  prepare
   # A copy, so that neither the version nor the other library gets into the checkout.
   work="$(mktemp -d)"
   cp -R "$here/src" "$here/package.blood" "$here/package.lock" "$work/"
@@ -111,6 +116,6 @@ shelve() {
 what="${1:-}"
 [ $# -eq 0 ] || shift
 case "$what" in
-  build | finish | shelve | version | notes) "$what" "$@" ;;
-  *) sed -n '2,9p' "${BASH_SOURCE[0]}" | cut -c3- ;;
+  prepare | build | finish | shelve | version | notes) "$what" "$@" ;;
+  *) sed -n '2,10p' "${BASH_SOURCE[0]}" | cut -c3- ;;
 esac

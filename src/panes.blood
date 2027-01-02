@@ -56,11 +56,19 @@ struct Pane {
     paint: Paint = Paint {}
 }
 
+/// Its terminal goes on, but the program in it may be another one. The last screen stays until the new one is there, and
+/// takes no keys.
+fn Pane.wake(mut p: Pane) {
+    p.link = .Idle
+    p.stale = p.vt.is_open()
+}
+
 fn App.pane_at(a: App, address: str) -> Option<u64> { a.panes.find_index { p => p.address == address } }
 
 /// A terminal that was still to come is there now, and gets its name.
 fn App.term_came(mut a: App, waiting: str, address: str) {
     if a.pane_at(waiting) is .Some(i) { a.panes[i].address = address.clone() }
+    if a.pasting.goal == waiting { a.pasting.goal = address.clone() }
     a.clip.renamed(waiting, address)
 }
 
@@ -129,8 +137,8 @@ priv fn App.relayed(mut a: App, i: u64, data: [u8]) needs { Gh } {
 
 priv fn App.show_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
     let waits = a.panes[i].next.is_open()
+    a.panes[i].paint.feed(data)
     if waits {
-        a.panes[i].paint.feed(data)
         a.panes[i].next.feed(data)
     } else { a.panes[i].vt.feed(data) }
     let replies = if waits { a.panes[i].next.take_replies() } else { a.panes[i].vt.take_replies() }
@@ -215,10 +223,11 @@ fn App.closed(mut a: App, i: u64, data: [u8]) needs { Gh, Hooks } {
     a.panes[i].led = 0
     a.panes[i].focus = 0
     a.panes[i].owed = 0
+    a.text_lost(a.panes[i].address.clone())
     let v = std.json.Value.parse_bytes(data) ?? std.json.Value.Null
     let reason = text_of(v, "reason")
     if reason == "" {
-        a.panes[i].link = .Idle
+        a.panes[i].wake()
     } else {
         a.panes[i].link = .Ended
         a.panes[i].why = reason.clone()

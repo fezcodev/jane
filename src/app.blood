@@ -152,6 +152,8 @@ struct App {
     regions: Regions = Regions {}
     tiles: Tiles = Tiles {}
 
+    // pasting.blood
+    pasting: Pasting = Pasting {}
     // input.blood
     keys: Keys
     mode: Mode = .Terminal

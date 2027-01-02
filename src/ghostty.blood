@@ -6,6 +6,7 @@ namespace jane
 const SET_USERDATA: i32 = 1
 const SET_WRITE_PTY: i32 = 2
 const SET_BELL: i32 = 3
+const SET_PALETTE: i32 = 15
 const SET_IMAGE_LIMIT: i32 = 16
 const SET_SCROLLBACK_BYTES: i32 = 28
 const SET_MODE_DEFAULT: i32 = 34

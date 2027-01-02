@@ -34,9 +34,9 @@ jobs:
         id: tools
         with:
           path: ~/.cache/jane-tools
-          key: tools-${{ matrix.os }}-${{ hashFiles('tools/pins.sh', 'tools/setup.sh') }}
+          key: tools-${{ matrix.os }}-${{ hashFiles('tools/pins.sh', 'tools/setup.sh', 'tools/get.sh', 'tools/release.sh') }}
       - name: Tools
-        run: ./dev setup
+        run: tools/release.sh prepare
       # Saved at once, so that a failing test does not cost the next run its download.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.tools.outputs.cache-hit != 'true'
@@ -47,8 +47,12 @@ jobs:
         run: ./dev check
       - name: Unit tests
         run: ./dev unit
-      - name: Build
-        run: ./dev build
+      # What a user gets. On Linux it has another C library than a build of `./dev`, and can be slower or wrong where that is not.
+      - name: Build as for a release
+        run: |
+          tools/release.sh build dist
+          mkdir try && tar -xzf dist/jane-*.tar.gz -C try
+          echo "JANE=$PWD/try/jane" >>"$GITHUB_ENV"
       - name: The program in a terminal, against a real hc
         run: ./dev e2e
       - name: Random keys, clicks and sizes
@@ -57,7 +61,7 @@ jobs:
         run: ./dev twins 20
       # Its numbers mean nothing on a shared machine. This only shows that it runs.
       - name: A short bench
-        run: ./dev bench --runs 1 --only keys,idle,history
+        run: ./dev bench --runs 1 --only keys,idle,history "$JANE"
       - name: Use of freed memory
         if: runner.os == 'Linux'
         run: ./dev asan 30

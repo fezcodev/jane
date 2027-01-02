@@ -61,6 +61,32 @@ test "the scrollback scrolls, and erasing it leaves no old rows" {
     }
 }
 
+test "a color that a program changed stays changed" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = Vt.open(10, 2)
+        v.feed(b"\x1b]4;1;rgb:12/34/56\x1b\\\x1b[31mred")
+        for _ in 0..3 { assert terminal.cell_style(shown(mut v, 10, 2), 0, 0).fg == terminal.rgb(0x12, 0x34, 0x56) }
+        v.free()
+    }
+}
+
+test "erasing the scrollback leaves no old rows when a border between two pages is in view" {
+    provide { std.Unsafe, Gh, Hooks } {
+        // The border comes after some 230 rows of this width.
+        for n in 220..260 {
+            let v = Vt.open(200, 20)
+            for i in 0..n { v.feed(std.bytes.of_str("line $i\r\n")) }
+            v.feed(b"\x1b[3J")
+            let _ = shown(mut v, 200, 20)
+            v.feed(b"\x1b[2S\x1b[3J")
+            let g = shown(mut v, 200, 20)
+            for y in 0..17 { assert line(g, y) == "line ${n - 17 + y}" }
+            assert line(g, 17) == ""
+            v.free()
+        }
+    }
+}
+
 test "the scrollback keeps far more than Ghostty's default" {
     provide { std.Unsafe, Gh, Hooks } {
         let v = Vt.open(80, 24)

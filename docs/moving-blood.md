@@ -12,7 +12,7 @@ The script pins the new version with the checksums that Blood publishes, updates
 
 1. **Read `out/move-blood/notes.txt`**, above all for a higher minimum version of Clang or macOS, and for changes to `terminal`, `std.tasks`, `std.sys` and `std.os`. A new minimum belongs into `tools/pins.sh`, the readme and `docs/releasing.md`.
 2. **Fix what `check` refuses.** Its messages mostly name the fix. Then run the script's steps again by hand: `./dev all`, `./dev asan 60`, `./dev bench out/move-blood/jane-before ./jane`.
-3. **Compare the speed** on a quiet machine. Slower by more than 5% in the median of a key, in idle CPU or in memory needs a reason, or the move waits.
+3. **Compare the speed** on a quiet machine, on Linux also of two programs from `tools/release.sh build`. Slower by more than 5% in the median of a key, in idle CPU or in memory needs a reason, or the move waits.
 4. **Look at `git diff`.** Rewrites touch many files.
 5. **Look for new packages** in `blood pkg search`: something of ours may be obsolete.
 6. Open the pull request. The checks try Linux arm64 and macOS, which the script cannot, and the release workflow runs too, because `tools/` changed.

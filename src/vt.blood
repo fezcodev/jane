@@ -60,21 +60,21 @@ fn Vt.keep_scrollback(v: Vt, bytes: u64) needs { Gh } {
     if v.term != 0 { let _ = Gh.set_u64(v.term, SET_SCROLLBACK_BYTES, mut limit) }
 }
 
-/// Takes a fresh look at the terminal, for the draw that follows.
+/// Takes a look at all of the terminal, for the draw that follows.
 ///
-/// A render state can also be updated, and then tells which rows changed. But it keeps old rows when the scrollback
-/// is erased while a border between two of Ghostty's pages is in view (libghostty-vt 1.1.0). A new one never does, and
-/// costs a microsecond more.
+/// A render state that is updated can keep old rows when the scrollback is erased while a border between two of
+/// Ghostty's pages is in view (libghostty-vt 1.1.0). Setting the palette, here to the default that it has anyway, makes
+/// the update read every row. A new state would, too, but it takes 400 kB, which musl gets from the system each time:
+/// that doubled the CPU time of a frame.
 fn Vt.look(mut v: Vt) needs { Gh } {
     if v.term == 0 { return }
-    Gh.state_free(v.state)
-    v.state = 0
-    let _ = Gh.state_new(0, mut v.state)
+    if v.state == 0 { let _ = Gh.state_new(0, mut v.state) }
     if v.rows_it == 0 {
         let _ = Gh.rows_new(0, mut v.rows_it)
         let _ = Gh.cells_new(0, mut v.cells_it)
         let _ = Gh.shown_new(0, mut v.shown_it)
     }
+    let _ = Gh.set_raw(v.term, SET_PALETTE, 0)
     let _ = Gh.state_update(v.state, v.term)
 }
 
