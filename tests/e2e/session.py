@@ -26,6 +26,31 @@ def test_the_core_goes_away_and_comes_back(t):
     t.see(r"^.{26}.*[$#%]$")
 
 
+def test_copy_mode_outlasts_a_core_that_was_stopped(t):
+    t.ready()
+    t.send("echo LA''ST\r")
+    t.see("LAST")
+    t.hc("server", "stop")
+    t.see("reconnecting", 10)
+    t.act("[")
+    t.see(" COPY ")
+    t.core("start", t.root)
+    t.until("hc has a shell again", lambda: t.client().call("terminal.list")["terminals"], 15)
+    for _ in range(20):
+        t.send("kj")
+        t.wait(0.1)
+    t.see(" COPY ")
+    t.see("LAST")
+    # Then the new shell shows, and has got none of these keys.
+    t.send("q")
+    t.gone("LAST")
+    t.gone("reconnecting", 15)
+    t.see(r"^.{26}[^│]*[$#%]$")
+    t.send("echo sum-$((40+2))\r")
+    t.see(r"^.{26}sum-42")
+    t.gone("kj")
+
+
 def test_an_agent_shows_its_state(t):
     t.config('[ui.sidebar.agents]\nrows = [["state_icon", "workspace", "state_text"]]\n')
     t.ready()
