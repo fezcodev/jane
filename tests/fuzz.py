@@ -11,6 +11,7 @@ KEYS += ["printf '\\033]7501;state=blocked:app=pi\\033\\\\'\r", "printf '\\033]7
 KEYS += ["printf '\\a\\033]9;%3000s\\a\\033]777;notify;x\\a\\033]52;c;eA==\\a\\033]99;i=1:d=0;x\\a'\r", "sleep 2; printf '\\033]9;later\\a'\r"]
 KEYS += ["\x1b[I", "\x1b[O", "printf '\\033[?25l'\r"]
 KEYS += ["/a\r", "?漢\x7f1\r", "n", "N", "/", "/a", "\t", "\x04", "\x04", "sbid"]
+KEYS += [PREFIX + "m", PREFIX + "m", PREFIX + "mh", PREFIX + "G\r", PREFIX + "ma", "/", "h", "u", "c", "box\r"]
 KEYS += [PREFIX + "[", PREFIX + "[?e\r", "V", "W", "B", "{", "}", "^", "printf '\\033]8;;https://a.dev/\\007%2000s\\033]8;;\\007'\r"]
 COMMANDS = "".join(f'[[keys.command]]\nkey = "prefix+{k}"\ntype = "{kind}"\ncommand = "{line}"\n' for k, kind, line in (("y", "popup", "ls; cat"), ("u", "pane", "read x"), ("i", "shell", "exit 3")))
 EDITOR = ["EDITOR=head -3"]
@@ -70,6 +71,8 @@ def main():
     rng, log, starts, t = random.Random(seed), [], 1, Bed()
     around = [x for x in AROUND if rng.random() < .3] + [f'pane_borders = "{rng.choice(["auto", "always", "off"])}"']
     t.config("[ui]\n" + "\n".join(around) + '\n[ui.toast]\ndelivery = "%s"\ndelay_seconds = 0\n' % rng.choice(["herdr", "terminal", "system"]) + COMMANDS)
+    t.link("box")
+    subprocess.run("git init -q . && git commit -q --allow-empty -m one", shell=True, cwd=t.root, check=True, env={**os.environ, "HOME": t.root, **{f"GIT_{x}_{y}": "a@b.c" for x in ("AUTHOR", "COMMITTER") for y in ("NAME", "EMAIL")}})
     png = b"\x89PNG\r\n\x1a\n"
     t.clipboard(*[png + bytes(rng.choice([0, 9000, 200_000, 3_000_000])) if rng.random() < .8 else b"junk" for _ in range(20)], look=.02, read=.1)
     try:

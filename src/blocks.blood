@@ -1,0 +1,129 @@
+/// Blocks without a terminal: what is in a folder, and a note in place of what only Herdr's app can draw.
+namespace jane
+
+/// Five seconds, as `GIT_EVERY_NS` counts them.
+const LIST_EVERY_NS: u64 = 4_500_000_000
+const LIST_S: u64 = 5
+/// More names than any screen shows. hc would send all of them.
+const LIST_MOST: u64 = 1000
+
+/// Prints the names in a folder, those of folders with a slash at the end, and how many there are in all.
+const LIST_SCRIPT: str = r#"out=$(ls -1p -- "$1") || exit
+printf '%s\n' "$out" | awk -v most="$2" '/\/$/ && n++ < most { print } END { print "//" n + 0 }'
+printf '%s\n' "$out" | awk -v most="$2" 'length && !/\/$/ && n++ < most { print } END { print "//" n + 0 }'"#
+
+/// The folder of a block on a screen now, and what is in it.
+struct FolderList {
+    machine: str
+    folder: str
+    names: Vec<str> = []
+    /// How many there are in all.
+    total: u64 = 0
+    error: str = ""
+    /// 0 for never.
+    read_ns: u64 = 0
+    asked: bool = false
+}
+
+/// The folder that a block shows: that of the focused terminal beside it, or else that of the workspace.
+priv fn App.folder_beside(a: App, block: str) -> (str, str) {
+    let machine = a.active_machine()
+    if a.pane() != block && a.term_at(a.focused()) is .Some(i) && a.terms[i].folder() != "" { return (machine, a.terms[i].folder()) }
+    let folder = if a.space == "" { "" } else { a.doc.spaces[a.space_at].folder.clone() }
+    if folder == "" { folder = a.home_on(machine) }
+    (machine, folder)
+}
+
+/// Asks about the folders of the blocks on the screen that it is time for.
+fn App.ask_listings(mut a: App) {
+    let wanted: Vec<(str, str)> = []
+    for t in a.tiles.tiles {
+        if t.block != "files" { continue }
+        let w = a.folder_beside(t.id)
+        if w.1 != "" && !wanted.contains(w) { wanted.push(w) }
+    }
+    if wanted.len() == 0 && a.listings.len() == 0 { return }
+    let at = now()
+    a.listings.retain { l => l.asked || wanted.any({ w => w.0 == l.machine && w.1 == l.folder }) }
+    for w in wanted {
+        if a.listings.find_index({ l => l.machine == w.0 && l.folder == w.1 }) is .None { a.listings.push(FolderList { machine: w.0.clone(), folder: w.1.clone() }) }
+        let .Some(i) = a.listings.find_index({ l => l.machine == w.0 && l.folder == w.1 }) else { continue }
+        if a.listings[i].asked || (a.listings[i].read_ns > 0 && at < a.listings[i].read_ns + LIST_EVERY_NS) || !a.is_up(w.0) { continue }
+        a.listings[i].asked = true
+        let argv = ["sh", "-c", LIST_SCRIPT, "sh", w.1.clone(), "$LIST_MOST"]
+        a.ask("machine.exec", "{\"argv\":${json_list(argv)},\"env\":{\"LC_ALL\":\"C.UTF-8\"},\"timeout\":$LIST_S${on_machine(w.0)}}", .Listing { machine: w.0.clone(), folder: w.1.clone() })
+    }
+}
+
+/// The names as they show, folders first, and how many there are in all.
+fn read_listing(out: str) -> (Vec<str>, u64) {
+    let (folders, files): (Vec<str>, Vec<str>) = ([], [])
+    let total: u64 = 0
+    for l in out.split("\n") {
+        if l.starts_with("//") { total += l[2..l.len()].parse_u64() ?? 0 }
+        else if l.ends_with("/") { folders.push(l.clone()) }
+        else if l != "" { files.push(l.clone()) }
+    }
+    folders.sort_by { (x: str, y: str) -> Ordering => std.text.lower(x).cmp(std.text.lower(y)) }
+    files.sort_by { (x: str, y: str) -> Ordering => std.text.lower(x).cmp(std.text.lower(y)) }
+    for f in files { folders.push(f.clone()) }
+    (folders, total)
+}
+
+fn App.listed(mut a: App, machine: str, folder: str, r: std.json.Value, why: str) {
+    let .Some(i) = a.listings.find_index({ l => l.machine == machine && l.folder == folder }) else { return }
+    let l = FolderList { machine: machine.clone(), folder: folder.clone(), read_ns: now() }
+    let ok = why == "" && r.get_view("code") is .Some(c) && (c.as_i64() ?? 1) == 0
+    if ok {
+        let (names, total) = read_listing(exec_out(r))
+        l.names = names
+        l.total = total
+    } else { l.error = if why != "" { why.clone() } else { exec_says(r, "ls") } }
+    let old = a.listings[i]
+    if old.read_ns == 0 || old.names != l.names || old.total != l.total || old.error != l.error { a.dirty = true }
+    a.listings[i] = move l
+}
+
+/// The line to hc is gone, and the answers with it.
+fn App.listings_lost(mut a: App) { for l in mut a.listings { l.asked = false } }
+
+/// Draws a block that has no terminal.
+fn App.draw_block(a: App, mut g: terminal.Grid, x: Tile) {
+    let look = a.config.theme
+    let c = x.content
+    if c.w == 0 || c.h == 0 { return }
+    if x.block == "files" { a.draw_files(mut g, x); return }
+    let quiet = ink(look.overlay0)
+    if x.term != "" || x.block == "" {
+        let _ = put(mut g, c.x, c.y, c.w, if x.term == "" { "layout block" } else { "waiting for the terminal" }, quiet)
+        return
+    }
+    for l in [("${clean(x.block, 100)} mod", 0u16, quiet), ("shown in the Herdr app", 1, faint(look.overlay0))] {
+        let y = c.y + c.h / 2 + l.1
+        if y < c.bottom() { let _ = put(mut g, c.x + less(c.w, width_of(l.0)) / 2, y, c.w, l.0, l.2) }
+    }
+}
+
+priv fn App.draw_files(a: App, mut g: terminal.Grid, x: Tile) {
+    let look = a.config.theme
+    if x.content.w < 2 { return }
+    let c = Box4 { x: x.content.x + 1, w: x.content.w - 1, ..x.content }
+    let (machine, folder) = a.folder_beside(x.id)
+    let _ = put(mut g, c.x, c.y, c.w, clean(a.tilde(folder), 1000), bold(look.text))
+    let .Some(i) = a.listings.find_index({ l => l.machine == machine && l.folder == folder }) else { return }
+    let l = a.listings[i]
+    if l.error != "" {
+        if c.h > 1 { let _ = put(mut g, c.x, c.y + 1, c.w, clean(l.error, 300), ink(look.red)) }
+        return
+    }
+    let room = (c.h - 1).to_u64()
+    let n = l.names.len()
+    let cut = l.total > room || n < l.total
+    let shown = if cut { std.num.min<u64>(less64(room, 1), n) } else { n }
+    for k in 0..shown {
+        let name = clean(l.names[k], 300)
+        let at = put(mut g, c.x, c.y + 1 + k.to_u16(), c.w, if !cut && k + 1 == shown { "└─ " } else { "├─ " }, ink(look.overlay0))
+        let _ = put(mut g, at, c.y + 1 + k.to_u16(), less(c.right(), at), name, ink(if name.ends_with("/") { look.blue } else { look.subtext0 }))
+    }
+    if cut && room > 0 { let _ = put(mut g, c.x, c.y + 1 + shown.to_u16(), c.w, "└─ … ${l.total - shown} more", ink(look.overlay0)) }
+}

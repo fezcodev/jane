@@ -24,13 +24,15 @@ In a window as narrow as a phone's, one list leads everywhere:
 - Images in panes, in terminals with the kitty graphics protocol, and `ctrl+v` for an image on your clipboard, also over ssh
 - Copy mode with search in the scrollback, links that open with ctrl and a click, and a finder for everything that runs
 - Menus under the right button, a settings window, and your own commands in a pane, in a popup or in the background
+- Workspaces on other machines that `hc` links to, beside your own. One that hangs or goes away holds up nothing, and keeps its last screen. `ctrl+b m` adds, hides, renames and updates them
+- Git worktrees: `ctrl+b G` makes one with a branch of its own and opens it, and the sidebar groups the checkouts of a repository, with commits ahead and behind
 - A sidebar with workspaces, and with every agent, its state and the agents that it started. You choose what its rows say
 - A layout for phones and other narrow windows
 - `ctrl+b a`: all terminals at once, live, with those that wait for you marked
 - Tells you when an agent waits for you or is done, with a sound, and as a notification if you turn that on
 - `jane --remote HOST`: the terminals on another machine, over ssh. A dead line is left after about 2.5 seconds, and the last screen stays until the new one is there
 
-**Not yet:** worktrees, the window for other machines. [docs/parity.md](docs/parity.md) has the whole list.
+**Not yet:** some settings. [docs/parity.md](docs/parity.md) has the whole list.
 
 ## Install
 

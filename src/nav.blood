@@ -141,10 +141,14 @@ fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
             if !there { return }
             let marked = a.nav.clone()
             a.leave_navigate()
-            // These two are about the workspace that the keys point at, which need not be the one on the screen.
+            // These are about the workspace that the keys point at, which need not be the one on the screen.
+            let on = if marked is .Some(.Space { id }) { id.clone() } else { a.space.clone() }
             match act {
                 .RenameSpace => { if marked is .Some(.Space { id }) { a.ask_space_name(id) } }
                 .CloseSpace => { if marked is .Some(.Space { id }) { a.ask_close_space(id) } }
+                .NewWorktree => a.open_trees(.New, on)
+                .OpenWorktree => a.open_trees(.Open, on)
+                .RemoveWorktree => a.open_trees(.Remove, on)
                 _ => a.run(act)
             }
         }

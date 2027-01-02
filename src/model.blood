@@ -108,13 +108,18 @@ fn App.rows_old(mut a: App) { a.model.old = true }
 /// The machines to show, the one that hc runs on first.
 fn App.machine_rows(a: App) -> Vec<MachineRow> {
     let out: Vec<MachineRow> = []
-    for m in a.machines.list {
-        if a.hides(m.name) { continue }
-        let status: MachineStatus = if m.name == "" { if a.online { .Online } else if m.slot.ready { .Reconnecting } else { .Connecting } }
-            else if m.is_up() { .Online } else if m.state == "connecting" { .Connecting } else if m.state == "unreachable" { .Reconnecting } else { .Attention }
-        out.push(MachineRow { name: m.name.clone(), label: if m.name == "" && a.away.remote { a.place() } else { machine_label(m.name) }, status, auth: m.state == "needs_login", why: m.why.clone(), target: m.target.clone(), via: m.via, version: m.version.clone() })
-    }
+    for m in a.machines.list { if !a.hides(m.name) { out.push(a.machine_row(m)) } }
     out
+}
+
+fn App.machine_row(a: App, m: Machine) -> MachineRow {
+    let status: MachineStatus = if m.name == "" { if a.online { .Online } else if m.slot.ready { .Reconnecting } else { .Connecting } }
+        else if m.is_up() { .Online } else if m.state == "connecting" { .Connecting } else if m.state == "unreachable" { .Reconnecting }
+        else if m.state is "needs_login" | "needs_update" { .Attention } else { .Disabled }
+    MachineRow {
+        name: m.name.clone(), label: if m.name == "" && a.away.remote { a.place() } else { machine_label(m.name) }, status, auth: m.state == "needs_login", why: m.why.clone()
+        target: m.target.clone(), via: m.via, hidden: a.hides(m.name), version: if m.name == "" { a.machines.here.clone() } else { m.version.clone() }, update: a.is_outdated(m)
+    }
 }
 
 fn App.remodel(mut a: App) {

@@ -14,6 +14,9 @@ enum Overlay {
     Menu { w: Menu }
     Settings { w: Settings }
     Wall { w: Wall }
+    Trees { w: Trees }
+    Manager { w: Manager }
+    AddMachine { w: AddMachine }
     Notice { w: Notice }
 }
 
@@ -59,6 +62,9 @@ fn App.overlay_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
         .Menu { w } => a.menu_key(move w, p)
         .Settings { w } => a.settings_key(move w, p)
         .Wall { w } => a.wall_key(move w, p)
+        .Trees { w } => a.trees_key(move w, p)
+        .Manager { w } => a.manager_key(move w, p)
+        .AddMachine { w } => a.add_machine_key(move w, p)
         .Notice { w } => a.notice_key(move w, p)
     }
 }
@@ -71,6 +77,9 @@ fn App.overlay_paste(mut a: App, text: str) {
         .Rename { w } => a.keep(.Rename { w: w.paste(text) })
         .Goto { w } => a.keep(.Goto { w: w.paste(text) })
         .Wall { w } => a.keep(.Wall { w: w.paste(text) })
+        .Trees { w } => a.keep(.Trees { w: w.paste(text) })
+        .AddMachine { w } => a.keep(.AddMachine { w: w.paste(text) })
+        .Manager { w } => a.keep(.Manager { w })
         .Question { w } => a.keep(.Question { w })
         .Menu { w } => a.keep(.Menu { w })
         .Settings { w } => a.keep(.Settings { w })
@@ -95,6 +104,9 @@ fn App.overlay_mouse(mut a: App, kind: u8, button: u8, x: u16, y: u16) needs { G
         .Menu { w } => a.menu_mouse(move w, m)
         .Settings { w } => a.settings_mouse(move w, m)
         .Wall { w } => a.wall_mouse(move w, m)
+        .Trees { w } => a.trees_mouse(move w, m)
+        .Manager { w } => a.manager_mouse(move w, m)
+        .AddMachine { w } => a.add_machine_mouse(move w, m)
         .Notice { w } => a.notice_mouse(move w, m)
     }
     if moved || kind != terminal.MOUSE_MOVE { a.dirty = true }
@@ -139,6 +151,23 @@ fn App.draw_overlays(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCurs
                 dim(mut g, mut l)
                 cursor = a.draw_settings(mut g, mut own)
                 .Settings { w: own }
+            }
+            .Trees { w } => {
+                let own = move w
+                if own.loaded { dim(mut g, mut l) }
+                cursor = a.draw_trees(mut g, mut own)
+                .Trees { w: own }
+            }
+            .Manager { w } => {
+                let own = move w
+                dim(mut g, mut l)
+                cursor = a.draw_manager(mut g, mut own)
+                .Manager { w: own }
+            }
+            .AddMachine { w } => {
+                dim(mut g, mut l)
+                cursor = a.draw_add_machine(mut g, w)
+                .AddMachine { w }
             }
             .Rename { w } => {
                 dim(mut g, mut l)

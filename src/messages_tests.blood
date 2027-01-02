@@ -31,6 +31,8 @@ test "cards come one at a time, and the oldest of too many goes" {
         // One that cannot wait covers it for a while.
         a.card(Card { title: "reconnected", dot: .Yellow, first: true })
         assert screen(mut a).starts_with("${" ".repeat(83)}┌")
+        // An agent that no pane shows, such as one on a hidden machine, takes no card away.
+        a.drop_cards("")
         assert (a.take_card() ?? "none") == ""
         assert screen(mut a).contains("agent 6")
         for _i in 0..5 { a.card_gone() }

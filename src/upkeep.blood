@@ -90,6 +90,7 @@ fn App.tick(mut a: App) needs { Gh, std.sys.Clock, std.sys.Random } {
     a.watch_machines()
     a.tell_places()
     a.ask_git()
+    a.ask_listings()
 }
 
 fn App.tell_places(mut a: App) {

@@ -1,0 +1,13 @@
+namespace jane
+
+test "folders come first in a listing, and the rest is counted" {
+    let (names, total) = read_listing("b/\nA/\n//2\nzed\nRead me\n//40\n")
+    assert names == ["A/", "b/", "Read me", "zed"] && total == 42
+}
+
+test "a layout keeps a block that it does not draw" {
+    let v = std.json.Value.parse("{\"spaces\":[{\"id\":\"s\",\"name\":\"\",\"folder\":\"/\",\"tabs\":[{\"id\":\"t\",\"name\":\"\",\"root\":{\"id\":\"r\",\"type\":\"row\",\"children\":[{\"id\":\"p\",\"type\":\"block\",\"content\":{\"mod\":\"files\",\"props\":{\"a\":1}}}]}}]}]}") ?? std.json.Value.Null
+    let d = Doc.read(v, "box")
+    assert d.spaces[0].tabs[0].root.find("box/p") is .Some(n) && n.block == "files"
+    assert d.write("box").contains("\"content\":{\"mod\":\"files\",\"props\":{\"a\":1}}")
+}

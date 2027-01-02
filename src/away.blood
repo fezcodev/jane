@@ -77,7 +77,8 @@ fn App.look_away(mut a: App, wall: u64) {
         if a.online && !here && a.pulse.unsure > 0 && a.is_loaded() { a.tell_unsure() }
         return
     }
-    let kept = !a.online || !a.is_current("")
+    // Also when the user has hidden this machine.
+    let kept = !a.online || !a.machines.list[0].is_current()
     let old = kept
     for p in a.panes { if p.waits() && (p.shown || p.is_painted()) { old = true } }
     if !old {

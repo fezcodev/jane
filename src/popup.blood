@@ -6,8 +6,13 @@
 namespace jane
 
 /// What happens when the program in a popup has ended.
-@derive(Copy, std.Default)
-enum After { @std.Default(default) Nothing }
+@derive(std.Default)
+enum After {
+    @std.Default(default)
+    Nothing
+    /// Back to the window for machines. `said` is the command.
+    Manager { picked: str, seek: str, said: str }
+}
 
 @derive(std.Default)
 struct Popup {
@@ -144,13 +149,13 @@ fn App.peek(mut a: App, address: str) needs { Gh } {
 }
 
 /// The popup is gone. `code` is how its program ended, when that is known.
-fn App.popup_over(mut a: App, _code: Option<i64>) needs { Gh } {
+fn App.popup_over(mut a: App, code: Option<i64>) needs { Gh } {
     let old = std.mem.take(mut a.popup)
     if old.number == 0 { return }
     if a.mode == Mode.Prefix { a.mode = .Terminal }
     a.drop_drag()
     a.laid_out()
-    match old.after { .Nothing => () }
+    match old.after { .Nothing => (), .Manager { picked, seek, said } => a.hc_ran(picked, seek, said, code) }
 }
 
 /// A program ended by itself, or hc does not know its terminal any more.

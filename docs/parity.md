@@ -26,7 +26,7 @@ Measured against Herdr's own TUI, version 0.9.5, plus what a client of `hc` can 
 | Terminals outlive jane | done | |
 | Several clients on one core | done | Changes made at the same time all count. `./dev twins` tests it at random. |
 | Named sessions | done | `--session NAME`, or `HC_SESSION`. Also with `--remote`. |
-| Linked machines | part | Their workspaces and agents show among those of this machine, each under a line for its machine, and work like them. A machine that is away keeps its last screens, faint, and nothing else waits for it. Missing: the windows to add, hide and repair machines. |
+| Linked machines | done | Their workspaces and agents show among those of this machine, each under a line for its machine, and work like them. A machine that is away keeps its last screens, faint, and nothing else waits for it. |
 
 ## Modes
 
@@ -58,8 +58,8 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | `open_notification_target` | done | Bindable. |
 | `reload_config` | done | Bindable. |
 | `settings` | done | Bindable. |
-| `machines` | missing | It has its key, which says that jane cannot do it yet. |
-| `new_worktree`, `open_worktree`, `remove_worktree` | missing | As above. |
+| `machines` | done | Bindable. Not with `--remote`, where the machines belong to the other side. |
+| `new_worktree`, `open_worktree`, `remove_worktree` | done | Bindable. Only `new_worktree` has a default, as in Herdr. |
 | `switch_workspace`, `focus_agent`, `resize_pane_*` | done | Bindable, no default, as in Herdr. |
 | `move_tab_previous`, `move_tab_next`, `edit_scrollback`, `clear_pane` | done | Bindable, no default but for `edit_scrollback`. `clear_pane` clears here only: `hc` keeps its own copy. |
 | `remote_image_paste` | done | `ctrl+v` in every pane and popup: the image on the clipboard goes to the machine of the terminal, and its path is pasted. Without an image the program gets the key. |
@@ -98,10 +98,10 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | All terminals at once, live | done | Only in jane. The same search and filters, keys and the mouse, and it scrolls when there are more than fit. In the global menu too. |
 | Rename, and a name for what is new (`ui.prompt_new_*`) | done | |
 | Confirm before closing | done | `ui.confirm_close`. |
-| Menus: workspace, tab, pane, agent, global | part | Missing: worktrees and machines in them. |
+| Menus: workspace, tab, pane, agent, global | done | |
 | Settings: theme, glyphs, sound, notifications | done | A theme shows while it is chosen. What is chosen is written into the config. |
-| Worktrees: new, open, remove | missing | |
-| Machine manager | missing | |
+| Worktrees: new, open, remove | done | On the machine of the workspace. A slow git holds up nothing, and escape leaves it to work on. A checkout with changes needs a second yes. |
+| Machine manager | done | List, add, log in, update `hc` there, rename, remove, reconnect, hide. What may ask something runs in a popup, as `hc machine ...`. Hidden machines stay hidden after a restart and tell nothing. |
 | Update notice | part | Newer releases of jane and `hc` with their notes; `u` updates `hc`. It shows as a dot before `menu`, in navigate mode and in the narrow layout. Missing: a short message. |
 | Agent integrations, onboarding, product news | not planned | They belong to Herdr's app and to `hc`. |
 
@@ -149,7 +149,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | Every other setting below | part | Read and checked, and a mistake in it is told. Missing: what it does. |
 | `terminal.kitty_graphics` | done | |
 | `[update]` | done | `version_check`. `channel` and `manifest_check` have no meaning here and are accepted. |
-| `worktrees.directory` | missing | |
+| `worktrees.directory` | done | |
 | `advanced.scrollback_limit_bytes` | done | For each pane. A change counts for terminals that open after it. |
 | `experimental.allow_nested` | part | For another `hc` than the one around it. In its own it never opens, because it would show itself in itself. |
 | Cursor settings for CJK input | done | |
@@ -158,7 +158,7 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | Reload | done | Section by section: one with a mistake keeps what it had. |
 | First start without a config | done | Copies the one of rodeo, or else of Herdr. |
 | Settings written into the file | done | Comments and order stay. |
-| Kept over a restart | done | What was on the screen, and the sidebar: its width, its parts, its order and what is folded in it. |
+| Kept over a restart | done | What was on the screen, and the sidebar: its width, its parts, its order, what is folded in it, and the hidden machines. |
 
 ## Command line
 

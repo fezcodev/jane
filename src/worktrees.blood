@@ -1,0 +1,488 @@
+/// The windows that make, open and delete worktrees of a git repository. Git runs on the machine of the workspace, by
+/// hc, and nothing waits for it: a window can be closed while git works, and what git did is told then.
+namespace jane
+
+/// The button that deletes changes too.
+priv const FORCED: u64 = 1_000_000
+const TREES_LOOK_S: u64 = 30
+const TREES_WORK_S: u64 = 600
+/// A window that still waits for git shows itself only after this.
+const TREES_SHOWN_NS: u64 = 250_000_000
+
+const NO_REPO: str = "this workspace is not in a git repository"
+const FROM_MAIN: str = "worktrees are made and opened from the workspace of the repository itself"
+const NO_LINK: str = "this workspace is not in a worktree that git added to a repository"
+const NO_TREES: str = "this repository has no worktrees"
+
+/// Prints the home folder, the top folder, the shared git folder and its own, and then all worktrees. Ends with 3
+/// without the folder and with 4 outside of a repository.
+const TREES_LOOK: str = r#"cd "$1" 2>/dev/null || exit 3
+top=$(git rev-parse --show-toplevel) || exit 4
+common=$(cd "$(git rev-parse --git-common-dir)" && pwd -P) || exit 4
+own=$(cd "$(git rev-parse --git-dir)" && pwd -P) || exit 4
+printf '%s\n' "$HOME" "$top" "$common" "$own"
+exec git worktree list --porcelain"#
+
+/// Its arguments: the top folder, the branch, the new folder. A branch that is there already is taken.
+const TREES_ADD: str = r#"if git -C "$1" show-ref --verify --quiet "refs/heads/$2"; then
+  exec git -C "$1" worktree add "$3" "$2"
+else
+  exec git -C "$1" worktree add -b "$2" "$3" HEAD
+fi"#
+
+@derive(Copy, Eq)
+enum TreeJob { New, Open, Remove }
+
+/// What git was asked to do for a window.
+enum TreeStep { Look, Add { machine: str, path: str }, Remove { space: str, ends: Vec<str> } }
+
+/// A folder with a checkout of the repository.
+@derive(Eq)
+struct Tree { path: str = "", branch: str = "", bare: bool = false, detached: bool = false, gone: bool = false }
+
+/// `main` is the folder of the repository itself, and `linked` says that `top` is a worktree added to it.
+struct Repo { home: str = "", top: str = "", main: str = "", linked: bool = false, trees: Vec<Tree> = [] }
+
+/// A line of the window that opens one. `shown` is the workspace that is in it, or empty.
+@derive(Eq)
+struct TreeRow { path: str, label: str, state: str, shown: str }
+
+struct Trees {
+    id: u64
+    job: TreeJob
+    space: str
+    machine: str
+    opened_ns: u64
+    /// Git has said what there is.
+    loaded: bool = false
+    /// Git works on what was asked for.
+    busy: bool = false
+    error: str = ""
+    repo: Repo = Repo {}
+    /// The branch to make, or the filter.
+    field: Field = Field {}
+    /// The folder for the worktrees of all repositories.
+    root: str = ""
+    rows: Vec<TreeRow> = []
+    /// Those that the filter lets through, and the chosen one of them.
+    found: Vec<u64> = []
+    at: u64 = 0
+    typing: bool = false
+    scroll: Scroll = Scroll {}
+    /// Deleting would lose changes, and the next yes does it.
+    force: bool = false
+}
+
+// ---- what git says ----
+
+fn read_repo(out: str) -> Option<Repo> {
+    let lines: Vec<str> = []
+    for l in out.split("\n") { lines.push(l.clone()) }
+    if lines.len() < 4 || lines[1] == "" || lines[2] == "" { return .None }
+    let main = lines[2].clone()
+    if main.ends_with("/.git") { main = main[0..main.len() - 5].clone() }
+    let r = Repo { home: lines[0].clone(), top: lines[1].clone(), main, linked: lines[2] != lines[3] }
+    for i in 4..lines.len() {
+        let l = lines[i]
+        if l.starts_with("worktree ") {
+            r.trees.push(Tree { path: l[9..l.len()].clone() })
+            continue
+        }
+        if r.trees.len() == 0 { continue }
+        let last = r.trees.len() - 1
+        if l.starts_with("branch ") { r.trees[last].branch = if l.starts_with("branch refs/heads/") { l[18..l.len()].clone() } else { l[7..l.len()].clone() } }
+        else if l == "bare" { r.trees[last].bare = true }
+        else if l == "detached" { r.trees[last].detached = true }
+        else if l.starts_with("prunable") { r.trees[last].gone = true }
+    }
+    .Some(r)
+}
+
+priv fn inside(path: str, folder: str) -> bool { path == folder || folder == "/" || (path.len() > folder.len() && path.starts_with(folder) && path.byte(folder.len()) == '/') }
+
+/// The rows for a repository. `places` are the workspaces of its machine and their folders. One in a worktree inside
+/// of another counts for the inner one.
+fn tree_rows(r: Repo, places: [(str, str)]) -> Vec<TreeRow> {
+    let out: Vec<TreeRow> = []
+    for t in r.trees {
+        if t.bare || t.gone { continue }
+        let shown = ""
+        for p in places {
+            if shown == "" && inside(p.1, t.path) && !r.trees.any({ o => o.path.len() > t.path.len() && inside(p.1, o.path) && inside(o.path, t.path) }) { shown = p.0.clone() }
+        }
+        let state = if shown != "" { "open" } else if t.branch != "" { "" } else if t.detached && t.path != r.main { "detached" } else { "root" }
+        out.push(TreeRow { path: t.path.clone(), label: if t.branch != "" { t.branch.clone() } else { base_name(t.path) }, state, shown })
+    }
+    out
+}
+
+/// The part of a folder's name that a branch gives.
+fn tree_slug(branch: str) -> str {
+    let out = ""
+    for c in branch.chars() {
+        let n = scalar(c)
+        let plain = (n >= 'a' && n <= 'z') || (n >= 'A' && n <= 'Z') || (n >= '0' && n <= '9') || n == '.' || n == '_' || n == '-'
+        if plain { out.push_scalar(n) } else if out != "" && !out.ends_with("-") { out.push("-") }
+    }
+    while out.starts_with("-") { out = out[1..out.len()].clone() }
+    while out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out == "" || out == "." || out == ".." { "worktree" } else { out }
+}
+
+/// The setting for the folder of new worktrees, on a machine with this home folder.
+fn tree_root(setting: str, home: str) -> str {
+    let s = setting.trim()
+    let out = if s == "" || s == "~" { home.clone() } else if s.starts_with("~/") { "$home/${s[2..s.len()]}" } else if s.starts_with("/") { s } else { "$home/$s" }
+    while out.len() > 1 && out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+/// Names for new branches, such as `worktree/calm-river-1a2b`.
+fn tree_name(seed: u64) -> str {
+    let hows = ["brave", "calm", "clear", "green", "lucky", "quiet", "rapid", "silver"]
+    let whats = ["river", "cloud", "field", "forest", "harbor", "meadow", "stone", "valley"]
+    let digits = "0123456789abcdef"
+    let tail = ""
+    for shift in [12u64, 8, 4, 0] {
+        let d = (seed >> shift) & 15
+        tail.push(digits[d..d + 1])
+    }
+    "worktree/${hows[(seed >> 16) % 8]}-${whats[(seed >> 19) % 8]}-$tail"
+}
+
+/// Whether git deletes it only when forced, for changes or files that nobody committed.
+fn needs_force(said: str) -> bool {
+    let s = std.text.lower(said)
+    (s.contains("modified or untracked files") && s.contains("--force")) || s.contains("containing submodules cannot be moved or removed")
+}
+
+fn Trees.path(w: Trees) -> str { "${w.root}/${base_name(w.repo.main)}/${tree_slug(w.field.text)}" }
+
+/// Takes those that have every word of the filter.
+priv fn Trees.sift(mut w: Trees) {
+    let words: Vec<str> = []
+    for x in std.text.lower(w.field.text).split(" ") { if x != "" { words.push(x.clone()) } }
+    w.found.clear()
+    for i in 0..w.rows.len() {
+        let hay = std.text.lower("${w.rows[i].label} ${w.rows[i].path} ${w.rows[i].state}")
+        if words.all({ x => hay.contains(x) }) { w.found.push(i) }
+    }
+    w.at = 0
+    w.scroll.first = 0
+}
+
+// ---- asking git ----
+
+/// What a program that hc ran wrote where errors go, or else what it printed: the first line that says something.
+fn exec_says(r: std.json.Value, otherwise: str) -> str {
+    if flag_of(r, "timed_out") { return "$otherwise: it took too long" }
+    for text in [exec_text(r, "stderr"), exec_text(r, "stdout")] {
+        // Git says what it does before it says what is wrong.
+        for mark in ["fatal: ", "error: "] { for l in text.split("\n") { if l.starts_with(mark) { return l[mark.len()..l.len()].trim() } } }
+        for l in text.split("\n") { if l.trim() != "" { return l.trim() } }
+    }
+    "$otherwise failed"
+}
+
+priv fn App.ask_trees(mut a: App, machine: str, argv: [str], seconds: u64, id: u64, move step: TreeStep) {
+    // What git says is read, so it must not be translated. Without UTF-8 some shells garble names.
+    a.ask("machine.exec", "{\"argv\":${json_list(argv)},\"env\":{\"LC_ALL\":\"C.UTF-8\",\"LANGUAGE\":\"C\",\"GIT_TERMINAL_PROMPT\":\"0\"},\"timeout\":$seconds${on_machine(machine)}}", .Trees { id, step: move step })
+}
+
+/// Opens the window for a workspace, once git has said what there is.
+fn App.open_trees(mut a: App, job: TreeJob, space: str) {
+    let .Some(i) = a.doc.space_index(space) else { return }
+    let machine = a.doc.spaces[i].machine.clone()
+    let folder = a.space_folder(i)
+    let why = a.refusal(machine)
+    if why == "" && folder == "" { why = NO_REPO }
+    if why != "" { a.fail_with(why); return }
+    a.next_serial += 1
+    let w = Trees { id: a.next_serial, job, space: space.clone(), machine: machine.clone(), opened_ns: now() }
+    a.ask_trees(machine, ["sh", "-c", TREES_LOOK, "sh", folder], TREES_LOOK_S, w.id, .Look)
+    a.timers.set(.WindowShown, w.opened_ns + TREES_SHOWN_NS)
+    a.open(.Trees { w })
+}
+
+/// Takes the window off the stack, if it is still there.
+priv fn App.take_trees(mut a: App, id: u64) -> Option<Trees> {
+    let top = a.overlays.pop() catch { NotFound => return .None }
+    if top is .Trees { w } && w.id == id {
+        a.dirty = true
+        return .Some(w.clone())
+    }
+    a.overlays.push(move top)
+    .None
+}
+
+fn App.trees_answered(mut a: App, id: u64, step: TreeStep, r: std.json.Value, why: str) needs { Gh, std.sys.Random } {
+    let code: Option<i64> = if r.get_view("code") is .Some(x) { x.as_i64() } else { .None }
+    let ok = why == "" && code is .Some(n) && n == 0
+    let window = a.take_trees(id)
+    match step {
+        .Look => {
+            let .Some(w) = window else { return }
+            let repo = if ok { read_repo(exec_out(r)) } else { Option<Repo>.None }
+            let wrong = if why != "" { why.clone() } else if code is .Some(n) && (n == 3 || n == 4) { NO_REPO } else if !ok { exec_says(r, "git worktree list") } else if repo is .None { NO_REPO } else { "" }
+            if wrong == "" { wrong = a.load_trees(mut w, repo ?? Repo {}) }
+            if wrong != "" { a.fail_with(wrong) } else { a.keep(.Trees { w }) }
+        }
+        .Add { machine, path } => {
+            if ok {
+                if window is .Some(_) { a.new_space_on(machine, path, "") } else { a.card(Card { title: "Worktree is ready", body: path.clone(), dot: .Green, seconds: 8 }) }
+                return
+            }
+            a.trees_failed(window, if why != "" { why.clone() } else { exec_says(r, "git worktree add") })
+        }
+        .Remove { space, ends } => {
+            if ok {
+                // The yes was for what the workspace had then, and git can take a while.
+                if a.panes_in([space.clone()]).any({ p => !ends.contains(p) }) { a.note("the checkout is deleted; its workspace has a new pane and stays open") }
+                else if a.doc.space_index(space) is .Some(_) { a.close(.CloseSpace { space: space.clone() }) }
+                return
+            }
+            if why == "" && needs_force(exec_text(r, "stderr")) && window is .Some(own) && !own.force {
+                let w = own.clone()
+                w.busy = false
+                w.force = true
+                a.keep(.Trees { w })
+                return
+            }
+            a.trees_failed(window, if why != "" { why.clone() } else { exec_says(r, "git worktree remove") })
+        }
+    }
+}
+
+priv fn App.trees_failed(mut a: App, window: Option<Trees>, why: str) {
+    let .Some(own) = window else { a.fail_with(why); return }
+    let w = own.clone()
+    w.busy = false
+    w.error = why.clone()
+    a.keep(.Trees { w })
+}
+
+/// The line to hc is gone, and the answer with it.
+fn App.trees_lost(mut a: App) {
+    let top = a.overlays.pop() catch { NotFound => return }
+    if top is .Trees { w } {
+        let own = w.clone()
+        if !own.loaded { a.fail_with("the line to hc broke before git answered"); return }
+        if own.busy { own.error = "the line to hc broke; git may have done it" }
+        own.busy = false
+        a.keep(.Trees { w: own })
+    } else { a.overlays.push(move top) }
+}
+
+/// Fills the window with what git said. Returns why there is nothing to do, or nothing.
+priv fn App.load_trees(a: App, mut w: Trees, move r: Repo) -> str needs { std.sys.Random } {
+    if w.job == TreeJob.Remove { if !r.linked { return NO_LINK } } else if r.linked { return FROM_MAIN }
+    w.loaded = true
+    w.root = tree_root(a.config.worktrees.directory, r.home)
+    w.repo = move r
+    match w.job {
+        .New => {
+            let b = std.sys.Random.bytes(4) catch { std.os.Errno { .. } => [] }
+            w.field = Field.suggest(tree_name(if b.len() == 4 { std.bytes.load_u32_le(b, 0).to_u64() } else { now() }))
+        }
+        .Open => {
+            let places: Vec<(str, str)> = []
+            for i in 0..a.doc.spaces.len() { if a.doc.spaces[i].machine == w.machine { places.push((a.doc.spaces[i].id.clone(), a.space_folder(i))) } }
+            w.rows = tree_rows(w.repo, places)
+            if w.rows.len() == 0 { return NO_TREES }
+            w.sift()
+        }
+        .Remove => ()
+    }
+    ""
+}
+
+// ---- keys and the mouse ----
+
+/// Does what the window is for.
+priv fn App.do_trees(mut a: App, move w: Trees) needs { Gh, std.sys.Random } {
+    if w.busy || !w.loaded { a.keep(.Trees { w }); return }
+    w.error = a.refusal(w.machine)
+    if w.error != "" { a.keep(.Trees { w }); return }
+    match w.job {
+        .New => {
+            let branch = w.field.text.trim()
+            if branch == "" {
+                w.error = "a branch is required"
+                a.keep(.Trees { w })
+                return
+            }
+            w.field = Field.new(branch)
+            w.busy = true
+            let path = w.path()
+            a.ask_trees(w.machine, ["sh", "-c", TREES_ADD, "sh", w.repo.top.clone(), branch, path.clone()], TREES_WORK_S, w.id, .Add { machine: w.machine.clone(), path })
+            a.keep(.Trees { w })
+        }
+        .Open => {
+            if w.at >= w.found.len() { a.keep(.Trees { w }); return }
+            let t = w.rows[w.found[w.at]].clone()
+            if t.shown != "" && a.doc.space_index(t.shown) is .Some(_) { a.show_space(t.shown) } else { a.new_space_on(w.machine, t.path, "") }
+        }
+        .Remove => {
+            w.busy = true
+            let argv: Vec<str> = ["git", "-C", w.repo.main.clone(), "worktree", "remove"]
+            if w.force { argv.push("--force") }
+            argv.push(w.repo.top.clone())
+            a.ask_trees(w.machine, argv, TREES_WORK_S, w.id, .Remove { space: w.space.clone(), ends: a.panes_in([w.space.clone()]) })
+            a.keep(.Trees { w })
+        }
+    }
+}
+
+priv fn Trees.step(mut w: Trees, by: i64) {
+    let to = w.at.to_i64() + by
+    w.at = if to < 0 || w.found.len() == 0 { 0 } else { std.num.min<u64>(to.to_u64(), w.found.len() - 1) }
+    w.scroll.show(w.at)
+}
+
+/// Gives the field a key or pasted text.
+priv fn Trees.typed(mut w: Trees, p: Option<Press>, text: str) {
+    let before = w.field.text.clone()
+    if p is .Some(key) { let _ = w.field.key(key) } else { w.field.insert(text) }
+    w.error = ""
+    if w.job == TreeJob.Open && w.field.text != before { w.sift() }
+}
+
+fn App.trees_key(mut a: App, move w: Trees, p: Press) needs { Gh, std.sys.Random } {
+    let c = p.code
+    // Git goes on without its window.
+    if c == terminal.KEY_ESCAPE { return }
+    // What cannot be undone needs another key than the question before it, which may still be held down.
+    if if w.force { c == 'y' && p.is_bare() } else { c == terminal.KEY_ENTER } { a.do_trees(move w); return }
+    if w.loaded && !w.busy {
+        if w.job == TreeJob.New { w.typed(.Some(p), "") }
+        else if w.job == TreeJob.Open {
+            if c == terminal.KEY_UP || p.is_ctrl('p') { w.step(-1) }
+            else if c == terminal.KEY_DOWN || p.is_ctrl('n') { w.step(1) }
+            else if w.typing { w.typed(.Some(p), "") }
+            else if c == '/' { w.typing = true }
+            else if c == 'j' { w.step(1) }
+            else if c == 'k' { w.step(-1) }
+            else if c == 'q' { return }
+        }
+        else if c == 'q' || c == 'n' { return }
+    }
+    a.keep(.Trees { w })
+}
+
+fn Trees.paste(move w: Trees, text: str) -> Trees {
+    if w.loaded && !w.busy && (w.job == TreeJob.New || w.typing) { w.typed(.None, text) }
+    w
+}
+
+fn App.trees_mouse(mut a: App, move w: Trees, m: Poke) -> bool needs { Gh, std.sys.Random } {
+    if m.kind == terminal.MOUSE_SCROLL_UP || m.kind == terminal.MOUSE_SCROLL_DOWN { w.step(if m.kind == terminal.MOUSE_SCROLL_UP { -1 } else { 1 }) }
+    else if w.scroll.mouse(m, 1) { w.at = std.num.min<u64>(std.num.max<u64>(w.at, w.scroll.first), w.scroll.first + w.scroll.page - 1) }
+    else if m.pressed() && m.on is .Search { w.typing = true }
+    else if m.pressed() && m.on is .Button { n } && w.force == (n == FORCED) {
+        if n > 0 && !w.force && !w.busy { w.at = n - 1 }
+        a.do_trees(move w)
+        return true
+    }
+    a.keep_quiet(.Trees { w })
+    false
+}
+
+// ---- drawing ----
+
+priv fn App.draw_trees_state(a: App, mut g: terminal.Grid, row: Box4, w: Trees) {
+    let look = a.config.theme
+    let doing = match w.job { .New => "creating…", .Open => "opening…", .Remove => "removing…" }
+    if w.busy { let _ = put(mut g, row.x, row.y, row.w, " $doing esc leaves it to work", on(ink(look.accent), look.panel_bg)) }
+    else if w.error != "" { let _ = put(mut g, row.x, row.y, row.w, " ${clean(w.error, 300)}", on(ink(look.red), look.panel_bg)) }
+}
+
+fn App.draw_trees(mut a: App, mut g: terminal.Grid, mut w: Trees) -> HostCursor {
+    let look = a.config.theme
+    let (bg, text, quiet) = (look.panel_bg, on(ink(look.text), look.panel_bg), on(ink(look.overlay0), look.panel_bg))
+    if !w.loaded {
+        if now() < w.opened_ns + TREES_SHOWN_NS { return HostCursor {} }
+        let inner = a.draw_panel(mut g, 44, 3, look.accent)
+        let _ = put(mut g, inner.x, inner.y, inner.w, if w.machine == "" { " asking git…  esc cancel" } else { " asking git on ${w.machine}…  esc cancel" }, text)
+        return HostCursor {}
+    }
+    let cancel = Button { label: if w.busy { " esc hide " } else { " esc cancel " }, color: .Default, does: .Close }
+    match w.job {
+        .New => {
+            let inner = a.draw_panel(mut g, 68, 12, look.accent)
+            // Without room for everything the two lines that count stay.
+            let roomy = inner.h >= 10
+            let _ = put(mut g, inner.x, inner.y, inner.w, "new worktree", on(bold(look.text), bg))
+            if inner.h < 3 { return HostCursor {} }
+            let row = Box4 { y: inner.y + if roomy { 3u16 } else { 1u16 }, h: 1, ..inner }
+            if roomy {
+                let _ = put(mut g, inner.x, inner.y + 2, inner.w, " branch", quiet)
+                let _ = put(mut g, inner.x, inner.y + 5, inner.w, " checkout", quiet)
+            }
+            fill(mut g, row, look.surface0)
+            let cursor = w.field.draw(mut g, Box4 { x: row.x + 1, w: less(row.w, 1), ..row }, on(ink(look.text), look.surface0))
+            if inner.h > 3 { let _ = put(mut g, inner.x, inner.y + if roomy { 6u16 } else { 2u16 }, inner.w, " ${w.path()}", on(ink(look.subtext0), bg)) }
+            if inner.h > 4 { a.draw_trees_state(mut g, Box4 { y: inner.y + if roomy { 8u16 } else { 3u16 }, h: 1, ..inner }, w) }
+            a.draw_buttons(mut g, Box4 { y: inner.bottom() - 1, h: 1, ..inner }, [Button { label: " ↵ create and open ", color: look.accent, does: .Button { n: 0 } }, cancel])
+            if w.busy { HostCursor {} } else { cursor }
+        }
+        .Open => a.draw_tree_list(mut g, mut w, move cancel)
+        .Remove => {
+            let inner = a.draw_panel(mut g, 72, 10, look.red)
+            let lines: Vec<(str, terminal.Style)> = [
+                (" delete worktree checkout?", on(bold(look.red), bg)), (" This removes the checkout folder:", text), (" ${w.repo.top}", on(ink(look.subtext0), bg))
+                (" The branch is not deleted. The workspace will close.", text)
+            ]
+            if w.force { lines.push((" Changed and untracked files will be deleted for good.", on(ink(look.red), bg))) }
+            // With less room the last lines and the state come first.
+            let most = less(inner.h, 2).to_u64()
+            let skip = if lines.len() > most { lines.len() - most } else { 0 }
+            for i in skip..lines.len() { let _ = put(mut g, inner.x, inner.y + (i - skip).to_u16(), inner.w, lines[i].0, lines[i].1) }
+            if inner.h >= 2 {
+                a.draw_trees_state(mut g, Box4 { y: inner.bottom() - 2, h: 1, ..inner }, w)
+                let row = Box4 { y: inner.bottom() - 1, h: 1, ..inner }
+                // The last yes is not where the first one was, for a double click.
+                if w.force { a.draw_buttons(mut g, row, [cancel, Button { label: " y delete anyway ", color: look.red, does: .Button { n: FORCED } }]) }
+                else { a.draw_buttons(mut g, row, [Button { label: " ↵ remove ", color: look.red, does: .Button { n: 0 } }, cancel]) }
+            }
+            HostCursor {}
+        }
+    }
+}
+
+priv fn App.draw_tree_list(mut a: App, mut g: terminal.Grid, mut w: Trees, move cancel: Button) -> HostCursor {
+    let look = a.config.theme
+    let bg = look.panel_bg
+    let quiet = on(ink(look.overlay0), bg)
+    let inner = a.draw_panel(mut g, 96, std.num.min<u64>(std.num.max<u64>(w.rows.len() * 2 + 7, 12), 26).to_u16(), look.accent)
+    let _ = put(mut g, inner.x, inner.y, inner.w, "open worktree", on(bold(look.text), bg))
+    if inner.h < 5 { return HostCursor {} }
+    let line = Box4 { y: inner.y + 1, h: 1, ..inner }
+    let count = if w.found.len() == w.rows.len() { "${w.rows.len()} checkouts" } else { "${w.found.len()}/${w.rows.len()} checkouts" }
+    let room = less(inner.w, width_of(count) + 1)
+    let cursor = HostCursor {}
+    let _ = put(mut g, line.x, line.y, room, if w.typing { " / " } else if w.field.text == "" { " / filter worktrees" } else { " / ${w.field.text}" }, if w.typing { on(ink(look.text), bg) } else { quiet })
+    if w.typing { cursor = w.field.draw(mut g, Box4 { x: line.x + 3, w: less(room, 3), ..line }, on(ink(look.text), bg)) }
+    put_right(mut g, line, line.y, count, quiet)
+    a.hit(line, .Search)
+    let _ = put(mut g, inner.x, inner.y + 2, inner.w, "─".repeat(inner.w.to_u64()), on(ink(look.surface1), bg))
+    let body = Box4 { y: inner.y + 3, h: less(inner.h, 5), ..inner }
+    w.scroll.fit(w.found.len(), (body.h / 2).to_u64())
+    if w.scroll.held is .None { w.scroll.show(w.at) }
+    let list = w.scroll.draw(mut g, body, look)
+    if w.found.len() == 0 { let _ = put(mut g, list.x, list.y, list.w, " no matching worktrees", quiet) }
+    for i in 0..body.h / 2 {
+        let k = w.scroll.first + i.to_u64()
+        if k >= w.found.len() { break }
+        let t = w.rows[w.found[k]]
+        let row = Box4 { y: list.y + i * 2, h: 2, ..list }
+        let style = if k == w.at { look.badge(look.accent) } else { on(ink(look.text), bg) }
+        fill(mut g, row, style.bg)
+        let _ = put(mut g, row.x, row.y, less(row.w, width_of(t.state) + 1), " ${clean(t.label, 300)}", on(bold(style.fg), style.bg))
+        if t.state != "" { put_right(mut g, Box4 { w: less(row.w, 1), ..row }, row.y, t.state, style) }
+        let _ = put(mut g, row.x, row.y + 1, row.w, " ${clean(t.path, 1000)}", if k == w.at { style } else { quiet })
+        a.hit(row, .Button { n: k + 1 })
+    }
+    a.draw_trees_state(mut g, Box4 { y: inner.bottom() - 2, h: 1, ..inner }, w)
+    a.draw_buttons(mut g, Box4 { y: inner.bottom() - 1, h: 1, ..inner }, [Button { label: " ↵ open ", color: look.accent, does: .Button { n: 0 } }, cancel])
+    cursor
+}
