@@ -226,6 +226,7 @@ priv fn App.why_stuck(a: App) -> str {
     let p = a.popup
     if p.peek { return "" }
     if a.is_cut_off(p.term) { return "${machine_of(p.term)} is not connected" }
+    if a.pane_at(p.term) is .Some(i) && a.panes[i].link == Link.Ended { return "the program cannot be shown" }
     let since = if is_pending(p.term) { Option.Some(p.asked_ns) } else { a.checking(p.term) }
     if since is .Some(at) && now() > at + STUCK_NS { "${if p.machine == "" { "hc" } else { p.machine.clone() }} does not answer" } else { "" }
 }

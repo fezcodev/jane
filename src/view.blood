@@ -59,7 +59,11 @@ fn App.fix_view(mut a: App) {
     }
     a.machines.last.insert(a.doc.spaces[a.space_at].machine.clone(), a.space.clone())
     let tabs = a.doc.spaces[a.space_at].tabs.len()
-    if tabs == 0 { return }
+    if tabs == 0 {
+        // A tab that it had can be in another workspace now.
+        let _ = a.tabs.remove(a.space)
+        return
+    }
     let chosen = a.tabs.get_cloned(a.space) ?? ""
     if a.doc.spaces[a.space_at].tabs.find_index({ t => t.id == chosen }) is .Some(j) { a.tab_at = j } else {
         a.tab_at = std.num.min<u64>(a.tab_at, tabs - 1)
