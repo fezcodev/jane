@@ -43,6 +43,33 @@ def test_navigate_mode_stays_for_moves_and_ends_with_an_action(t):
     t.gone("NAVIGATE")
 
 
+def test_closing_in_navigate_mode_is_about_the_marked_workspace(t):
+    t.ready()
+    t.act("W")
+    t.send("\x15alpha\r")
+    t.see(r"^ . alpha")
+    t.act("N")
+    t.see(r"^ . ~")
+    t.act("W")
+    t.send("\x15beta\r")
+    t.see(r"^ . beta")
+    t.act("w")
+    t.send("\x1b[A")
+    t.wait(0.2)
+    t.send("W")
+    t.see("rename workspace")
+    t.send("\x15gamma\r")
+    t.see(r"^ . gamma")
+    t.act("w")
+    t.send("\x1b[A")
+    t.wait(0.2)
+    t.send("D")
+    t.see("gamma — 1 pane")
+    t.send("\r")
+    t.gone("gamma")
+    t.see(r"^ . beta")
+
+
 def test_a_pane_can_be_resized_without_the_mode(t):
     t.config('[keys]\nresize_pane_left = "ctrl+alt+h"\n')
     t.ready()
