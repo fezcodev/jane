@@ -187,7 +187,7 @@ test "the scrollback waits for the history that is on its way" {
     provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
         let a = world(126, 24)
         let i = a.pane_at(a.focused()) ?? 99
-        a.panes[i].vt = Vt.open(40, 10)
+        a.panes[i].vt.become(Vt.open(40, 10))
         a.panes[i].load_serial = 7
         a.edit_scrollback()
         assert a.error.contains("on its way")
