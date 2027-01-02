@@ -11,17 +11,23 @@ const MODE_SYNC: u16 = 2026
 const MODE_GRAPHEMES: u16 = 2027
 
 const SCROLLBACK_BYTES: u64 = 10_000_000
+/// Each screen of a terminal keeps its newest images up to here. An image above it is refused.
+const IMAGE_BYTES: u64 = 64_000_000
 
 struct Vt {
     term: u64 = 0
     priv state: u64 = 0
     priv rows_it: u64 = 0
     priv cells_it: u64 = 0
+    priv shown_it: u64 = 0
     priv effects: u64 = 0
     /// Places in the text, by the `PIN_` numbers.
     pins: [u64; 6] = [0; 6]
     cols: u16 = 0
     rows: u16 = 0
+    /// Ghostty works out the size of images from these.
+    priv cell_w: u32 = 0
+    priv cell_h: u32 = 0
     scan: Scan = Scan {}
     /// Goes up with everything that may change the text.
     changes: u64 = 0
@@ -40,9 +46,7 @@ fn Vt.open(cols: u16, rows: u16) -> Vt needs { Gh, Hooks } {
     v.effects = std.hot.box_new<Effects>(move Effects {})
     let limit = SCROLLBACK_BYTES
     let _ = Gh.set_u64(v.term, SET_SCROLLBACK_BYTES, mut limit)
-    // Programs that ask must not hear that images work, as nothing draws them yet.
-    let images: u64 = 0
-    let _ = Gh.set_u64(v.term, SET_IMAGE_LIMIT, mut images)
+    v.keep_images(true)
     let _ = Gh.set_mode(v.term, SET_MODE_DEFAULT, ModeValue { mode: MODE_GRAPHEMES, on: true })
     let _ = Gh.set_raw(v.term, SET_USERDATA, v.effects)
     let _ = Gh.set_pty(v.term, SET_WRITE_PTY, Hooks.on_reply())
@@ -69,6 +73,7 @@ fn Vt.look(mut v: Vt) needs { Gh } {
     if v.rows_it == 0 {
         let _ = Gh.rows_new(0, mut v.rows_it)
         let _ = Gh.cells_new(0, mut v.cells_it)
+        let _ = Gh.shown_new(0, mut v.shown_it)
     }
     let _ = Gh.state_update(v.state, v.term)
 }
@@ -76,9 +81,11 @@ fn Vt.look(mut v: Vt) needs { Gh } {
 /// Gives back what drawing needed, as for a terminal that is hidden now.
 fn Vt.look_away(mut v: Vt) needs { Gh } {
     if v.state != 0 {
+        Gh.shown_free(v.shown_it)
         Gh.cells_free(v.cells_it)
         Gh.rows_free(v.rows_it)
         Gh.state_free(v.state)
+        v.shown_it = 0
         v.cells_it = 0
         v.rows_it = 0
         v.state = 0
@@ -114,11 +121,15 @@ fn Vt.feed(mut v: Vt, data: [u8]) needs { Gh } {
     Gh.term_write(v.term, data)
 }
 
+fn Vt.fits(v: Vt, cols: u16, rows: u16, cell_w: u32, cell_h: u32) -> bool { v.cols == cols && v.rows == rows && v.cell_w == cell_w && v.cell_h == cell_h }
+
 fn Vt.resize(mut v: Vt, cols: u16, rows: u16, cell_w: u32, cell_h: u32) needs { Gh } {
     if v.term == 0 { return }
     v.changes += 1
     v.cols = cols
     v.rows = rows
+    v.cell_w = cell_w
+    v.cell_h = cell_h
     let _ = Gh.term_resize(v.term, cols, rows, cell_w, cell_h)
 }
 

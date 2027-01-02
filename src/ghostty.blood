@@ -1,4 +1,4 @@
-/// Bindings to Ghostty's terminal library, libghostty-vt 1.1. Only `vt.blood` and `keys.blood` call them.
+/// Bindings to Ghostty's terminal library, libghostty-vt 1.1. Only `vt.blood`, `vt_images.blood`, `png.blood` and `keys.blood` call them.
 /// The structs follow the C headers field by field; the tests in `vt.blood` notice when one does not fit.
 namespace jane
 
@@ -21,6 +21,7 @@ const GET_FG: i32 = 18
 const GET_BG: i32 = 19
 const GET_PALETTE: i32 = 21
 const GET_PALETTE_DEFAULT: i32 = 25
+const GET_IMAGES: i32 = 30
 const GET_MODE: i32 = 37
 
 // Keys of ghostty_render_state_get, of its rows, and of the cells in a row.
@@ -31,9 +32,39 @@ const STATE_CURSOR_BLINKS: i32 = 12
 const STATE_CURSOR_INSIDE: i32 = 14
 const STATE_CURSOR_X: i32 = 15
 const STATE_CURSOR_Y: i32 = 16
+const STATE_IMAGES: i32 = 22
 const ROW_CELLS: i32 = 3
 const ROW_CELLS_RAW: i32 = 5
 const CELLS_STYLE: i32 = 2
+
+// Keys of ghostty_render_state_image_get, for one image on the screen.
+const SHOWN_IMAGE: i32 = 2
+const SHOWN_GENERATION: i32 = 3
+const SHOWN_Z: i32 = 5
+const SHOWN_COL: i32 = 6
+const SHOWN_ROW: i32 = 7
+const SHOWN_COLS: i32 = 8
+const SHOWN_ROWS: i32 = 9
+const SHOWN_LEFT: i32 = 10
+const SHOWN_TOP: i32 = 11
+const SHOWN_WIDTH: i32 = 12
+const SHOWN_HEIGHT: i32 = 13
+const SHOWN_SOURCE_X: i32 = 14
+const SHOWN_SOURCE_Y: i32 = 15
+const SHOWN_SOURCE_WIDTH: i32 = 16
+const SHOWN_SOURCE_HEIGHT: i32 = 17
+
+// Keys of ghostty_kitty_graphics_get and ghostty_kitty_graphics_image_get.
+const IMAGES_PLACED: i32 = 1
+const IMAGE_WIDTH: i32 = 3
+const IMAGE_HEIGHT: i32 = 4
+const IMAGE_FORMAT: i32 = 5
+const IMAGE_PIXELS: i32 = 7
+const IMAGE_GENERATION: i32 = 9
+
+// Keys of ghostty_sys_set.
+const SYS_DECODE_PNG: i32 = 2
+
 // Keys of ghostty_row_get.
 const ROW_WRAP: i32 = 1
 const ROW_CLUSTERS: i32 = 3
@@ -96,6 +127,14 @@ struct MouseSize {
 @repr(C) @derive(Copy)
 struct MouseAt { x: f32, y: f32 }
 
+/// Bytes that Ghostty owns.
+@repr(C) @derive(Copy)
+struct Borrowed { at: u64 = 0, len: u64 = 0 }
+
+/// What the PNG decoder gives back: RGBA pixels at `at`, which come from Ghostty's allocator and go back to it.
+@repr(C) @derive(Copy)
+struct Decoded { w: u32 = 0, h: u32 = 0, at: u64 = 0, len: u64 = 0 }
+
 extern service Gh {
     fn term_new(alloc: u64, mut out: u64, cols: u16, rows: u16) -> i32 = "ghostty_terminal_new"
     fn term_free(t: u64) = "ghostty_terminal_free"
@@ -140,6 +179,25 @@ extern service Gh {
     fn state_i32(s: u64, key: i32, mut out: i32) -> i32 = "ghostty_render_state_get"
     fn state_u16(s: u64, key: i32, mut out: u16) -> i32 = "ghostty_render_state_get"
     fn state_bool(s: u64, key: i32, mut out: bool) -> i32 = "ghostty_render_state_get"
+    fn shown_new(alloc: u64, mut out: u64) -> i32 = "ghostty_render_state_image_iterator_new"
+    fn shown_free(it: u64) = "ghostty_render_state_image_iterator_free"
+    fn shown_next(it: u64) -> bool = "ghostty_render_state_image_iterator_next"
+    fn shown_u32(it: u64, key: i32, mut out: u32) -> i32 = "ghostty_render_state_image_get"
+    fn shown_i32(it: u64, key: i32, mut out: i32) -> i32 = "ghostty_render_state_image_get"
+    fn shown_u64(it: u64, key: i32, mut out: u64) -> i32 = "ghostty_render_state_image_get"
+    fn images(t: u64, key: i32, mut out: u64) -> i32 = "ghostty_terminal_get"
+    fn images_u64(images: u64, key: i32, mut out: u64) -> i32 = "ghostty_kitty_graphics_get"
+    fn placed_new(alloc: u64, mut out: u64) -> i32 = "ghostty_kitty_graphics_placement_iterator_new"
+    fn placed_free(it: u64) = "ghostty_kitty_graphics_placement_iterator_free"
+    fn placed_next(it: u64) -> bool = "ghostty_kitty_graphics_placement_next"
+    /// 0 when there is no such image.
+    fn image(images: u64, id: u32) -> u64 = "ghostty_kitty_graphics_image"
+    fn image_u32(image: u64, key: i32, mut out: u32) -> i32 = "ghostty_kitty_graphics_image_get"
+    fn image_u64(image: u64, key: i32, mut out: u64) -> i32 = "ghostty_kitty_graphics_image_get"
+    fn image_pixels(image: u64, key: i32, mut out: Borrowed) -> i32 = "ghostty_kitty_graphics_image_get"
+    fn alloc(allocator: u64, len: u64) -> u64 = "ghostty_alloc"
+    fn set_png(key: i32, decode: std.ffi.CFn<fn(u64, u64, [u8], mut Decoded) -> bool>) -> i32 = "ghostty_sys_set"
+
     fn rows_new(alloc: u64, mut out: u64) -> i32 = "ghostty_render_state_row_iterator_new"
     fn rows_free(it: u64) = "ghostty_render_state_row_iterator_free"
     fn rows_next(it: u64) -> bool = "ghostty_render_state_row_iterator_next"
@@ -184,12 +242,20 @@ extern service Gh {
     fn paste(mut data: [u8], bracketed: bool, mut buf: [u8], mut written: u64) -> i32 = "ghostty_paste_encode"
 }
 
-/// The callbacks below, as C function pointers.
+/// Copies between a buffer here and memory that Ghostty owns. The two never overlap.
+extern service Mem {
+    fn copy_in(@ptr mut to: [u8], from: u64, len: u64) -> u64 = "memcpy"
+    fn copy_out(to: u64, @ptr from: [u8], len: u64) -> u64 = "memcpy"
+}
+
+/// The callbacks here and in `png.blood`, as C function pointers.
 extern service Hooks {
     @c_symbol("jane_on_reply")
     fn on_reply() -> std.ffi.CFn<fn(u64, u64, [u8]) -> ()>
     @c_symbol("jane_on_bell")
     fn on_bell() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("jane_on_png")
+    fn on_png() -> std.ffi.CFn<fn(u64, u64, [u8], mut Decoded) -> bool>
 }
 
 /// What a terminal says back while it reads output.

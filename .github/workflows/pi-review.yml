@@ -39,7 +39,7 @@ jobs:
           host="${GATEWAY#*://}"
           host="${host%%[:/]*}"
           if [ -n "$host" ]; then echo "::add-mask::$host"; fi
-      - uses: fezcodev/pi-action/pr-review-fusion@7b94da06e8823c68a8c04c103d7fc431118fe3ca # v1.7.0
+      - uses: fezcodev/pi-action/pr-review-fusion@5be2d0204d080b6b188d7ebe7a469d7c201942f8 # v1.7.1
         with:
           cliproxyapi-api-key: ${{ secrets.CLIPROXYAPI_API_KEY }}
           cliproxyapi-base-url: ${{ secrets.CLIPROXYAPI_BASE_URL }}

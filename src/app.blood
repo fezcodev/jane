@@ -65,8 +65,9 @@ struct App {
     pulse: Pulse = Pulse {}
     away: Away = Away {}
 
-    // upload.blood
+    // upload.blood and clipboard.blood
     uploads: Uploads = Uploads {}
+    clip: Clip = Clip {}
     to_edit: ToEdit = ToEdit {}
 
     // events.blood
@@ -187,6 +188,9 @@ struct App {
     /// The cursor of the focused pane, as it was last drawn.
     cursor: HostCursor = HostCursor {}
 
+    // images.blood
+    images: Images = Images {}
+
     // draw.blood
     error: str = ""
 
@@ -201,7 +205,8 @@ struct App {
 }
 
 fn App.new(move config: Config, home: str) -> App needs { Gh, std.sys.Fs } {
-    App { config: move config, home: home.clone(), real_home: real_path(home), out: std.bytes.Bytes.new(), frame_out: std.bytes.Bytes.new(), event_text: std.bytes.Bytes.new(), keys: Keys.open() }
+    let images = Images { wanted: config.images }
+    App { config: move config, images: move images, home: home.clone(), real_home: real_path(home), out: std.bytes.Bytes.new(), frame_out: std.bytes.Bytes.new(), event_text: std.bytes.Bytes.new(), keys: Keys.open() }
 }
 
 /// A path with its links followed. What cannot be read stays as it is.

@@ -17,6 +17,16 @@ while [ "$1" != -- ]; do [ "$1" != BatchMode=no ] || asks=1; shift; done
 BEFORE
 eval "exec $3"
 """
+# Stands in for what reads the clipboard: `types` is what is there, and each read gives the next of `image-1`, `image-2`...
+CLIPBOARD = """#!/bin/sh
+cd "$HOME"
+case "$*" in
+  *list-types* | *availableType*) sleep "$(cat look-takes)"; cat types ;;
+  *) echo >> reads; n=$(wc -l < reads | tr -d " "); sleep "$(cat read-takes)"; cat "image-$n" ;;
+esac
+"""
+# The environment in which jane looks for a clipboard, also on Linux.
+COPIED = ("WAYLAND_DISPLAY=none",)
 
 
 class Failed(Exception):
@@ -103,6 +113,19 @@ class Bed:
             raise Failed(f"{method}: {answer['error']}")
         return answer["result"]
 
+    def clipboard(self, *images, types="text/html\nimage/png\n", look=0, read=0):
+        """What is on the clipboard for a jane that starts with `COPIED`. `look` and `read` are how many seconds it takes."""
+        for name in ("wl-paste", "osascript"):
+            with open(f"{self.root}/bin/{name}", "w") as f:
+                f.write(CLIPBOARD)
+                os.fchmod(f.fileno(), 0o755)
+        for name, text in (("types", types if images else ""), ("look-takes", str(look)), ("read-takes", str(read)), ("reads", "")):
+            with open(f"{self.root}/{name}", "w") as f:
+                f.write(text)
+        for i, data in enumerate(images):
+            with open(f"{self.root}/image-{i + 1}", "wb") as f:
+                f.write(data)
+
     def doc(self):
         """The layout as it is stored, and its version."""
         got = self.call("doc.get", name="herdr-app")
@@ -111,12 +134,12 @@ class Bed:
     def terminals(self):
         return json.loads(self.hc("ls"))["terminals"]
 
-    def start(self, cols=120, rows=34, args=(), home=None, env=()):
+    def start(self, cols=120, rows=34, args=(), home=None, name=None, env=(), images=True):
         """Starts jane, with `env` as `NAME=value`. The one before, if any, is closed."""
         self.leave()
         jane = os.environ.get("JANE", HERE + "/jane")
         self.command = [CORE, "run", self.root, "env", *TERMINAL, f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args]
-        self.app = Screen(self.command, cols, rows)
+        self.app = Screen(self.command, cols, rows, name=name, images=images)
         return self.app
 
     def another(self, cols=120, rows=34):
@@ -169,7 +192,7 @@ class Bed:
             f.write(f'#!/bin/sh\n[ "$1" != --version ] || {{ echo hc 0.1.0; exit; }}\necho "$* $HC_SOCKET" >>"{self.root}/asked"\n{line}\n')
             os.fchmod(f.fileno(), 0o755)
         url = f"file://{self.root}/releases"
-        return f"JANE_RELEASES_URL={url}", f"HERDR_RELEASES_URL={url}", f"PATH={self.root}/stand-in:/usr/local/bin:/usr/bin:/bin"
+        return f"JANE_RELEASES_URL={url}", f"HERDR_RELEASES_URL={url}", f"PATH={self.root}/stand-in:{self.root}/bin:/usr/local/bin:/usr/bin:/bin"
 
     def leave(self):
         if self.app:

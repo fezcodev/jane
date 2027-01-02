@@ -151,6 +151,7 @@ fn App.draw_overlays(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCurs
                 .Question { w }
             }
         }
+        a.cover(a.window)
         a.overlays.push(move next)
     }
     cursor

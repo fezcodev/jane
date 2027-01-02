@@ -14,7 +14,7 @@ enum Draw { Nothing, Text, Whole }
 priv struct Shown { rev: u64 = 0, next: u64 = 0, shape: terminal.CursorShape = .Default, lanes: Lanes = Lanes {}, moves: Moves = Moves {} }
 
 /// Runs until the user leaves. Returns the exit code.
-fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
+fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, Mem, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
     wait_for_room()
     let h = terminal.Host.open_options(terminal.HostOptions { mouse: a.config.ui.mouse_capture })
     if !h.is_tty() {
@@ -95,7 +95,7 @@ priv fn hush(mut h: terminal.Host) needs { std.os.Libc, std.os.ExitCleanup, term
 }
 
 /// Returns why it had to end, or nothing.
-priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeChannel, todo: std.sync.Channel<Job>, done: std.sync.Channel<Done>) -> str needs { Gh, Hooks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeChannel, todo: std.sync.Channel<Job>, done: std.sync.Channel<Done>) -> str needs { Gh, Hooks, Mem, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
     let ws = h.size()
     let u = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, ws.ws_col, ws.ws_row)
     a.resized(ws.ws_col, ws.ws_row, ws.ws_xpixel.to_u32(), ws.ws_ypixel.to_u32())
@@ -105,6 +105,8 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
     let shown = Shown {}
     let sink = Sink.new()
     a.host_out.push_str("\x1b[?$MODE_MARGINS$$p")
+    // tmux and screen would take the question for a title.
+    if u.caps.mux is .None && !u.caps.in_screen { a.host_out.push_str(IMAGES_QUESTION) }
     defer sink.finish(mut h)
     a.dirty = true
     while !a.quit && !w.wants_terminal {
@@ -117,31 +119,52 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         a.freshen()
         let held = a.held_until()
         let what = a.to_draw(held > 0)
-        let due = if a.answered { 0 } else { shown.next }
+        let reads = a.images.reads_until(now())
+        let due = std.num.max<u64>(if a.answered { 0 } else { shown.next }, reads)
         // A frame may switch modes of the host, which has to take that at once.
         let stands = what != Draw.Nothing && sink.is_empty() && now() >= due && !has_room()
         if what != Draw.Nothing && sink.is_empty() && now() >= due && !stands {
             if !show(mut a, mut h, mut u, mut shown, mut sink, what) { break }
-            what = .Nothing
+            // When images are left for another frame.
+            what = if a.dirty { .Whole } else { .Nothing }
         }
-        if what == Draw.Nothing || !sink.is_empty() { a.pay() }
+        if what == Draw.Nothing || !sink.is_empty() || reads > 0 { a.pay() }
         if a.host_out.len() > 0 {
             sink.add(a.host_out)
             a.host_out.clear()
         }
         if !sink.push(mut h) { break }
+        if a.images.busy() && sink.is_empty() && a.images.reads_until(now()) == 0 {
+            sink.add(a.images.next_slice(now()))
+            a.images.wrote()
+            // A whole image can be placed.
+            if !a.images.busy() {
+                a.dirty = true
+                what = .Whole
+            }
+        }
         for j in std.mem.take(mut a.jobs.todo) { let _ = todo.send(j.clone()) }
         w.send(mut a.out)
         w.watch(mut a)
+        // Not before the send: hc may wait for what is in there.
+        if a.images.flies() {
+            if !sink.give(mut h, w.raw(), now() + GIVE_NS) { break }
+            if sink.is_empty() { a.images.landed(now()) }
+        }
         // Wait for the host, hc, a job, or the next thing that is due.
         let until = a.timers.next(now() + LONG_TICK_NS)
         if held > 0 { until = std.num.min<u64>(until, held) }
         if stands { until = std.num.min<u64>(until, now() + FRAME_NS) } else if !sink.is_empty() { until = std.num.min<u64>(until, sink.again(now())) } else if what != Draw.Nothing { until = std.num.min<u64>(until, due) }
+        if a.images.busy() && sink.is_empty() { until = std.num.min<u64>(until, a.images.reads_until(now())) }
         // A lone Escape byte becomes a key once nothing follows it for 25 ms.
         until = u.wait_deadline(until)
         let t = now()
         let ready = wake.wait_host(mut h, w.raw(), if until > t { (until - t).to_i64() } else { 0 })
         if ready < 0 { break }
+        if (ready & terminal.WAIT_RESUMED) != 0 {
+            a.host_out.push_bytes(a.images.clear())
+            a.dirty = true
+        }
         if (ready & terminal.WAIT_RESIZE) != 0 {
             let s = h.size()
             u.fit(s.ws_col, s.ws_row)
@@ -156,6 +179,7 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         }
         for what in a.timers.take(now()) { a.due(mut w, what) }
     }
+    sink.add(a.images.clear())
     ""
 }
 
@@ -166,7 +190,7 @@ fn App.to_draw(a: App, held: bool) -> Draw {
 }
 
 /// Draws a frame. False when the host is gone.
-priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Shown, mut sink: Sink, what: Draw) -> bool needs { Gh, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
+priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Shown, mut sink: Sink, what: Draw) -> bool needs { Gh, Mem, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
     a.answered = false
     s.rev += 1
     let c = if what == Draw.Text { a.draw_text(mut u.grid, mut s.lanes) } else {
@@ -184,12 +208,15 @@ priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Sh
             let _ = h.set_cursor_shape(c.shape)
         }
     }
+    a.frame_out.push_bytes(a.place_images())
+    u.enc.hard_scroll = !a.images.on_screen()
     let moved = a.move_text(mut u.grid, mut u.enc, mut s.moves)
     let n = u.present(s.rev)
     // This writes the modes that the host turned out to have. The cells take the way that does not wait.
     if !h.show(mut u, 0) { return false }
     sink.add_frame(moved, u.out.view_of()[0..n], a.frame_out.view_of(), u.enc.sync)
     a.frame_out.clear()
+    a.images.wrote()
     s.next = now() + if n > 0 { FRAME_NS } else { EMPTY_NS }
     true
 }
@@ -212,6 +239,25 @@ priv fn hear(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut keys:
         if ev is terminal.Event.Paste { span } {
             let text = u.rx.view_span(span).to_vec()
             a.paste(text)
-        } else { a.host_event(ev) }
+        } else if ev is terminal.Event.Unknown { span } {
+            a.images_answered(u.rx.view_span(span))
+        } else {
+            if ev is terminal.Event.TermVersion { .. } { a.images.packs = inflates(host_name(u.rx.view_of())) }
+            a.host_event(ev)
+        }
     }
+}
+
+/// The last name that a terminal gave itself in `bytes`, with its version.
+fn host_name(bytes: [u8]) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < bytes.len() {
+        let from = std.bytes.find(bytes, at, bytes.len(), b"\x1bP>|")
+        if from >= bytes.len() { break }
+        let end = std.bytes.find_byte(bytes, from + 4, bytes.len(), 27)
+        out = std.text.from_utf8_lossy(bytes[from + 4..end])
+        at = end
+    }
+    out
 }

@@ -8,7 +8,7 @@ enum Act {
     SplitRight, SplitDown, ClosePane, RenamePane, Zoom, CopyMode, FocusLeft, FocusDown, FocusUp, FocusRight
     SwapLeft, SwapDown, SwapUp, SwapRight, CycleNext, CyclePrevious, LastPane, ResizeMode, Sidebar, OpenCard
     SpaceNumber { n: u64 }, AgentNumber { n: u64 }, ResizeLeft, ResizeDown, ResizeUp, ResizeRight, NavUp, NavDown, Command { n: u64 }, ReloadConfig
-    Settings, EditScrollback, ClearPane, MoveTabPrevious, MoveTabNext
+    Settings, EditScrollback, ClearPane, MoveTabPrevious, MoveTabNext, PasteImage
     // Not built yet.
     Machines, NewWorktree, OpenWorktree, RemoveWorktree
 }
@@ -60,6 +60,7 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .LastPane => a.show_pane(a.last_pane.clone())
         .ResizeMode => { a.mode = .Resize }
         .OpenCard => a.open_card()
+        .PasteImage => a.paste_image(a.typed_to(), [])
         .Settings => a.open_settings()
         .EditScrollback => a.edit_scrollback()
         .ClearPane => a.clear_pane()

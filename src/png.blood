@@ -1,0 +1,24 @@
+/// Decodes the PNGs that programs send, for Ghostty, which has no decoder of its own.
+namespace jane
+
+/// Makes Ghostty use it. Once, before any terminal is there.
+fn decode_pngs() needs { Gh, Hooks } { let _ = Gh.set_png(SYS_DECODE_PNG, Hooks.on_png()) }
+
+/// Ghostty asks for the pixels of a PNG. False when it is none, or larger than a terminal may keep: that is
+/// known from its header, so a small file that unpacks to gigabytes takes no memory.
+@c_fn("jane_on_png")
+fn on_png(_user: u64, allocator: u64, data: [u8], mut out: Decoded) -> bool {
+    if data.len() < 8 || std.bytes.find(data, 0, 8, b"\x89PNG\r\n\x1a\n") != 0 { return false }
+    let pixels: Vec<u8> = []
+    let caps = image.Caps { max_pixels: IMAGE_BYTES / 4 }
+    let head = image.decode_into(data, caps, mut pixels) catch {
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => return false
+    }
+    provide { Gh, Mem } {
+        let at = Gh.alloc(allocator, pixels.len())
+        if at == 0 { return false }
+        let _ = Mem.copy_out(at, pixels, pixels.len())
+        out = Decoded { w: head.w, h: head.h, at, len: pixels.len() }
+    }
+    true
+}

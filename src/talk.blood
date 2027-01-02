@@ -64,6 +64,7 @@ fn App.lost(mut a: App) needs { Gh } {
     a.events_channel = 0
     a.asks.clear()
     a.uploads_lost()
+    a.clipboard_lost()
     a.early.clear()
     a.checked.clear()
     a.seen.clear()

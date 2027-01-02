@@ -47,7 +47,6 @@ fn Keymap.read(mut s: Section) -> Keymap {
     for k in navigate_known() { navigate.push(s.wanted(k)) }
     let all: Vec<Wanted> = []
     for k in all_known() { all.push(s.wanted(k)) }
-    let _ = s.text("remote_image_paste", "")
     let commands = s.commands()
     let digits = s.table("indexed")
     let own_digits = s.entries.any({ e => e.key == "indexed" })
