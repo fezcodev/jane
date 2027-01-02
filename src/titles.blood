@@ -57,12 +57,13 @@ fn still(title: str) -> str {
 
 /// Sets the title of the window when it is another one than before.
 fn App.tell_title(mut a: App) {
-    if a.config.window_title.parts.len() == 0 { return }
+    // Without a layout most of it would be empty.
+    if a.config.window_title.parts.len() == 0 || !a.is_loaded() { return }
     let raw = ""
     for p in a.config.window_title.parts {
         match p {
             .Text { text } => raw.push(text)
-            .Hostname => raw.push(a.core)
+            .Hostname => raw.push(a.host_of(a.active_machine()))
             .Workspace => { if a.space != "" { raw.push(a.space_name(a.space_at)) } }
             .Tab => { if a.space != "" { raw.push(a.tab_name(a.space_at, a.tab_at)) } }
             .Pane => {

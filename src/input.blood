@@ -82,7 +82,7 @@ fn App.forward_to(mut a: App, address: str, p: Press) needs { Gh } {
     let bytes = a.keys.encode(a.panes[i].vt, p)
     if bytes.len() == 0 { return }
     a.pulse.typed = now()
-    if p.kind != terminal.KEY_RELEASE && a.picked.address != "" { a.unpick() }
+    if p.kind != terminal.KEY_RELEASE && a.picked.address != "" && !a.picked.copying { a.unpick() }
     if a.refuses(i) { return }
     if p.kind != terminal.KEY_RELEASE {
         if a.panes[i].vt.scrolled_back() {
@@ -109,6 +109,7 @@ fn App.paste(mut a: App, text: [u8]) needs { Gh } {
     }
     if a.mode != Mode.Terminal && a.mode != Mode.Prefix { return }
     a.unpick()
+    if a.has_popup() && a.popup_tile() is .None { a.fail_with(NO_ROOM); return }
     let address = a.typed_to()
     // Terminals paste nothing when the clipboard holds an image.
     if text.len() == 0 && a.pane_at(address) is .Some(i) && a.panes[i].vt.is_open() { a.paste_image(address, a.panes[i].vt.paste(text)) } else { a.paste_into(address, text) }

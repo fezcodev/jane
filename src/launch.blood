@@ -106,10 +106,10 @@ fn App.new_space(mut a: App) needs { Gh, std.sys.Random } {
 fn App.new_tab(mut a: App, name: str) needs { Gh, std.sys.Random } {
     let machine = a.target_machine()
     if a.space == "" || machine != a.active_machine() { a.new_space(); return }
-    let (space, tab, pane, after) = (a.space.clone(), a.fresh_on(machine, "tb"), a.fresh_on(machine, "p"), a.tab())
+    let (space, tab, pane) = (a.space.clone(), a.fresh_on(machine, "tb"), a.fresh_on(machine, "p"))
     let waiting = a.fresh_on(machine, "pending:")
     let l = Launch { machine: machine.clone(), space: space.clone(), tab: tab.clone(), pane: pane.clone(), waiting: waiting.clone() }
-    a.launch(a.new_folder(machine), Program {}, move l, .NewTab { space: space.clone(), tab: tab.clone(), pane: pane.clone(), term: waiting.clone(), after })
+    a.launch(a.new_folder(machine), Program {}, move l, .NewTab { space: space.clone(), tab: tab.clone(), pane: pane.clone(), term: waiting.clone() })
     if name != "" && a.tab() == tab { a.edit(.RenameTab { tab, name: name.clone() }) }
 }
 

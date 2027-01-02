@@ -201,6 +201,13 @@ def test_the_last_pane_of_a_workspace_asks_before_it_goes(t):
     press(t, "esc cancel")
     t.gone(r"Close workspace\?")
     t.see("ready>")
+    t.act("x")
+    t.see(r"Close workspace\?")
+    # A no by key leads to the workspaces, to choose another one.
+    t.send("\x1b")
+    t.see("NAVIGATE")
+    t.send("\x1b")
+    t.gone("NAVIGATE")
     t.act("X")
     t.see(r"Close workspace\?")
     press(t, "↵ confirm")
@@ -224,11 +231,19 @@ def test_settings(t):
         fg = t.app.cells()[y][x][1].fg
         return fg.r, fg.g, fg.b
 
+    def word(text):
+        x, y = t.find(text)
+        fg = t.app.cells()[y][x][1].fg
+        return fg.r, fg.g, fg.b
+
     # A theme shows while it is chosen, and goes again with the section.
     before = title()
+    # Until nothing else has the sidebar drawn again.
+    t.wait(1.5)
     t.send("jjjj")
     t.see(r"▸ nord")
     t.until("the colors of the theme", lambda: title() == (0xEC, 0xEF, 0xF4))
+    t.until("also around the panes", lambda: word("agents") == (0x4C, 0x56, 0x6A), 0.5)
     t.send(RIGHT)
     t.see("color dots")
     t.until("the colors from before", lambda: title() == before)

@@ -62,6 +62,8 @@ def test_resize_by_keys(t):
     t.gone(" RESIZE ")
     weights = lambda: [k.get("size") for k in t.call("doc.get", name="herdr-app")["value"]["spaces"][0]["tabs"][0]["root"]["children"]]
     x, _ = t.find("┐┌")
+    # The screen is ahead of the layout in hc, which gets a split only once its terminal is there.
+    t.until("the layout has all of it", lambda: len(weights()) == 2 and weights()[0] and abs(weights()[0]["weight"] - (x - 26) / 94) < 0.03)
     was = weights()
     t.app.mouse(0, x, 10)
     t.app.mouse(32, x + 10, 10)
@@ -81,6 +83,16 @@ def test_tabs(t):
     t.gone("FIRST")
     t.see(r"^.{26}.*[$#%]$")
     t.click(30, 0)
+    t.see("FIRST")
+    # A new one goes to the end, where its suggested number says that it is.
+    t.act("c")
+    t.gone("FIRST")
+    t.act("T")
+    t.send("last\r")
+    t.see(r"^.{27,40} 2 +last ")
+    t.act("X")
+    t.gone(" last ")
+    t.act("1")
     t.see("FIRST")
     t.act("2")
     t.gone("FIRST")

@@ -119,3 +119,21 @@ def test_the_theme_follows_the_terminal(t):
     t.until("the light theme", lambda: title() == (0xEC, 0xEF, 0xF4))
     t.send("\x1b[?997;1n")
     t.until("the dark colors again", lambda: title() == (1, 2, 3))
+
+
+def test_ctrl_h_of_an_older_terminal_is_no_backspace(t):
+    t.config('[keys]\nfocus_pane_left = "ctrl+alt+h"\n')
+    t.ready()
+    t.send("echo LE''FT\r")
+    t.see("LEFT")
+    t.act("v")
+    t.see("┐┌")
+    t.wait(0.5)
+    t.send("stty raw -echo; cat -v\r")
+    t.wait(0.5)
+    t.send("a\x08b\x7fc")
+    t.see(r"a\^Hb\^\?c")
+    t.send("\x1b\x08")
+    t.wait(0.3)
+    t.send("echo he''re\r")
+    t.see(r"^.{26}│here")

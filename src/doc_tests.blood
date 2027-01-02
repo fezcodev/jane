@@ -33,14 +33,14 @@ priv fn sample(machine: str) -> Doc {
     let d = Doc {}
     d.apply(machine, .NewSpace { space: qualified(machine, "sp"), name: "", folder: "/w", tab: qualified(machine, "tb"), pane: qualified(machine, "p1"), term: qualified(machine, "t1") })
     d.apply(machine, .Split { target: qualified(machine, "p1"), column: false, pane: qualified(machine, "p2"), term: qualified(machine, "t2"), wrap: qualified(machine, "s1") })
-    d.apply(machine, .NewTab { space: qualified(machine, "sp"), tab: qualified(machine, "tc"), pane: qualified(machine, "p3"), term: qualified(machine, "t3"), after: qualified(machine, "tb") })
+    d.apply(machine, .NewTab { space: qualified(machine, "sp"), tab: qualified(machine, "tc"), pane: qualified(machine, "p3"), term: qualified(machine, "t3") })
     d
 }
 
 test "the same change made twice is made once" {
     let edits: Vec<Edit> = [
         .NewSpace { space: "sq", name: "", folder: "/", tab: "td", pane: "p9", term: "t9" }
-        .NewTab { space: "sp", tab: "td", pane: "p9", term: "t9", after: "tb" }
+        .NewTab { space: "sp", tab: "td", pane: "p9", term: "t9" }
         .Split { target: "p1", column: true, pane: "p9", term: "t9", wrap: "s9" }
         .ClosePane { pane: "p1" }, .ClosePane { pane: "p3" }, .CloseTab { tab: "tb" }, .CloseSpace { space: "sp" }, .Gone { term: "t2" }
         .RenameTab { tab: "tb", name: "x" }, .RenameSpace { space: "sp", name: "x" }, .RenamePane { pane: "p1", name: "x" }
@@ -64,9 +64,9 @@ test "the same change made twice is made once" {
 
 test "a tab still moves when another program opens one beside it first" {
     let d = sample("")
-    d.apply("", .NewTab { space: "sp", tab: "td", pane: "p4", term: "t4", after: "tc" })
+    d.apply("", .NewTab { space: "sp", tab: "td", pane: "p4", term: "t4" })
     // Somebody else was faster: tb, tx, tc, td.
-    d.apply("", .NewTab { space: "sp", tab: "tx", pane: "p5", term: "t5", after: "tb" })
+    d.apply("", .Adopt { space: "sp", tab: "tx", term: "t5", folder: "/", pane: "p5", wrap: "s5", after: "tb" })
     d.apply("", .MoveTab { tab: "tc", other: "td", after: true })
     assert d.spaces[0].tabs.map({ t => t.id.clone() }) == ["tb", "tx", "td", "tc"]
     d.apply("", .MoveTab { tab: "tc", other: "tb", after: false })

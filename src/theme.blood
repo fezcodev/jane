@@ -167,8 +167,10 @@ fn read_color(text: str) -> Option<terminal.Color> {
 }
 
 /// Brings the colors in line with a terminal that is light or dark. One that has said neither counts as dark.
-fn App.recolor(mut a: App) {
-    let next = a.config.themes.theme(a.config.ui.accent, a.light == .Some(true))
+fn App.recolor(mut a: App) { a.wear(a.config.themes.theme(a.config.ui.accent, a.light == .Some(true))) }
+
+/// Draws everything in these colors from the next frame on.
+fn App.wear(mut a: App, next: Theme) {
     if next == a.config.theme { return }
     a.config.theme = next
     a.pictures_old()

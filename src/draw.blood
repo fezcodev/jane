@@ -97,6 +97,7 @@ priv fn App.hints(a: App) -> Vec<(str, Tone)> {
         .Prefix => [
             (" PREFIX ", .Badge), (" ", .Plain), ("esc", .Key), (" cancel  ", .Plain), (a.config.keys.prefix.label(), .Key), (" send prefix  ", .Plain)
             (a.config.keys_of(.Navigate), .Key), (" workspace nav  ", .Plain)
+            (a.config.keys_of(.Machines), .Key), (if a.config.keys_of(.Machines) == "" { "" } else { " machines  " }, .Plain)
         ]
         .Navigate => [(" NAVIGATE ", .Badge), (" esc back  ", .Plain), ("↑/↓", .Key)]
         .Resize => [(" RESIZE ", .Badge), ("  ", .Plain), ("h/l", .Key), (" width  ", .Plain), ("j/k", .Key), (" height  ", .Plain), ("esc", .Key), (" done", .Plain)]

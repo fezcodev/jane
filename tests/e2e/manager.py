@@ -1,6 +1,6 @@
 """The window for the machines that hc links to."""
 import os, signal
-from bed import Failed, far_space, same
+from bed import PREFIX, Failed, far_space, same
 
 
 def names(t):
@@ -10,9 +10,11 @@ def names(t):
 def test_add_rename_and_remove_a_machine(t):
     t.ssh_to("crate")
     t.ready()
-    t.act("m")
+    t.send(PREFIX)
+    t.see("PREFIX .* m machines")
+    t.send("m")
     t.see("^.* machines")
-    t.see(r"Local +hc \d")
+    t.see(r"Local +hc [\d.]+ +● online")
     t.send("a")
     t.see("ssh target")
     t.send("\r")
