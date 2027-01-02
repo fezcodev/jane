@@ -116,3 +116,25 @@ test "the scrollback opens in its editor only when no window has the keys" {
         a.free()
     }
 }
+
+test "closing by the menu ends what the entry said, also when git tells of worktrees meanwhile" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        a.config.ui.confirm_close = false
+        let first = a.space.clone()
+        for id in ["tree", "last"] { a.edit(.NewSpace { space: id.clone(), name: id.clone(), folder: "/w", tab: "t$id", pane: "p$id", term: "" }) }
+        a.relayout()
+        a.remodel()
+        assert a.right_click(.Space { id: first.clone() }, 1, 1)
+        for i in 0..a.model.spaces.len() {
+            if a.model.spaces[i].id == first || a.model.spaces[i].id == "tree" { a.model.spaces[i].group = 1 }
+            if a.model.spaces[i].id == "tree" { a.model.spaces[i].linked = true }
+        }
+        assert a.group_of(first).len() == 2
+        a.key(Press { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS, key: 0 })
+        a.key(Press { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS, key: 0 })
+        assert a.doc.space_index(first) is .None
+        assert a.doc.space_index("tree") is .Some(_)
+        a.free()
+    }
+}

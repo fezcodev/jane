@@ -124,15 +124,28 @@ fn App.draw_ask(mut a: App, mut g: terminal.Grid, title: str, f: Field, yes: str
 /// Something that happens only after a yes.
 enum Yes { CloseSpaces { spaces: Vec<str> }, CloseTab { tab: str }, ClosePane { pane: str }, CloseAgent { pane: str, child: str } }
 
-/// `spaces` are the workspaces that close. `ends` is what would end when it was asked: their panes, or the helpers of
-/// an agent.
-struct Question { title: str, detail: str, yes: Yes, spaces: Vec<str> = [], ends: Vec<str> = [] }
+/// `ends` is what a yes would have ended when it was asked: panes, or the helpers of an agent.
+struct Question { title: str, detail: str, yes: Yes, ends: Vec<str> = [] }
 
 /// A yes counts for what the question was about. With a pane or a helper that came since, it is asked anew.
 priv fn App.said_yes(mut a: App, w: Question) needs { Gh, std.sys.Random } {
-    if w.yes is .CloseAgent { pane, child } {
-        if a.helpers_of([child.clone()]).any({ h => !w.ends.contains(h) }) { a.ask_close_agent(pane, child) } else { a.agreed(w.yes) }
-    } else if a.panes_in(w.spaces).any({ p => !w.ends.contains(p) }) { a.ask_close(w.spaces, w.yes) } else { a.agreed(w.yes) }
+    if !a.would_end(w.yes).any({ x => !w.ends.contains(x) }) { a.agreed(w.yes) }
+    else if w.yes is .CloseAgent { pane, child } { a.ask_close_agent(pane, child) }
+    else { a.ask_close(w.yes) }
+}
+
+/// What a yes would end now: panes, or the helpers of an agent. A tab counts wherever it is by now.
+priv fn App.would_end(a: App, y: Yes) -> Vec<str> {
+    match y {
+        .CloseSpaces { spaces } => a.panes_in(spaces)
+        .CloseTab { tab } => {
+            let all: Vec<(str, str)> = []
+            if a.doc.tab_place(tab) is .Some(at) { a.doc.spaces[at.0].tabs[at.1].root.panes(mut all) }
+            all.map { p => p.0.clone() }
+        }
+        .ClosePane { pane } => [pane.clone()]
+        .CloseAgent { child, .. } => a.helpers_of([child.clone()])
+    }
 }
 
 priv fn App.panes_in(a: App, spaces: Vec<str>) -> Vec<str> {
@@ -184,20 +197,24 @@ priv fn App.keeps(mut a: App, e: Edit) -> bool {
 }
 
 /// Asks before workspaces go, unless the config says not to.
-priv fn App.ask_close(mut a: App, spaces: Vec<str>, yes: Yes) needs { Gh, std.sys.Random } {
+priv fn App.ask_close(mut a: App, yes: Yes) needs { Gh, std.sys.Random } {
     if !a.config.ui.confirm_close {
         a.agreed(yes)
         return
     }
-    let (name, n): (str, u64) = ("", 0)
-    for s in spaces {
-        let .Some(i) = a.doc.space_index(s) else { continue }
-        if name == "" { name = a.space_name(i) }
-        for t in a.doc.spaces[i].tabs { n += terms_in(t.root).len() }
+    let ends = a.would_end(yes)
+    let many = if yes is .CloseSpaces { spaces } { spaces.len() } else { 1 }
+    let space: Option<u64> = match yes {
+        .CloseSpaces { spaces } => a.doc.space_index(spaces[0])
+        .CloseTab { tab: id } | .ClosePane { pane: id } => a.doc.place(id).map({ move at => at.0 })
+        .CloseAgent { .. } => .None
     }
-    let panes = if n == 1 { "1 pane" } else { "$n panes" }
-    let (title, detail) = if spaces.len() > 1 { ("Close worktree group?", "$name — ${spaces.len()} workspaces, $panes") } else { ("Close workspace?", "$name — $panes") }
-    a.open(.Question { w: Question { title, detail, yes: yes.clone(), spaces: spaces.clone(), ends: a.panes_in(spaces) } })
+    let name = if space is .Some(i) { a.space_name(i) } else { "" }
+    let panes = if ends.len() == 1 { "1 pane" } else { "${ends.len()} panes" }
+    let (title, detail) = if many > 1 { ("Close worktree group?", "$name — $many workspaces, $panes") } else { ("Close workspace?", "$name — $panes") }
+    // Another program can have put the tab beside others since.
+    if yes is .CloseTab { tab } && a.doc.tab_place(tab) is .Some(at) && a.doc.spaces[at.0].tabs.len() > 1 { title = "Close tab?" }
+    a.open(.Question { w: Question { title, detail, yes: yes.clone(), ends } })
 }
 
 /// A workspace and the worktrees that hang under it: they close together.
@@ -211,16 +228,20 @@ fn App.group_of(a: App, space: str) -> Vec<str> {
 }
 
 fn App.ask_close_space(mut a: App, space: str) needs { Gh, std.sys.Random } {
-    if a.doc.space_index(space) is .None || a.keeps(.CloseSpace { space: space.clone() }) { return }
-    let all = a.group_of(space)
-    a.ask_close(all, .CloseSpaces { spaces: all.clone() })
+    a.ask_close_spaces(a.group_of(space))
+}
+
+/// The first one is that which was pointed at, and the others are its worktrees.
+fn App.ask_close_spaces(mut a: App, spaces: Vec<str>) needs { Gh, std.sys.Random } {
+    if a.doc.space_index(spaces[0]) is .None || a.keeps(.CloseSpace { space: spaces[0].clone() }) { return }
+    a.ask_close(.CloseSpaces { spaces: spaces.clone() })
 }
 
 /// Closes a tab. The last one of a workspace takes that with it, so it asks.
 fn App.ask_close_tab(mut a: App, tab: str) needs { Gh, std.sys.Random } {
     let .Some(at) = a.doc.place(tab) else { return }
     if a.keeps(.CloseTab { tab: tab.clone() }) { return }
-    if a.doc.spaces[at.0].tabs.len() == 1 { a.ask_close([a.doc.spaces[at.0].id.clone()], .CloseTab { tab: tab.clone() }) } else { a.close(.CloseTab { tab: tab.clone() }) }
+    if a.doc.spaces[at.0].tabs.len() == 1 { a.ask_close(.CloseTab { tab: tab.clone() }) } else { a.close(.CloseTab { tab: tab.clone() }) }
 }
 
 /// The same for the last pane of the last tab.
@@ -229,7 +250,7 @@ fn App.ask_close_pane(mut a: App, pane: str) needs { Gh, std.sys.Random } {
     if a.keeps(.ClosePane { pane: pane.clone() }) { return }
     let panes: Vec<(str, str)> = []
     a.doc.spaces[at.0].tabs[at.1].root.panes(mut panes)
-    if a.doc.spaces[at.0].tabs.len() == 1 && panes.len() == 1 { a.ask_close([a.doc.spaces[at.0].id.clone()], .ClosePane { pane: pane.clone() }) } else { a.close(.ClosePane { pane: pane.clone() }) }
+    if a.doc.spaces[at.0].tabs.len() == 1 && panes.len() == 1 { a.ask_close(.ClosePane { pane: pane.clone() }) } else { a.close(.ClosePane { pane: pane.clone() }) }
 }
 
 fn App.ask_close_agent(mut a: App, pane: str, child: str) needs { Gh, std.sys.Random } {
