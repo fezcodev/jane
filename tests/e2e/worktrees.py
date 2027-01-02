@@ -145,6 +145,32 @@ def test_slow_git_holds_nothing_up(t):
     same("slow-one" in str(t.client().layout()[0]), False)
 
 
+def test_what_starts_while_git_deletes_goes_on(t):
+    path = repository(t.root)
+    git(path, "worktree", "add", "-q", "-b", "old", t.root + "/old")
+    with open(t.root + "/bin/git", "w") as f:
+        f.write('#!/bin/sh\ncase "$*" in *"worktree remove"*) sleep 2 ;; esac\nexec /usr/bin/git "$@"\n')
+        os.fchmod(f.fileno(), 0o755)
+    t.ready()
+    space_in(t.client(), t.root + "/old", "old-space")
+    t.see("old-space")
+    t.click(*t.find("old-space"))
+    t.until("git knows it", lambda: "old" in t.app.text().replace("old-space", ""), 15)
+    t.app.mouse(2, *t.find("old-space"))
+    t.see("Delete worktree checkout")
+    t.click(*t.find("Delete worktree checkout"))
+    t.see("remove +esc cancel")
+    t.send("\r")
+    t.see("removing")
+    t.send("\x1b")
+    t.gone("removing")
+    before = len([x for x in t.terminals() if x["state"] == "live"])
+    t.act("c")
+    t.see("has a new pane and stays open", 6)
+    same(os.path.exists(t.root + "/old"), False)
+    same(len([x for x in t.terminals() if x["state"] == "live"]), before + 1)
+
+
 def test_a_machine_that_hangs_holds_only_its_window_up(t):
     far = t.link("box")
     path = repository(far)

@@ -371,7 +371,7 @@ fn App.line_lost(mut a: App, name: str) {
 
 /// A remote hc is used alone, without the machines that it links to.
 fn App.ask_machines(mut a: App) {
-    if a.machines.asked || a.away.remote { return }
+    if a.machines.asked || a.away.remote || !a.online { return }
     a.machines.asked = true
     a.machines.asked_ns = now()
     a.machines.asks += 1

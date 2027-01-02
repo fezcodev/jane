@@ -151,7 +151,7 @@ priv fn App.would_end(a: App, y: Yes) -> Vec<str> {
     }
 }
 
-priv fn App.panes_in(a: App, spaces: Vec<str>) -> Vec<str> {
+fn App.panes_in(a: App, spaces: Vec<str>) -> Vec<str> {
     let all: Vec<(str, str)> = []
     for s in spaces { if a.doc.space_index(s) is .Some(i) { for t in a.doc.spaces[i].tabs { t.root.panes(mut all) } } }
     all.map { p => p.0.clone() }

@@ -193,6 +193,22 @@ def test_a_lost_line_comes_back_while_this_machine_is_hidden(t):
     t.see("reconnecting")
     t.core("start", t.root)
     t.gone("keys are off", 30)
+    # The line to the other machine can take longer, and until then jane says that keys do not reach it.
+    t.see("box ●", 20)
+    t.wait(0.5)
     # The program over there is cat.
     t.send("arrived\r")
     t.see("arrived")
+
+
+def test_the_window_opened_without_a_line_learns_of_machines_later(t):
+    t.ready()
+    t.hc("server", "stop")
+    t.see("reconnecting")
+    t.act("m")
+    t.see("^.* machines")
+    t.wait(1)
+    t.core("start", t.root)
+    t.gone("keys are off", 15)
+    t.link("late")
+    t.see("late +via", 15)

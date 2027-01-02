@@ -34,7 +34,7 @@ fi"#
 enum TreeJob { New, Open, Remove }
 
 /// What git was asked to do for a window.
-enum TreeStep { Look, Add { machine: str, path: str }, Remove { space: str } }
+enum TreeStep { Look, Add { machine: str, path: str }, Remove { space: str, ends: Vec<str> } }
 
 /// A folder with a checkout of the repository.
 @derive(Eq)
@@ -234,9 +234,11 @@ fn App.trees_answered(mut a: App, id: u64, step: TreeStep, r: std.json.Value, wh
             }
             a.trees_failed(window, if why != "" { why.clone() } else { exec_says(r, "git worktree add") })
         }
-        .Remove { space } => {
+        .Remove { space, ends } => {
             if ok {
-                if a.doc.space_index(space) is .Some(_) { a.close(.CloseSpace { space: space.clone() }) }
+                // The yes was for what the workspace had then, and git can take a while.
+                if a.panes_in([space.clone()]).any({ p => !ends.contains(p) }) { a.note("the checkout is deleted; its workspace has a new pane and stays open") }
+                else if a.doc.space_index(space) is .Some(_) { a.close(.CloseSpace { space: space.clone() }) }
                 return
             }
             if why == "" && needs_force(exec_text(r, "stderr")) && window is .Some(own) && !own.force {
@@ -325,7 +327,7 @@ priv fn App.do_trees(mut a: App, move w: Trees) needs { Gh, std.sys.Random } {
             let argv: Vec<str> = ["git", "-C", w.repo.main.clone(), "worktree", "remove"]
             if w.force { argv.push("--force") }
             argv.push(w.repo.top.clone())
-            a.ask_trees(w.machine, argv, TREES_WORK_S, w.id, .Remove { space: w.space.clone() })
+            a.ask_trees(w.machine, argv, TREES_WORK_S, w.id, .Remove { space: w.space.clone(), ends: a.panes_in([w.space.clone()]) })
             a.keep(.Trees { w })
         }
     }
