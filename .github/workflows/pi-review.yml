@@ -39,9 +39,14 @@ jobs:
           host="${GATEWAY#*://}"
           host="${host%%[:/]*}"
           if [ -n "$host" ]; then echo "::add-mask::$host"; fi
-      - uses: fezcodev/pi-action/pr-review-fusion@5be2d0204d080b6b188d7ebe7a469d7c201942f8 # v1.7.1
+      - uses: fezcodev/pi-action/pr-review-fusion@8f162ad789538c1282ee698026c203c41f5d5232 # v1.10.0
         with:
           cliproxyapi-api-key: ${{ secrets.CLIPROXYAPI_API_KEY }}
           cliproxyapi-base-url: ${{ secrets.CLIPROXYAPI_BASE_URL }}
           # Anybody can download artifacts here, and nothing hides the address in them.
           upload-transcript: 'false'
+          # Read-only copies of the programs that jane builds on. The reviewers check in them how those programs behave.
+          # Public ones only, and never `private-programs`: what a review says here, anybody can read.
+          programs: |
+            herdrdev/herdr-core@latest | Herdr Core (hc), the terminal server that jane shows
+            herdrdev/herdr@latest | Herdr, the terminal multiplexer for agents
