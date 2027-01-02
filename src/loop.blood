@@ -125,7 +125,8 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
         let stands = what != Draw.Nothing && sink.is_empty() && now() >= due && !has_room()
         if what != Draw.Nothing && sink.is_empty() && now() >= due && !stands {
             if !show(mut a, mut h, mut u, mut shown, mut sink, what) { break }
-            what = .Nothing
+            // When images are left for another frame.
+            what = if a.dirty { .Whole } else { .Nothing }
         }
         if what == Draw.Nothing || !sink.is_empty() || reads > 0 { a.pay() }
         if a.host_out.len() > 0 {
@@ -137,15 +138,19 @@ priv fn live(mut a: App, mut w: Wire, mut h: terminal.Host, wake: terminal.WakeC
             sink.add(a.images.next_slice(now()))
             a.images.wrote()
             // A whole image can be placed.
-            if !a.images.busy() { a.dirty = true }
-        }
-        if a.images.flies() {
-            if !sink.give(mut h, w.raw(), now() + SLICE_NS) { break }
-            if sink.is_empty() { a.images.landed(now()) }
+            if !a.images.busy() {
+                a.dirty = true
+                what = .Whole
+            }
         }
         for j in std.mem.take(mut a.jobs.todo) { let _ = todo.send(j.clone()) }
         w.send(mut a.out)
         w.watch(mut a)
+        // Not before the send: hc may wait for what is in there.
+        if a.images.flies() {
+            if !sink.give(mut h, w.raw(), now() + GIVE_NS) { break }
+            if sink.is_empty() { a.images.landed(now()) }
+        }
         // Wait for the host, hc, a job, or the next thing that is due.
         let until = a.timers.next(now() + LONG_TICK_NS)
         if held > 0 { until = std.num.min<u64>(until, held) }

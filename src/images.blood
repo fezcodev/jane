@@ -19,6 +19,8 @@ const MAX_PIECES: u64 = 64
 const CHUNK: u64 = 3072
 /// A slice of an image should hold up the main loop for about this long.
 const SLICE_NS: u64 = 4_000_000
+/// For how long the main loop does nothing but hand pixels to the host, unless `hc` or the keyboard has something.
+const GIVE_NS: u64 = 20_000_000
 const SLICE_LEAST: u64 = 16 * CHUNK
 const SLICE_MOST: u64 = 340 * CHUNK
 /// While images come from hc, reading goes before drawing: until nothing came for so long, and at most for `READ_MOST`.
