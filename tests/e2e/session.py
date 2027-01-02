@@ -55,7 +55,7 @@ def test_the_config_changes_the_keys(t):
 
     os.makedirs(t.root + "/config/jane")
     with open(t.root + "/config/jane/config.toml", "w") as f:
-        f.write('[keys]\nprefix = "backtick"\nnew_tab = ["prefix+t", "ctrl+alt+t"]\nfly = "prefix+f"\n')
+        f.write('[ui]\nprompt_new_tab_name = false\n[keys]\nprefix = "backtick"\nnew_tab = ["prefix+t", "ctrl+alt+t"]\nfly = "prefix+f"\n')
     t.start()
     t.see("jane does not know keys.fly")
     t.see(r"[$#%]$", 15)
@@ -64,6 +64,8 @@ def test_the_config_changes_the_keys(t):
     t.send("\x1b\x14")
     t.see(r"^.{35,50} 3 ")
     t.send("`?")
+    t.see("keybinds")
+    t.send("/new tab")
     t.see("t / ctrl\\+alt\\+t")
 
 

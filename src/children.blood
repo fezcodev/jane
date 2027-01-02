@@ -104,6 +104,3 @@ fn App.close_agent(mut a: App, pane: str, child: str) needs { Gh, std.sys.Random
     }
     a.close(.ClosePane { pane: pane.clone() })
 }
-
-/// Looks into a terminal without a pane.
-fn App.peek(mut a: App, address: str) { a.fail_with("$address has no pane, and jane cannot show it yet") }

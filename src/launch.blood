@@ -2,22 +2,25 @@
 namespace jane
 
 /// A terminal that hc was asked for. Its pane is in the layout already, with a name in place of the address, and keeps
-/// what is typed for it. Nothing of that is written before hc gives the address.
-struct Launch { machine: str, space: str, tab: str, pane: str, waiting: str }
+/// what is typed for it. Nothing of that is written before hc gives the address. `from` is the pane before it.
+struct Launch { machine: str, space: str, tab: str, pane: str, waiting: str, from: str = "" }
+
+/// What runs in a new terminal in place of a shell.
+struct Program { argv: Vec<str> = [], env: Vec<(str, str)> = [] }
 
 fn is_pending(address: str) -> bool { address.contains("pending:") }
 
-/// Starts a shell in `folder` for the new pane that `e` puts into the layout.
-priv fn App.launch(mut a: App, folder: str, move l: Launch, move e: Edit) needs { Gh } {
+/// Starts a program in `folder` for the new pane that `e` puts into the layout.
+priv fn App.launch(mut a: App, folder: str, run: Program, move l: Launch, move e: Edit) needs { Gh } {
     let why = a.try_edit(move e)
     if why != "" { a.fail_with(why); return }
     a.mode = .Terminal
+    l.from = a.pane()
     a.show_pane(l.pane)
     let (cols, rows) = a.room_of(l.pane)
     let labels = "{\"herdr.space\":${quote(bare(l.machine, l.space))},\"herdr.tab\":${quote(bare(l.machine, l.tab))},\"herdr.seen\":\"0\"}"
     let cwd = if folder == "" { "" } else { ",\"cwd\":${quote(folder)}" }
-    let there = if l.machine == "" { "" } else { ",\"on\":${quote(l.machine)}" }
-    let params = "{\"size\":{\"cols\":$cols,\"rows\":$rows},\"display\":${a.display()},\"labels\":$labels,\"keep\":true$cwd$there}"
+    let params = "{\"size\":{\"cols\":$cols,\"rows\":$rows},\"display\":${a.display()},\"labels\":$labels,\"keep\":${run.argv.len() == 0},\"argv\":${json_list(run.argv)},\"env\":${json_map(run.env)}$cwd${on_machine(l.machine)}}"
     a.launching.push(l.tab.clone())
     a.ask("terminal.run", params, .Run { launch: move l })
 }
@@ -35,8 +38,14 @@ fn App.launched(mut a: App, l: Launch, why: str, r: std.json.Value) needs { Gh }
     if a.launching.find_index({ t => t == l.tab }) is .Some(i) { let _ = a.launching.try_remove(i) }
     let term = if why != "" { "" } else { qualified(l.machine, bare(l.machine, text_of(r, "address"))) }
     if a.pane_at(l.waiting) is .Some(i) && term != "" { a.panes[i].address = term.clone() }
+    let here = a.pane() == l.pane
     a.settle(l.machine, l.waiting, term)
-    if term == "" { a.fail_with("cannot start a shell: $why"); return }
+    if term == "" {
+        // What is typed next is not for a neighbor.
+        if here { a.show_pane(l.from) }
+        a.fail_with("cannot start a shell: $why")
+        return
+    }
     // Somebody closed the pane, or what it was to split, while it was waiting.
     if a.machine_at(l.machine) is .Some(i) && a.machines.list[i].slot.doc.pane_of(term) == "" { a.kill(term) }
 }
@@ -59,7 +68,7 @@ fn App.new_space_on(mut a: App, machine: str, folder: str, name: str) needs { Gh
     let (space, tab, pane) = (a.fresh_on(machine, "sp"), a.fresh_on(machine, "tb"), a.fresh_on(machine, "p"))
     let waiting = a.fresh_on(machine, "pending:")
     let l = Launch { machine: machine.clone(), space: space.clone(), tab: tab.clone(), pane: pane.clone(), waiting: waiting.clone() }
-    a.launch(folder, move l, .NewSpace { space: space.clone(), name: name.clone(), folder: folder.clone(), tab: tab.clone(), pane: pane.clone(), term: waiting.clone() })
+    a.launch(folder, Program {}, move l, .NewSpace { space: space.clone(), name: name.clone(), folder: folder.clone(), tab: tab.clone(), pane: pane.clone(), term: waiting.clone() })
 }
 
 fn App.new_space(mut a: App) needs { Gh, std.sys.Random } {
@@ -67,23 +76,33 @@ fn App.new_space(mut a: App) needs { Gh, std.sys.Random } {
     a.new_space_on(machine, a.new_folder(machine), "")
 }
 
-fn App.new_tab(mut a: App) needs { Gh, std.sys.Random } {
+fn App.new_tab(mut a: App, name: str) needs { Gh, std.sys.Random } {
     let machine = a.target_machine()
     if a.space == "" || machine != a.active_machine() { a.new_space(); return }
     let (space, tab, pane, after) = (a.space.clone(), a.fresh_on(machine, "tb"), a.fresh_on(machine, "p"), a.tab())
     let waiting = a.fresh_on(machine, "pending:")
     let l = Launch { machine: machine.clone(), space: space.clone(), tab: tab.clone(), pane: pane.clone(), waiting: waiting.clone() }
-    a.launch(a.new_folder(machine), move l, .NewTab { space: space.clone(), tab: tab.clone(), pane: pane.clone(), term: waiting.clone(), after })
+    a.launch(a.new_folder(machine), Program {}, move l, .NewTab { space: space.clone(), tab: tab.clone(), pane: pane.clone(), term: waiting.clone(), after })
+    if name != "" && a.tab() == tab { a.edit(.RenameTab { tab, name: name.clone() }) }
 }
 
-fn App.split(mut a: App, column: bool) needs { Gh, std.sys.Random } {
+fn App.split(mut a: App, column: bool) needs { Gh, std.sys.Random } { a.split_with(column, []) }
+
+/// The same with a program in place of a shell. Its pane fills the tab, and closes when the program ends.
+fn App.split_with(mut a: App, column: bool, argv: [str]) needs { Gh, std.sys.Random } {
     let target = a.pane()
     if target == "" || a.space == "" { a.new_space(); return }
     let machine = a.active_machine()
     let (space, tab, pane, wrap) = (a.space.clone(), a.tab(), a.fresh_on(machine, "p"), a.fresh_on(machine, "s"))
     let waiting = a.fresh_on(machine, "pending:")
     let l = Launch { machine: machine.clone(), space: space.clone(), tab: tab.clone(), pane: pane.clone(), waiting: waiting.clone() }
-    a.launch(a.new_folder(machine), move l, .Split { target, column, pane: pane.clone(), term: waiting.clone(), wrap })
+    let run = Program { argv: argv.to_vec(), env: if argv.len() > 0 { a.active_env() } else { [] } }
+    a.launch(a.new_folder(machine), run, move l, .Split { target, column, pane: pane.clone(), term: waiting.clone(), wrap })
+    if argv.len() > 0 && a.pane() == pane && !a.zoomed.contains(tab) {
+        a.zoomed.push(tab.clone())
+        a.zoomed_for.push((tab, pane))
+        a.stale = true
+    }
 }
 
 /// Closes a pane, a tab or a space, and ends the terminals that no pane shows after it. The last space makes room for
@@ -100,7 +119,8 @@ fn App.close(mut a: App, move e: Edit) needs { Gh, std.sys.Random } {
     // What a shell started to outlive it goes on. Without its agent, a helper would be in no list.
     for t in a.helpers_of(gone.filter { t => a.term_at(t) is .Some(i) && a.terms[i].has_status }) { gone.push(t.clone()) }
     for t in gone { if !a.killing.contains(t) { a.kill(t) } }
-    if a.doc.spaces.len() == 0 { a.new_space_on(machine, a.home_on(machine), "") }
+    // Here there is always one. On a linked machine there need not be.
+    if a.doc.spaces.len() == 0 || (machine == "" && !a.doc.spaces.any({ s => s.machine == "" })) { a.new_space_on(machine, a.home_on(machine), "") }
 }
 
 fn terms_in(n: Node) -> Vec<str> {

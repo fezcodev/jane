@@ -57,7 +57,7 @@ class Screen:
                 os._exit(127)
         self.winsize()
         os.set_blocking(self.fd, False)
-        self.started = time.monotonic()
+        self.started = time.perf_counter()
         os.write(go, b"x")
         os.close(go)
         os.close(ready)
@@ -125,6 +125,24 @@ class Screen:
             except OSError:
                 self.ended = True
 
+    def fill(self):
+        """Prints dots until the terminal's buffer is full. It stays full until the next `pump`, as when a terminal
+        stands still for a moment."""
+        libc = C.CDLL(None)
+        libc.ptsname.restype = C.c_char_p
+        tty = os.open(libc.ptsname(self.fd), os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
+        was = termios.tcgetattr(tty)
+        # Linux keeps some room back from a terminal that is not in raw mode.
+        termios.tcsetattr(tty, termios.TCSANOW, [was[0], was[1] & ~termios.OPOST, *was[2:]])
+        for size in (100, 1) * 20:
+            try:
+                while True:
+                    os.write(tty, b"." * size)
+            except BlockingIOError:
+                time.sleep(0.002)
+        termios.tcsetattr(tty, termios.TCSANOW, was)
+        os.close(tty)
+
     def mouse(self, button, x, y, up=False):
         if self.pixels:
             x, y = x * CELL_W + CELL_W // 2, y * CELL_H + CELL_H // 2
@@ -135,9 +153,16 @@ class Screen:
         lib.ghostty_render_state_get(self.state, C.c_int(key), C.byref(out))
         return out.value
 
+    def look(self):
+        """A new render state each time: one that is updated can keep old rows when the scrollback is erased."""
+        lib.ghostty_render_state_free(self.state)
+        self.state = P()
+        assert lib.ghostty_render_state_new(None, C.byref(self.state)) == 0
+        lib.ghostty_render_state_update(self.state, self.term)
+
     def cells(self):
         """The rows, each a list of (text, style, background)."""
-        lib.ghostty_render_state_update(self.state, self.term)
+        self.look()
         lib.ghostty_render_state_get(self.state, C.c_int(4), C.byref(self.row_it))
         rows, room = [], C.create_string_buffer(1024)
         while lib.ghostty_render_state_row_iterator_next(self.row_it):
@@ -161,7 +186,7 @@ class Screen:
         return "\n".join(self.lines())
 
     def cursor(self):
-        lib.ghostty_render_state_update(self.state, self.term)
+        self.look()
         if not (self.get(11, C.c_bool) and self.get(14, C.c_bool)):
             return None
         return self.get(15, C.c_uint16), self.get(16, C.c_uint16)

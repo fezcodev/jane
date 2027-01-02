@@ -19,6 +19,8 @@ enum Ask {
     Attach { address: str, serial: u64 }
     Run { launch: Launch }
     Check { address: str }
+    Popup { number: u64 }
+    Exec { command: str }
     Status
     Kill { address: str }
     /// A command of the tab bar.
@@ -67,6 +69,7 @@ fn App.lost(mut a: App) needs { Gh } {
     a.seen.clear()
     a.killing.clear()
     a.event_text.clear()
+    a.popup_lost()
     a.machines.asked = false
     a.launching.clear()
     a.forget_status()
@@ -127,21 +130,25 @@ fn App.receive(mut a: App, mut inbox: std.bytes.Bytes) -> bool needs { Gh, Hooks
     true
 }
 
+/// What may stay unpaid. hc sends 256 KiB ahead, so a smaller debt holds nothing up, and saves a message for
+/// every few words that a program prints.
+const DEBT: u64 = 65536
+
 /// Tells hc how much was read, so that it sends more. Paying once per frame lets hc skip what a flood would
 /// have scrolled past unseen.
 fn App.pay(mut a: App) {
-    if a.events_owed > 0 {
+    if a.events_owed > DEBT {
         let n = a.events_owed
         a.events_owed = 0
         a.credit(a.events_channel, n)
     }
     for i in 0..a.panes.len() {
-        if a.panes[i].owed > 0 && a.panes[i].channel != 0 {
+        if a.panes[i].owed > DEBT && a.panes[i].channel != 0 {
             let (channel, n) = (a.panes[i].channel, a.panes[i].owed)
             a.panes[i].owed = 0
             a.credit(channel, n)
         }
-        if a.panes[i].load_owed > 0 && a.panes[i].load_channel != 0 {
+        if a.panes[i].load_owed > DEBT && a.panes[i].load_channel != 0 {
             let (channel, n) = (a.panes[i].load_channel, a.panes[i].load_owed)
             a.panes[i].load_owed = 0
             a.credit(channel, n)
@@ -223,7 +230,9 @@ fn App.answer(mut a: App, data: [u8]) needs { Gh, Hooks, std.sys.Random } {
         .Run { launch } => a.launched(launch, why, r)
         .Check { address } => {
             let reason = text_of(r, "reason")
-            if kind == "not_found" || reason == "exited" || reason == "killed" { let _ = a.try_edit(.Gone { term: address }) }
+            if kind == "not_found" || reason == "exited" || reason == "killed" { a.term_gone(address, .None) }
         }
+        .Popup { number } => a.popup_started(number, text_of(r, "address"), why)
+        .Exec { command } => a.ran_command(command, r, why)
     }
 }

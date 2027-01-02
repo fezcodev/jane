@@ -40,6 +40,12 @@ struct Pane {
     queued: Vec<u8> = []
     synced_ns: u64 = 0
     alternate: bool = false
+    /// It has text that is not drawn yet.
+    wet: bool = false
+    /// A key went to its program, which did not print since.
+    asked: bool = false
+    /// Its scrollback may have pages that are not packed.
+    loose: bool = false
     /// The line to its machine is gone, and the last screen stays until hc paints a new one.
     cut: bool = false
     /// When to try again after an attach that a linked machine did not answer.
@@ -67,10 +73,8 @@ fn App.kill(mut a: App, address: str) {
     if address == "" { return }
     a.killing.push(address.clone())
     a.ending.push(address.clone())
-    a.ask_kill(address)
+    a.ask("terminal.kill", "{\"terminal\":${quote(address)}}", .Kill { address: address.clone() })
 }
-
-priv fn App.ask_kill(mut a: App, address: str) { a.ask("terminal.kill", "{\"terminal\":${quote(address)}}", .Kill { address: address.clone() }) }
 
 /// Ends what the user closed just before a line was lost: nobody knows whether hc heard of it.
 fn App.kill_again(mut a: App) {
@@ -120,10 +124,17 @@ priv fn App.show_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
         a.pass_on(a.panes[i].address.clone(), fresh)
     }
     if waits { return }
-    if a.walled() { a.dirty = true }
+    a.loosen(i)
+    if a.on_wall(a.panes[i].address) { a.dirty = true }
     if a.panes[i].shown {
         // The list of the narrow layout hides it.
-        if !a.switching() { a.dirty = true }
+        if !a.switching() {
+            a.soak(i)
+            if a.panes[i].asked {
+                a.panes[i].asked = false
+                a.answered = true
+            }
+        }
         if a.panes[i].vt.mode(MODE_SYNC) {
             if a.panes[i].synced_ns == 0 { a.panes[i].synced_ns = now() }
         } else {
@@ -132,9 +143,17 @@ priv fn App.show_output(mut a: App, i: u64, data: [u8]) needs { Gh } {
         let alternate = a.panes[i].vt.alternate()
         if alternate != a.panes[i].alternate {
             a.panes[i].alternate = alternate
+            // The other screen has other lines.
+            if a.picked.address == a.panes[i].address { a.unpick() }
             a.stale = true
         }
     }
+}
+
+/// The text of a pane changed, or the part of it that shows.
+fn App.soak(mut a: App, i: u64) {
+    a.panes[i].wet = true
+    a.wet = true
 }
 
 /// When the next frame may be drawn: 0 for now. A program that changes a lot asks to wait.
@@ -186,7 +205,8 @@ fn App.closed(mut a: App, i: u64, data: [u8]) needs { Gh, Hooks } {
         a.panes[i].why = reason.clone()
         if reason is "exited" | "killed" | "finished" {
             let term = a.panes[i].address.clone()
-            let _ = a.try_edit(.Gone { term })
+            a.term_gone(term, if v.get_view("exit_code") is .Some(x) { x.as_i64() } else { .None })
+            return
         }
     }
     a.stale = true
@@ -208,6 +228,7 @@ fn App.attach(mut a: App, i: u64, again: bool) needs { Gh, Hooks } {
         a.panes[i].twice.reset()
     } else {
         a.drop_load(i)
+        if a.picked.address == address && !(a.panes[i].stale && shown) { a.unpick() }
         a.panes[i].renew(move fresh)
         a.panes[i].serial = serial
         a.panes[i].link = .Attaching

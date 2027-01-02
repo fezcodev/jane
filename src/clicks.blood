@@ -108,7 +108,9 @@ priv fn App.let_go(mut a: App, x: u16, y: u16, moved: bool) needs { Gh, std.sys.
     if what is .Tab { id } && moved {
         let .Some(h) = a.hits.find_index({ h => h.area.has(x, y) && h.click is .Tab { .. } }) else { return }
         let other = if a.hits[h].click is .Tab { id: there } { there.clone() } else { "" }
-        if other != id && a.doc.tab_place(other) is .Some(at) { a.edit(.MoveTab { tab: id.clone(), to: at.1 }) }
+        let .Some(from) = a.doc.tab_place(id) else { return }
+        let .Some(to) = a.doc.tab_place(other) else { return }
+        if other != id { a.edit(.MoveTab { tab: id.clone(), other, after: to.1 > from.1 }) }
         return
     }
     if what is .Space { id } && moved && a.can_move(id) {

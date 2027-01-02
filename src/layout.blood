@@ -3,7 +3,7 @@ namespace jane
 
 const COMPACT: u16 = 4
 
-@derive(Copy)
+@derive(Copy, Eq)
 struct Box4 { x: u16 = 0, y: u16 = 0, w: u16 = 0, h: u16 = 0 }
 
 fn Box4.right(b: Box4) -> u16 { b.x + b.w }
@@ -85,7 +85,7 @@ fn share(total: u16, weights: Vec<f64>) -> Vec<u16> {
 }
 
 /// `plain` says that the terminal has no scrollback to show a bar for.
-priv fn tile(f: Framed, rect: Box4, edges: Edges, plain: bool, c: Chrome) -> Tile {
+fn tile(f: Framed, rect: Box4, edges: Edges, plain: bool, c: Chrome) -> Tile {
     let (left, top): (u16, u16) = (if edges.left { 1 } else { 0 }, if edges.top { 1 } else { 0 })
     let (right, bottom): (u16, u16) = (if edges.right { 1 } else { 0 }, if edges.bottom { 1 } else { 0 })
     let inner = Box4 { x: std.num.min<u16>(rect.x + left, rect.right()), y: std.num.min<u16>(rect.y + top, rect.bottom()), w: less(rect.w, left + right), h: less(rect.h, top + bottom) }

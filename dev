@@ -12,7 +12,7 @@ usage() {
 ./dev fuzz SECONDS [SEED] random keys, clicks and window sizes
 ./dev twins SECONDS [SEED] two janes and another client change one layout at random
 ./dev asan SECONDS         the unit tests and random actions again, with every use of freed memory caught (Linux)
-./dev bench [PROGRAM..]   how fast it is (Linux)
+./dev bench [PROGRAM..]   how fast it is, in turns with other programs
 ./dev picture             draws the pictures of the readme again
 ./dev release DIR         the release file for this machine; docs/releasing.md
 ./dev all                 what the checks on GitHub do

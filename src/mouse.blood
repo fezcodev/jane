@@ -3,10 +3,15 @@ namespace jane
 
 enum Drag {
     None
-    Seam { node: str, index: u64, column: bool, start: u16, grab: i64, len: u16, first: f64, second: f64 }
-    Select { address: str, x: u16, y: u64 }
+    /// The border between two panes, and what letting it go would change now.
+    Seam { node: str, kids: (str, str), column: bool, start: u16, grab: i64, len: u16, weight: f64, to: Option<Edit> }
+    /// `words`: it began with a double click, and goes on by words.
+    Select { address: str, words: bool }
     Program { address: str }
-    Word { address: str }
+    /// The scrollbar of a pane.
+    Gutter { address: str }
+    /// Nothing, until the button is let go.
+    Held
     /// A workspace or a tab: a click, or a move when it is let go elsewhere.
     Press { what: Click, x: u16, y: u16, to_x: u16, to_y: u16 }
     /// The edge of the sidebar, the line between its two lists, and a scrollbar there.
@@ -16,7 +21,9 @@ enum Drag {
 }
 
 /// Something on the screen that a click does.
+@derive(Eq)
 enum Click {
+    Nothing
     Tab { id: str }, Space { id: str }, Pane { id: str }, NewTab, NewSpace, Sidebar, Close, Menu, Logo, Sort, Do { act: Act }
     /// `child` is a terminal without a pane that the agent started, or empty.
     Agent { pane: str, child: str }
@@ -24,8 +31,10 @@ enum Click {
     Edge, Divide, SpacesBar, AgentsBar, TabsBack, TabsOn
     /// Opens and closes the list of the narrow layout.
     Switch
-    /// Tells of an update, and lets hc update itself.
-    Notice, UpdateHc
+    /// Tells of an update.
+    Notice
+    // Only in windows.
+    Search, Apply, UpdateHc, Section { n: u64 }, Button { n: u64 }
 }
 
 struct Hit { area: Box4, click: Click }
@@ -33,8 +42,10 @@ struct Hit { area: Box4, click: Click }
 fn App.hit(mut a: App, area: Box4, move click: Click) { a.hits.push(Hit { area, click: move click }) }
 
 fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {
-    if a.covered() {
-        a.overlay_mouse(kind, x, y)
+    if kind != terminal.MOUSE_MOVE { a.homing = "" }
+    a.hover_link(kind == terminal.MOUSE_MOVE && !a.away.paused, mods, x, y)
+    if a.overlays.len() > 0 || (a.has_popup() && !a.away.paused) {
+        if a.overlays.len() > 0 { a.overlay_mouse(kind, button, x, y) } else { a.popup_mouse(kind, button, mods, x, y) }
         return
     }
     if kind == terminal.MOUSE_DRAG || kind == terminal.MOUSE_RELEASE {
@@ -49,58 +60,129 @@ fn App.mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs {
     }
     // Without a line the panes may be covered.
     if a.away.paused && a.regions.surface.has(x, y) { return }
-    let tile = a.tiles.tiles.find_index { t => t.content.has(x, y) }
+    // The line with the mode lies over the panes, and is nothing to click on.
+    let tile: Option<u64> = if a.bar_area().has(x, y) { .None } else { a.tiles.tiles.find_index { t => t.rect.has(x, y) } }
     if kind >= terminal.MOUSE_SCROLL_UP {
-        if tile is .Some(t) { a.wheel(t, kind, mods, x, y) }
+        if tile is .Some(t) {
+            let id = a.tiles.tiles[t].id.clone()
+            if kind <= terminal.MOUSE_SCROLL_DOWN && id != a.pane() { a.show_pane(id) }
+            a.wheel(a.tiles.tiles[t].clone(), kind, mods, x, y)
+        }
         return
     }
     if kind == terminal.MOUSE_MOVE {
-        if tile is .Some(t) { let _ = a.to_program(t, kind, button, mods, x, y) }
+        if tile is .Some(t) && a.tiles.tiles[t].id == a.pane() && a.tiles.tiles[t].content.has(x, y) { let _ = a.to_program(a.tiles.tiles[t].clone(), kind, button, mods, x, y) }
         return
     }
     if kind != terminal.MOUSE_PRESS { return }
-    if a.error != "" { a.error = "" }
+    if a.error != "" {
+        a.error = ""
+        a.dirty = true
+    }
     if button == 0 && a.on_card(x, y) {
         a.open_card()
         return
     }
-    if a.picked.address != "" && a.mode != Mode.Copy { a.unpick() }
-    if tile is .Some(t) {
-        let id = a.tiles.tiles[t].id.clone()
-        let address = a.tiles.tiles[t].term.clone()
-        if id != a.pane() { a.show_pane(id) }
-        if a.mode == Mode.Navigate { a.leave_navigate() }
-        if a.to_program(t, kind, button, mods, x, y) {
-            a.drag = .Program { address }
-            return
-        }
-        if button != 0 { return }
-        let .Some(i) = a.pane_at(address) else { return }
-        if !a.panes[i].vt.is_open() { return }
-        a.mode = .Terminal
-        let c = a.tiles.tiles[t].content
-        let again = a.pressed_x == x && a.pressed_y == y && now() < a.pressed_ns + 400_000_000
-        a.pressed_ns = now()
-        a.pressed_x = x
-        a.pressed_y = y
-        if again {
-            if a.panes[i].vt.select_word(x - c.x, (y - c.y).to_u64() + a.panes[i].vt.bar().offset) {
-                a.picked = Picked { address: address.clone(), active: true }
-                a.copy_out()
-                a.dirty = true
-            }
-            a.drag = .Word { address }
-            return
-        }
-        a.drag = .Select { address, x: x - c.x, y: (y - c.y).to_u64() + a.panes[i].vt.bar().offset }
+    if button == 0 && a.open_link(mods, x, y) { return }
+    if !a.picked.copying { a.unpick() }
+    if button == 2 {
+        a.right_down(mods, x, y)
         return
     }
-    if a.tiles.seams.find_index({ s => s.hit.has(x, y) }) is .Some(s) {
+    if button == 0 && a.tiles.seams.find_index({ s => s.hit.has(x, y) }) is .Some(s) && !a.bar_area().has(x, y) {
         let m = a.tiles.seams[s]
-        a.drag = .Seam { node: m.node.clone(), index: m.index, column: m.column, start: m.start, grab: m.pos.to_i64() - (if m.column { y } else { x }).to_i64(), len: m.len, first: m.first, second: m.second }
+        a.drag = .Seam { node: m.node.clone(), kids: a.beside(m.node, m.index), column: m.column, start: m.start, grab: m.pos.to_i64() - (if m.column { y } else { x }).to_i64(), len: m.len, weight: m.first + m.second, to: .None }
+        return
+    }
+    if tile is .Some(t) {
+        let id = a.tiles.tiles[t].id.clone()
+        if id != a.pane() {
+            a.unpick()
+            a.show_pane(id)
+        }
+        if a.mode == Mode.Navigate { a.leave_navigate() }
+        a.press_in(a.tiles.tiles[t].clone(), button, mods, x, y)
         return
     }
     if button == 0 { let _ = a.press_around(x, y) }
+}
+
+/// A right click opens the menu of what lies there, unless the program in the pane wants it.
+priv fn App.right_down(mut a: App, mods: u8, x: u16, y: u16) needs { Gh } {
+    if a.tiles.tiles.find_index({ t => t.rect.has(x, y) }) is .Some(i) {
+        let t = a.tiles.tiles[i].clone()
+        let own = a.config.ui.right_click_passthrough_modifier
+        let held = own != 0 && (mods & own) == own
+        if t.content.has(x, y) && (held || (mods == 0 && a.passes_right(t.term))) {
+            a.show_pane(t.id)
+            if a.to_program(t, terminal.MOUSE_PRESS, 2, if held { mods & ~own } else { mods }, x, y) {
+                a.drag = .Program { address: t.term.clone() }
+                return
+            }
+        }
+        let _ = a.right_click(.Pane { id: t.id.clone() }, x, y)
+        return
+    }
+    if a.hits.find_index({ h => h.area.has(x, y) }) is .Some(h) { let _ = a.right_click(a.hits[h].click.clone(), x, y) }
+}
+
+/// The mouse while a popup is open. Nothing of it reaches what lies behind.
+priv fn App.popup_mouse(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {
+    if kind == terminal.MOUSE_DRAG || kind == terminal.MOUSE_RELEASE {
+        a.dragged(kind, button, mods, x, y)
+        return
+    }
+    let peek = a.popup.peek
+    let .Some(t) = a.popup.tile.clone() else {
+        // Without room for it there is nothing else to click on.
+        if peek && kind == terminal.MOUSE_PRESS { a.popup_over(.None) }
+        return
+    }
+    if !t.inner.has(x, y) {
+        if kind == terminal.MOUSE_PRESS {
+            a.unpick()
+            if peek && !t.rect.has(x, y) { a.popup_over(.None) }
+        }
+        return
+    }
+    if kind >= terminal.MOUSE_SCROLL_UP { a.wheel(t, kind, mods, x, y) }
+    else if kind == terminal.MOUSE_MOVE { let _ = a.to_program(t, kind, button, mods, x, y) }
+    else if kind == terminal.MOUSE_PRESS {
+        a.unpick()
+        a.press_in(t, button, mods, x, y)
+    }
+}
+
+/// Where a terminal is on the screen: in the popup, or else in a pane.
+fn App.tile_of(a: App, address: str) -> Option<Tile> {
+    if a.has_popup() { return if a.popup.term == address { a.popup.tile.clone() } else { .None } }
+    if a.tiles.tiles.find_index({ t => t.term == address }) is .Some(t) { .Some(a.tiles.tiles[t].clone()) } else { .None }
+}
+
+/// A button goes down in a terminal: on its scrollbar, for its program, or to select text. Shift selects even where
+/// the program wants the mouse.
+priv fn App.press_in(mut a: App, t: Tile, button: u8, mods: u8, x: u16, y: u16) needs { Gh } {
+    let address = t.term.clone()
+    if t.gutter && button == 0 && x == t.content.right() && y >= t.content.y && y < t.content.bottom() {
+        a.scroll_to_mouse(t, y)
+        a.drag = .Gutter { address }
+        return
+    }
+    if !t.content.has(x, y) { return }
+    let own = button == 0 && (mods & terminal.MOD_SHIFT) != 0
+    if !own && a.to_program(t, terminal.MOUSE_PRESS, button, mods, x, y) { a.drag = .Program { address } } else if button == 0 { a.select_from(t, mods, x, y) }
+}
+
+/// Scrolls a pane to the place of its scrollbar that the mouse is at.
+priv fn App.scroll_to_mouse(mut a: App, t: Tile, y: u16) needs { Gh } {
+    let .Some(i) = a.pane_at(t.term) else { return }
+    let (most, h) = (a.panes[i].vt.bar().most(), t.content.h)
+    if most == 0 || h == 0 { return }
+    let (at, span) = (std.num.min<u16>(less(y, t.content.y), h - 1).to_u64(), std.num.max<u16>(h - 1, 1).to_u64())
+    let to = (at * most + span / 2) / span
+    if to >= most { a.panes[i].vt.to_bottom() } else { a.panes[i].vt.to_row(to) }
+    a.loosen(i)
+    a.soak(i)
 }
 
 fn App.click(mut a: App, move what: Click) needs { Gh, std.sys.Random } {
@@ -108,8 +190,8 @@ fn App.click(mut a: App, move what: Click) needs { Gh, std.sys.Random } {
         .Tab { id } => a.show_tab(id)
         .Space { id } => a.show_space(id)
         .Pane { id } => a.show_pane(id)
-        .NewTab => a.new_tab()
-        .NewSpace => a.new_space()
+        .NewTab => a.ask_new_tab()
+        .NewSpace => a.ask_new_space()
         .Menu => a.open_menu()
         .Do { act } => a.run(act)
         .Logo => a.play(.Shine { step: 0 })
@@ -141,33 +223,34 @@ fn App.click(mut a: App, move what: Click) needs { Gh, std.sys.Random } {
         }
         // A press starts something, and nothing else does.
         .Edge | .Divide | .SpacesBar | .AgentsBar => ()
-        .Close => ()
         .Notice => a.open_notice()
-        .UpdateHc => {
-            a.update_hc()
-            a.open_notice()
-        }
+        .Nothing | .Close | .Search | .Apply | .UpdateHc | .Section { .. } | .Button { .. } => ()
         .Sidebar => a.run(.Sidebar)
     }
 }
 
 /// Sends a mouse event to the program when it asked for the mouse.
-fn App.to_program(mut a: App, t: u64, kind: u8, button: u8, mods: u8, x: u16, y: u16) -> bool needs { Gh } {
-    let address = a.tiles.tiles[t].term.clone()
-    let c = a.tiles.tiles[t].content
+fn App.to_program(mut a: App, t: Tile, kind: u8, button: u8, mods: u8, x: u16, y: u16) -> bool needs { Gh } {
+    let address = t.term.clone()
+    let c = t.content
     let .Some(i) = a.pane_at(address) else { return false }
     // The mouse scrolls and selects an old screen, whatever its program wanted.
     if !a.panes[i].vt.is_open() || !a.panes[i].vt.wants_mouse() || a.drops(i) { return false }
     let cx = std.num.min<u16>(less(x, c.x), less(c.w, 1))
     let cy = std.num.min<u16>(less(y, c.y), less(c.h, 1))
     let bytes = a.keys.mouse(a.panes[i].vt, kind, button, mods, cx, cy, a.cell_w, a.cell_h)
+    // A pointer that only moves, or that the program does not ask about, leaves the view where the user scrolled it.
+    if bytes.len() > 0 && kind != terminal.MOUSE_MOVE && a.panes[i].vt.scrolled_back() {
+        a.panes[i].vt.to_bottom()
+        a.soak(i)
+    }
     a.input(address, bytes)
     true
 }
 
-fn App.wheel(mut a: App, t: u64, kind: u8, mods: u8, x: u16, y: u16) needs { Gh } {
+fn App.wheel(mut a: App, t: Tile, kind: u8, mods: u8, x: u16, y: u16) needs { Gh } {
     if a.to_program(t, kind, 0, mods, x, y) { return }
-    let address = a.tiles.tiles[t].term.clone()
+    let address = t.term.clone()
     let .Some(i) = a.pane_at(address) else { return }
     if kind > terminal.MOUSE_SCROLL_DOWN || !a.panes[i].vt.is_open() { return }
     let up = kind == terminal.MOUSE_SCROLL_UP
@@ -178,43 +261,24 @@ fn App.wheel(mut a: App, t: u64, kind: u8, mods: u8, x: u16, y: u16) needs { Gh 
         for _n in 0..3 { a.input(address, bytes) }
         return
     }
-    a.panes[i].vt.scroll(if up { -3 } else { 3 })
-    a.dirty = true
+    let lines = a.config.ui.mouse_scroll_lines.to_i64()
+    a.panes[i].vt.scroll(if up { -lines } else { lines })
+    a.loosen(i)
+    a.soak(i)
 }
 
 fn App.dragged(mut a: App, kind: u8, button: u8, mods: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {
     let done = kind == terminal.MOUSE_RELEASE
     match a.drag.clone() {
         .None => ()
-        // The word stays marked until the next press.
-        .Word { .. } => ()
+        .Held => ()
         .Press { .. } | .Edge | .Divide | .Bar { .. } => a.drag_around(x, y, done)
         .Program { address } => {
-            if a.tiles.tiles.find_index({ t => t.term == address }) is .Some(t) { let _ = a.to_program(t, kind, button, mods, x, y) }
+            if a.tile_of(address) is .Some(t) { let _ = a.to_program(t, kind, button, mods, x, y) }
         }
-        .Seam { node, index, column, start, grab, len, first, second } => {
-            if !done {
-                let at = if column { y } else { x }
-                a.set_seam(node, index, at.to_i64() + grab - start.to_i64(), len, first + second)
-            }
-        }
-        .Select { address, x: ax, y: ay } => {
-            let .Some(t) = a.tiles.tiles.find_index({ t => t.term == address }) else { return }
-            let .Some(i) = a.pane_at(address) else { return }
-            let c = a.tiles.tiles[t].content
-            if done {
-                if a.picked.active {
-                    a.copy_out()
-                }
-            } else {
-                // Beyond the edge the text scrolls along.
-                if y < c.y { a.panes[i].vt.scroll(-1) } else if y >= c.bottom() { a.panes[i].vt.scroll(1) }
-                let cx = std.num.min<u16>(less(x, c.x), less(c.w, 1))
-                let cy = std.num.min<u16>(less(y, c.y), less(c.h, 1)).to_u64() + a.panes[i].vt.bar().offset
-                a.picked = Picked { address, ax, ay, x: cx, y: cy, active: true }
-                a.select()
-            }
-        }
+        .Seam { .. } => a.drag_seam(x, y, done)
+        .Gutter { address } => { if a.tile_of(address) is .Some(t) { a.scroll_to_mouse(t, y) } }
+        .Select { address, words } => { if done { a.select_done() } else { a.select_to(address, words, x, y) } }
     }
     if done {
         // The line where something would go leaves with it.

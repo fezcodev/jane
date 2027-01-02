@@ -11,7 +11,9 @@ def start(t, jane=None, hc=None, line="exit 1", **more):
 def open_notice(t):
     t.see("● menu", 15)
     t.click(*t.find("● menu"))
-    t.see("● update ready")
+    t.see("keybinds")
+    t.click(*t.find("● update ready"))
+    t.see("esc close")
 
 
 def test_a_new_release_shows_with_its_notes(t):
@@ -33,6 +35,9 @@ def test_the_notes_scroll_in_a_small_window(t):
     t.see("another thing")
     t.send("g")
     t.see("99.0.0")
+    for _ in range(9):
+        t.app.mouse(65, 40, 6)
+    t.see("another thing")
 
 
 def test_nothing_new_shows_nothing(t):

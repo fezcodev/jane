@@ -85,7 +85,7 @@ def test_a_program_that_prints_nothing_costs_no_second_line(t):
 
 
 def test_a_stalled_line_stays_when_it_answers_before_the_second_one(t):
-    first = start(t, "[ $n = 1 ] || sleep 1.2")
+    first = start(t, "[ $n = 1 ] || sleep 1.6")
     os.kill(first, signal.SIGSTOP)
     t.send("late")
     t.until("a second dial", lambda: watched(t) or len(t.dials()) == 2, 3)

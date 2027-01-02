@@ -57,7 +57,8 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
         a.killing.retain { k => k != address }
         if at is .Some(i) { let _ = a.terms.try_remove(i) }
     } else if at is .Some(i) {
-        let mood = a.terms[i].mood()
+        let before = a.terms[i].clone()
+        let mood = before.mood()
         if kind == "status" { a.terms[i].set_status(data) }
         else if kind == "turn" { a.terms[i].turn = num_of(data, "turn") }
         else if kind == "title" {
@@ -73,6 +74,7 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
             a.terms[i].reason = text_of(data, "reason")
             if kind == "finished" { a.terms[i].state = "finished" }
         }
+        if a.terms[i] == before { return }
         if kind is "status" | "turn" {
             a.tell_seen()
             a.agent_changed(address, mood)
@@ -80,8 +82,10 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
     }
     a.moved = true
     a.rows_old()
-    // Most of what an agent says changes no more than its row, and `freshen` looks at that. Windows over the screen have rows of their own.
-    if a.covered() || !(kind is "title" | "status" | "turn" | "labels" | "keep" | "foreground") { a.dirty = true }
+    a.stirred()
+    // Most of what an agent says changes no more than its row, and `freshen` looks at that. Windows over the screen have
+    // rows of their own, and the title of the focused terminal is also that of the window.
+    if a.covered() || !(kind is "title" | "status" | "turn" | "labels" | "keep" | "foreground") || (kind == "title" && address == a.focused()) { a.dirty = true }
 }
 
 fn App.term_at(a: App, address: str) -> Option<u64> { a.terms.find_index { t => t.address == address } }

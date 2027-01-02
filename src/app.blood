@@ -12,13 +12,30 @@ struct App {
     /// The same with its links followed, as `hc` reports it.
     real_home: str = ""
 
+    // files.blood, prefs.blood and writing.blood
+    files: Files = Files {}
+    prefs: Prefs = Prefs {}
+    /// What was on the screen last time, until the layout is there.
+    left: Option<View> = .None
+    /// The workspace of `left`, while the layout of its linked machine is still to come.
+    homing: str = ""
+    chores: Vec<Chore> = []
+
     // loop.blood
     /// Bytes for hc and for the host terminal, which the main loop sends.
     out: std.bytes.Bytes
     host_out: Vec<u8> = []
+    /// What goes to the host after the cells of the frame that is being drawn, in the same synchronized update.
+    /// It leaves the cursor, the colors and the margins as they were.
+    frame_out: std.bytes.Bytes
     /// The layout must be worked out again before the next frame.
     stale: bool = true
+    /// The whole screen must be drawn again.
     dirty: bool = true
+    /// A shown pane has new text: only the panes must be drawn again.
+    wet: bool = false
+    /// The answer to a key is in: its frame does not wait for its turn.
+    answered: bool = false
     quit: bool = false
 
     // timers.blood
@@ -46,6 +63,7 @@ struct App {
 
     // upload.blood
     uploads: Uploads = Uploads {}
+    to_edit: ToEdit = ToEdit {}
 
     // events.blood
     events_channel: u32 = 0
@@ -78,6 +96,10 @@ struct App {
     checked: Map<str, u64> = Map.new()
     /// The tabs of terminals that are about to come.
     launching: Vec<str> = []
+    /// The last time that a terminal or the layout changed, and the pane whose scrollback gets packed first the next time.
+    stirred_ns: u64 = 0
+    pack_at: u64 = 0
+    packing: bool = false
     places: Map<str, str> = Map.new()
     seen: Map<str, u64> = Map.new()
 
@@ -110,7 +132,10 @@ struct App {
     tab_at: u64 = 0
     focus: Map<str, str> = Map.new()
     last_pane: str = ""
+    /// The tabs of which only the focused pane shows.
     zoomed: Vec<str> = []
+    /// Those that are only so until this pane of theirs closes.
+    zoomed_for: Vec<(str, str)> = []
     host_focused: bool = true
     side: SideState = SideState {}
     regions: Regions = Regions {}
@@ -131,12 +156,32 @@ struct App {
 
     // copying.blood
     picked: Picked = Picked {}
+    found: Found = Found {}
+
+    // links.blood
+    hover: Option<Hover> = .None
 
     // overlays.blood
     overlays: Vec<Overlay> = []
     /// Where the top one is.
     window: Box4 = Box4 { x: 0, y: 0, w: 0, h: 0 }
-    wall_columns: u64 = 1
+
+    // wall.blood
+    /// The terminals that the wall showed in the last frame.
+    walled: Vec<str> = []
+
+    // popup.blood
+    popup: Popup = Popup {}
+    /// The process that popups belong to, and before it whose list of processes that is, once that is known.
+    popup_owner: str = ""
+    popups_swept: bool = false
+    editor: str = ""
+
+    // surface.blood
+    /// The host terminal has left and right margins, so it can scroll one pane.
+    margins: bool = false
+    /// The cursor of the focused pane, as it was last drawn.
+    cursor: HostCursor = HostCursor {}
 
     // draw.blood
     error: str = ""
@@ -152,7 +197,7 @@ struct App {
 }
 
 fn App.new(move config: Config, home: str) -> App needs { Gh, std.sys.Fs } {
-    App { config: move config, home: home.clone(), real_home: real_path(home), out: std.bytes.Bytes.new(), event_text: std.bytes.Bytes.new(), keys: Keys.open() }
+    App { config: move config, home: home.clone(), real_home: real_path(home), out: std.bytes.Bytes.new(), frame_out: std.bytes.Bytes.new(), event_text: std.bytes.Bytes.new(), keys: Keys.open() }
 }
 
 /// A path with its links followed. What cannot be read stays as it is.

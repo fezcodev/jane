@@ -28,9 +28,9 @@ class Bed:
         self.root = self.core("start")
         self.socket = self.root + "/run/herdr-core/t.sock"
         self.app = None
-        # Nothing in a test plays a sound or shows a notification on the machine. These only write down their arguments.
+        # Nothing in a test plays a sound, shows a notification or opens a browser on the machine. These only write down their arguments.
         os.mkdir(self.root + "/bin")
-        for name in ("afplay", "paplay", "terminal-notifier", "osascript", "notify-send", "gdbus"):
+        for name in ("afplay", "paplay", "terminal-notifier", "osascript", "notify-send", "gdbus", "open", "xdg-open"):
             with open(f"{self.root}/bin/{name}", "w") as f:
                 f.write(f'#!/bin/sh\nline=$(printf "|%s" "$@")\necho "{name}$line" >>"{self.root}/told"\nfor f; do :; done\n[ ! -f "$f" ] || cp "$f" "{self.root}/played"\n[ ! -e "{self.root}/no-{name}" ]\n')
                 os.fchmod(f.fileno(), 0o755)
@@ -111,25 +111,12 @@ class Bed:
     def terminals(self):
         return json.loads(self.hc("ls"))["terminals"]
 
-    def call(self, method, **params):
-        """Asks the core directly, as jane does."""
-        with socket.socket(socket.AF_UNIX) as s:
-            s.settimeout(5)
-            s.connect(self.socket)
-            hello = {"jsonrpc": "2.0", "id": 0, "method": "hello", "params": {"generation": 1}}
-            with s.makefile("rw") as f:
-                f.write(json.dumps(hello) + "\n" + json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n")
-                f.flush()
-                while True:
-                    answer = json.loads(f.readline())
-                    if answer.get("id") == 1:
-                        return answer["result"]
-
     def start(self, cols=120, rows=34, args=(), home=None, env=()):
-        """Starts jane. The one before, if any, is closed."""
+        """Starts jane, with `env` as `NAME=value`. The one before, if any, is closed."""
         self.leave()
         jane = os.environ.get("JANE", HERE + "/jane")
-        self.app = Screen([CORE, "run", self.root, "env", *TERMINAL, f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args], cols, rows)
+        self.command = [CORE, "run", self.root, "env", *TERMINAL, f"HOME={home or self.root}", *env, jane, "--socket", self.socket, *args]
+        self.app = Screen(self.command, cols, rows)
         return self.app
 
     def another(self, cols=120, rows=34):
@@ -198,8 +185,12 @@ class Bed:
         self.app.send(data)
 
     def act(self, key):
-        """The prefix, then a key."""
+        """The prefix, then a key. A new tab gets the name that jane suggests."""
         self.app.send(PREFIX + key)
+        if key == "c":
+            self.see("new tab")
+            self.send("\r")
+            self.gone("new tab")
 
     def wait(self, seconds):
         self.app.pump(seconds)

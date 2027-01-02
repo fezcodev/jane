@@ -31,7 +31,7 @@ fn App.cut(mut a: App, why: str, stops: bool) needs { Gh } {
     // The screen asks for a key, which must not go to one that it covers.
     a.unpick()
     a.mode = .Terminal
-    a.drag = .None
+    a.drop_drag()
 }
 
 /// hc went out of reach while it was in use.
@@ -58,7 +58,7 @@ fn Pane.waits(p: Pane) -> bool { p.stale && p.link != Link.Ended }
 fn App.drops(a: App, i: u64) -> bool { a.panes[i].waits() || a.away.since > 0 && !a.online || a.away.paused || a.is_cut_off(a.panes[i].address) }
 
 /// Whether a terminal is on a linked machine that the hc here does not reach.
-priv fn App.is_cut_off(a: App, address: str) -> bool { address.contains("/") && !a.is_up(machine_of(address)) }
+fn App.is_cut_off(a: App, address: str) -> bool { address.contains("/") && !a.is_up(machine_of(address)) }
 
 /// The same for something that the user typed, who hears why when no line on the screen says so.
 fn App.refuses(mut a: App, i: u64) -> bool {

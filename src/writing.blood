@@ -1,0 +1,132 @@
+/// Everything that touches jane's own files while it runs: reading the config again, and writing settings into it.
+///
+/// A key or a click only asks for it, and the main loop does it before the next frame, in order. The files are small
+/// and on this machine. The config keeps its comments, its order and everything that jane does not know.
+namespace jane
+
+enum Chore {
+    Reload
+    /// A value as TOML, in a section such as `ui.toast`.
+    Set { section: str, key: str, value: str }
+    PickTheme { name: str }
+    Prefs
+}
+
+fn App.chore(mut a: App, move c: Chore) { a.chores.push(move c) }
+
+/// Writes one setting into the config file, which then counts at once. When that fails, the user is told.
+fn App.save_setting(mut a: App, section: str, key: str, value: str) { a.chore(.Set { section: section.clone(), key: key.clone(), value: value.clone() }) }
+
+/// The same for the theme. While `auto_switch` is on, only the theme of the mode that shows now changes.
+fn App.save_theme(mut a: App, name: str) { a.chore(.PickTheme { name: name.clone() }) }
+
+/// The name of the theme that shows.
+fn App.theme_name(a: App) -> str { real_name(a.config.themes.shown(a.light == .Some(true))) }
+
+/// How another theme would look, with the colors that the config sets by itself.
+fn App.theme_preview(a: App, name: str) -> Theme {
+    let light = a.light == .Some(true)
+    let t = a.config.themes.clone()
+    t.pick(name, light)
+    t.theme(a.config.ui.accent, light)
+}
+
+fn App.do_chores(mut a: App) needs { std.sys.Fs, std.os.Libc } {
+    for c in std.mem.take(mut a.chores) {
+        match c {
+            .Reload => a.reload()
+            .Prefs => { let _ = write_whole(a.files.prefs, std.json.encode(a.prefs), false) }
+            .Set { section, key, value } => a.rewrite("setting", { text => with_setting(text, section, key, value) })
+            .PickTheme { name } => {
+                let light = a.light == .Some(true)
+                a.rewrite("theme", { text => with_theme(text, name, light) })
+            }
+        }
+    }
+}
+
+/// Changes the text of the config file, and reads it again.
+priv fn App.rewrite(mut a: App, what: str, change: |str| -> Result<str, str>) needs { std.sys.Fs, std.os.Libc } {
+    let path = a.files.config.clone()
+    let why = match config_text(path) {
+        .Err(why) => why
+        .Ok(text) => match change(text) { .Err(why) => why, .Ok(next) => write_whole(path, next, true) }
+    }
+    if why == "" {
+        a.reload()
+        return
+    }
+    // Colors that were only tried go back.
+    a.recolor()
+    a.fail_with("cannot save the $what: $why")
+}
+
+/// The config file as text. One that is not there is empty.
+fn config_text(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let bytes = read_small(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Ok("")
+        std.sys.IoError { kind, .. } => return .Err("cannot read $path: ${kind.message()}")
+    }
+    let text = std.text.from_utf8(without_mark(bytes.view_of())) catch { std.Malformed { .. } => return .Err("$path is no text") }
+    .Ok(text)
+}
+
+/// The same text with one more or another setting. The value is TOML.
+fn with_setting(text: str, section: str, key: str, value: str) -> Result<str, str> {
+    let out = toml.set_value(text, "$section.$key", value) catch { e => return .Err(why_not_toml(e)) }
+    // The older switch beside it would say the same again, or the opposite.
+    if section != "ui.toast" || key != "delivery" { return .Ok(out) }
+    let only = toml.delete_path(out, "ui.toast.enabled") catch {
+        toml.EditError.NotFound { .. } => out
+        e => return .Err(why_not_toml(e))
+    }
+    .Ok(only)
+}
+
+/// The same text with another theme, `light` for a light terminal.
+fn with_theme(text: str, name: str, light: bool) -> Result<str, str> {
+    let value = toml.format_toml_string(name)
+    let file = toml.parse_bytes(text) catch { toml.Error { line, msg, .. } => return .Err("line $line of the config: $msg") }
+    let follows = if file.get("theme") is .Some(t) { t.get_bool("auto_switch") ?? false } else { false }
+    // `name` stays then: the other mode may take its theme from it.
+    if follows { return with_setting(text, "theme", if light { "light_name" } else { "dark_name" }, value) }
+    match with_setting(text, "theme", "name", value) { .Ok(next) => with_setting(next, "theme", "auto_switch", "false"), .Err(why) => .Err(why) }
+}
+
+/// The same text without `[keys]` and everything in it, or `.None` when there is nothing of that kind.
+fn without_keys(text: str) -> Result<Option<str>, str> {
+    let out = toml.delete_path(text, "keys") catch {
+        toml.EditError.NotFound { .. } => return .Ok(.None)
+        e => return .Err(why_not_toml(e))
+    }
+    .Ok(.Some(out))
+}
+
+priv fn why_not_toml(e: toml.EditError) -> str {
+    match e {
+        .Parse { error } => "line ${error.line} of the config: ${error.msg}"
+        .NotFound { path } => "there is no $path in the config"
+        .Conflict { path, msg } => "$path in the config: $msg"
+    }
+}
+
+/// Reads the config again. A section that cannot be used keeps what it had, and the others count.
+priv fn App.reload(mut a: App) needs { std.sys.Fs } {
+    let next: Option<Config> = match config_text(a.files.config) {
+        .Ok(text) => a.config.again(text)
+        .Err(why) => {
+            a.config.problems = ["config: $why; jane keeps its settings"]
+            .None
+        }
+    }
+    if next is .Some(c) {
+        a.config = move c
+        a.start_status()
+        a.rows_old()
+        a.recolor()
+        a.stale = true
+        a.dirty = true
+        a.note(if a.config.problems.len() == 0 { "reloaded config · using ${last_part(a.files.config)}" } else { "reloaded config · with warnings" })
+    } else { a.fail_with("config reload failed; keeping current config") }
+    a.show_problems()
+}

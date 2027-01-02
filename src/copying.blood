@@ -1,31 +1,104 @@
-/// Copy mode, and the selection.
+/// Copy mode, and what the mouse selects. Both are for one terminal at a time, and end with a change of the focus.
+/// Where things are is in the pins of its `Vt`.
 namespace jane
 
-/// A selection by mouse, or the cursor and the anchor of copy mode. Rows count from the oldest line.
-struct Picked { address: str = "", ax: u16 = 0, ay: u64 = 0, x: u16 = 0, y: u64 = 0, active: bool = false }
+/// What is selected: nothing, from one cell to another, or whole rows.
+@derive(Copy, Eq)
+enum Chosen { Nothing, Cells, Rows }
+
+struct Picked {
+    /// The terminal. Empty without copy mode and without a selection.
+    address: str = ""
+    kind: Chosen = .Nothing
+    copying: bool = false
+    /// How far the view was scrolled back when copy mode began.
+    priv back: u64 = 0
+    /// The mouse went on after its click.
+    moved: bool = false
+    /// The row of the screen with the cursor of copy mode, as last drawn. The mode bar keeps off it.
+    row: Option<u16> = .None
+}
+
+/// How long a word stays marked that a double click has copied.
+priv const WORD_NS: u64 = 500_000_000
+
+/// The mode that the others fall back to.
+fn App.rest(a: App) -> Mode { if a.picked.copying { .Copy } else { .Terminal } }
 
 fn App.start_copy(mut a: App) needs { Gh } {
+    a.unpick()
     let address = a.focused()
     let .Some(i) = a.pane_at(address) else { return }
     if !a.panes[i].vt.is_open() { return }
-    let c = a.panes[i].vt.cursor()
-    let y = a.panes[i].vt.bar().offset + (if c.shown { c.y.to_u64() } else { a.panes[i].vt.rows.to_u64() - 1 })
+    let (c, bar) = (a.panes[i].vt.cursor_now(), a.panes[i].vt.bar())
     a.mode = .Copy
-    a.picked = Picked { address, x: c.x, y }
-}
-
-fn App.unpick(mut a: App) needs { Gh } {
-    if a.pane_at(a.picked.address) is .Some(i) && a.panes[i].vt.is_open() { a.panes[i].vt.unselect() }
-    a.picked = Picked {}
+    a.picked = Picked { address, copying: true, back: bar.most() - std.num.min<u64>(bar.offset, bar.most()) }
+    a.panes[i].vt.pin(PIN_HEAD, if c.shown { Point { x: c.x, y: bar.offset + c.y.to_u64() } } else { Point { x: 0, y: bar.offset + less(a.panes[i].vt.rows, 1).to_u64() } })
     a.dirty = true
 }
 
-/// Puts what is selected on the clipboard of the host terminal.
+/// Ends copy mode and the selection.
+fn App.unpick(mut a: App) needs { Gh } {
+    if a.picked.address == "" { return }
+    let picked = std.mem.replace(mut a.picked, Picked {})
+    a.found = Found {}
+    a.timers.stop(.WordGone)
+    if a.drag is .Select { .. } { a.drag = .None }
+    if picked.copying {
+        if a.mode == Mode.Copy { a.mode = .Terminal }
+        a.dirty = true
+    }
+    let .Some(i) = a.pane_at(picked.address) else { return }
+    if picked.copying && a.panes[i].vt.is_open() {
+        let most = a.panes[i].vt.bar().most()
+        if picked.back == 0 { a.panes[i].vt.to_bottom() } else { a.panes[i].vt.to_row(most - std.num.min<u64>(picked.back, most)) }
+    }
+    a.panes[i].vt.unpin()
+    a.loosen(i)
+    a.soak(i)
+}
+
+/// A selection belongs to what has the focus.
+fn App.keep_picked(mut a: App) needs { Gh } {
+    let focus = if a.has_popup() { a.popup.term.clone() } else { a.focused() }
+    if a.picked.address != "" && a.picked.address != focus { a.unpick() }
+}
+
+/// The first and the last cell of the selection.
+fn App.chosen_cells(a: App, i: u64) -> Option<(Point, Point)> needs { Gh } {
+    if a.picked.kind == Chosen.Nothing || a.picked.address != a.panes[i].address { return .None }
+    let v = a.panes[i].vt
+    let (from, to) = (first_of(v.pinned(PIN_MARK), v.pinned(PIN_HEAD)), last_of(v.pinned(PIN_MARK_END), v.pinned(PIN_HEAD_END)))
+    .Some(if a.picked.kind == Chosen.Rows { (Point { x: 0, y: from.y }, Point { x: less(v.cols, 1), y: to.y }) } else { (from, to) })
+}
+
+/// What lies over the text of a terminal: matches of the search, the selection, the cursor of copy mode, and a link.
+fn App.marks_on(a: App, i: u64) -> Vec<Stroke> needs { Gh } {
+    let out: Vec<Stroke> = []
+    let look = a.config.theme
+    if a.picked.address == a.panes[i].address {
+        let v = a.panes[i].vt
+        if a.found.query != "" {
+            let top = v.bar().offset
+            for m in v.find_near(a.found.query, top, top + v.rows.to_u64()) {
+                out.push(Stroke { from: Point { x: m.x, y: m.y }, to: Point { x: m.to_x, y: m.to_y }, style: terminal.style_fg_bg(look.text, look.surface1), coat: .Over })
+            }
+        }
+        if a.chosen_cells(i) is .Some(c) { out.push(Stroke { from: c.0, to: c.1, style: a.selected_style(), coat: .Solid }) }
+        let strong = look.badge(look.accent)
+        if a.found.at is .Some(_) { out.push(Stroke { from: v.pinned(PIN_HIT), to: v.pinned(PIN_HIT_END), style: strong, coat: .Over }) }
+        if a.picked.copying { out.push(Stroke { from: v.pinned(PIN_HEAD), to: v.pinned(PIN_HEAD), style: strong, coat: .Over }) }
+    }
+    if a.hovered(i) is .Some(w) { out.push(Stroke { from: w.from, to: w.to, style: terminal.style_full(terminal.Color.Default, terminal.Color.Default, terminal.ATTR_UNDERLINE), coat: .Line }) }
+    out
+}
+
+/// Puts what is selected on the clipboard of the host terminal, or else the match that the search is at.
 fn App.copy_out(mut a: App) needs { Gh } {
     let .Some(i) = a.pane_at(a.picked.address) else { return }
-    let text = a.panes[i].vt.selected_text()
-    if text.len() == 0 { return }
-    a.copied(text.into_str_lossy())
+    let cells = if a.chosen_cells(i) is .Some(c) { c } else if a.found.at is .Some(_) { (a.panes[i].vt.pinned(PIN_HIT), a.panes[i].vt.pinned(PIN_HIT_END)) } else { return }
+    let text = a.panes[i].vt.text_between(cells.0, cells.1)
+    if text != "" { a.copied(text) }
 }
 
 /// Puts text on the clipboard of the host terminal, and says so.
@@ -34,50 +107,200 @@ fn App.copied(mut a: App, text: str) {
     if a.config.toasts.copied { a.note("copied to clipboard") }
 }
 
-fn App.select(mut a: App) needs { Gh } {
-    let .Some(i) = a.pane_at(a.picked.address) else { return }
-    let p = a.picked.clone()
-    if p.active { let _ = a.panes[i].vt.select(p.ax, p.ay, p.x, p.y) } else { a.panes[i].vt.unselect() }
-    a.dirty = true
+// --- The mouse ---
+
+/// The cell of a terminal under the mouse, or the nearest one.
+priv fn App.point_at(a: App, i: u64, c: Box4, x: u16, y: u16) -> Point needs { Gh } {
+    a.panes[i].vt.inside(Point { x: std.num.min<u16>(less(x, c.x), less(c.w, 1)), y: a.panes[i].vt.bar().offset + std.num.min<u16>(less(y, c.y), less(c.h, 1)).to_u64() })
+}
+
+/// The left button goes down on text. In copy mode the cursor goes there.
+fn App.select_from(mut a: App, t: Tile, mods: u8, x: u16, y: u16) needs { Gh } {
+    let .Some(i) = a.pane_at(t.term) else { return }
+    if !a.panes[i].vt.is_open() { return }
+    let near = (x.to_i64() - a.pressed_x.to_i64()).abs() <= 1 && (y.to_i64() - a.pressed_y.to_i64()).abs() <= 1
+    let again = near && mods == 0 && a.pressed_ns != 0 && now() < a.pressed_ns + AGAIN_CLICK_NS
+    a.pressed_ns = if again { 0 } else { now() }
+    a.pressed_x = x
+    a.pressed_y = y
+    let p = a.point_at(i, t.content, x, y)
+    let word: Option<(Point, Point)> = if again { a.panes[i].vt.word_at(p) } else { .None }
+    let (from, to) = word ?? (p, p)
+    a.picked.address = t.term.clone()
+    a.picked.kind = if word is .Some(_) { .Cells } else { .Nothing }
+    a.picked.moved = false
+    a.panes[i].vt.pin(PIN_MARK, from)
+    a.panes[i].vt.pin(PIN_MARK_END, to)
+    a.panes[i].vt.pin(PIN_HEAD, from)
+    a.panes[i].vt.pin(PIN_HEAD_END, to)
+    a.drag = .Select { address: t.term.clone(), words: word is .Some(_) }
+    a.soak(i)
+}
+
+/// The mouse goes on with the button down.
+fn App.select_to(mut a: App, address: str, words: bool, x: u16, y: u16) needs { Gh } {
+    let .Some(t) = a.tile_of(address) else { a.unpick(); return }
+    let .Some(i) = a.pane_at(address) else { return }
+    if a.picked.address != address { return }
+    let c = t.content
+    // Beyond the edge the text scrolls along, and faster farther away.
+    let by = if y < c.y { -(c.y - y).to_i64() } else if y >= c.bottom() { (y + 1 - c.bottom()).to_i64() } else { 0 }
+    if by != 0 { a.panes[i].vt.scroll(std.num.max<i64>(std.num.min<i64>(by * 3, 15), -15)) }
+    let p = a.point_at(i, c, x, y)
+    let (from, to) = if words { a.panes[i].vt.word_at(p) ?? (p, p) } else { (p, p) }
+    if a.picked.moved || from != a.panes[i].vt.pinned(PIN_HEAD) {
+        a.picked.moved = true
+        a.picked.kind = .Cells
+        a.panes[i].vt.pin(PIN_HEAD, from)
+        a.panes[i].vt.pin(PIN_HEAD_END, to)
+    }
+    a.soak(i)
+}
+
+/// The button is let go.
+fn App.select_done(mut a: App) needs { Gh } {
+    if a.picked.kind == Chosen.Nothing {
+        if !a.picked.copying { a.unpick() }
+        return
+    }
+    if !a.config.ui.copy_on_select { return }
+    a.copy_out()
+    if a.picked.copying { return }
+    if a.picked.moved { a.unpick() } else { a.timers.set(.WordGone, now() + WORD_NS) }
+}
+
+/// A key while the mouse has something selected: it copies what was not copied yet, or takes the marks away. True
+/// when it does nothing else.
+fn App.picked_key(mut a: App, p: Press) -> bool needs { Gh } {
+    if a.picked.address == "" || a.picked.copying { return false }
+    let (code, mods) = p.settled()
+    let copies = !a.config.ui.copy_on_select && a.picked.kind != Chosen.Nothing && code == 'c' && (mods == terminal.MOD_CTRL || mods == terminal.MOD_SUPER)
+    if copies { a.copy_out() }
+    a.unpick()
+    copies
+}
+
+// --- Copy mode ---
+
+/// How many lines a page is, or half of one.
+priv fn page_of(rows: u16, half: bool) -> u64 { if rows <= 2 { 1 } else if half { rows.to_u64() / 2 } else { rows.to_u64() - 2 } }
+
+/// Puts the cursor of copy mode somewhere. The view follows, and leaves out its last row, which the mode bar can cover.
+priv fn App.place_copy(mut a: App, i: u64, p: Point) needs { Gh } {
+    let at = a.panes[i].vt.inside(p)
+    a.panes[i].vt.pin(PIN_HEAD, at)
+    a.panes[i].vt.pin(PIN_HEAD_END, at)
+    let bar = a.panes[i].vt.bar()
+    let free = if bar.len > 1 { bar.len - 1 } else { 1 }
+    if at.y < bar.offset { a.panes[i].vt.to_row(at.y) } else if at.y >= bar.offset + free { a.panes[i].vt.to_row(at.y + 1 - free) }
+}
+
+priv fn App.page_copy(mut a: App, i: u64, at: Point, half: bool, ahead: bool) needs { Gh } {
+    let by = page_of(a.panes[i].vt.rows, half)
+    a.panes[i].vt.scroll(if ahead { by.to_i64() } else { -by.to_i64() })
+    a.place_copy(i, Point { x: at.x, y: if ahead { at.y + by } else if at.y > by { at.y - by } else { 0 } })
+}
+
+priv fn App.mark_copy(mut a: App, i: u64, at: Point, kind: Chosen) needs { Gh } {
+    a.picked.kind = kind
+    a.panes[i].vt.pin(PIN_MARK, at)
+    a.panes[i].vt.pin(PIN_MARK_END, at)
+    a.panes[i].vt.pin(PIN_HEAD_END, at)
+}
+
+/// Goes to the next match, or to the one before.
+priv fn App.to_match(mut a: App, i: u64, forward: bool) needs { Gh } {
+    let query = a.found.query.clone()
+    if query == "" { return }
+    a.found.look(a.panes[i].vt, query)
+    let at = a.panes[i].vt.pinned(PIN_HEAD)
+    a.found.at = a.found.next(at.x, at.y, forward)
+    let .Some(n) = a.found.at else { return }
+    let m = a.found.hits[n]
+    a.panes[i].vt.pin(PIN_HIT, Point { x: m.x, y: m.y })
+    a.panes[i].vt.pin(PIN_HIT_END, Point { x: m.to_x, y: m.to_y })
+    a.place_copy(i, Point { x: m.x, y: m.y })
+}
+
+priv fn App.ask_search(mut a: App, back: bool) {
+    a.found.field = Field {}
+    a.found.typing = true
+    a.found.typed_back = back
+}
+
+/// A key while the text to search for is typed.
+priv fn App.search_key(mut a: App, i: u64, p: Press) needs { Gh } {
+    if p.code == terminal.KEY_ESCAPE { a.found.typing = false } else if p.code == terminal.KEY_ENTER {
+        a.found.typing = false
+        if a.found.field.text == "" { return }
+        let text = a.found.field.text.clone()
+        a.found.look(a.panes[i].vt, text)
+        a.found.back = a.found.typed_back
+        a.to_match(i, !a.found.back)
+    } else { let _ = a.found.field.key(p) }
+}
+
+/// What a key does in copy mode, as the letter that `App.copy_key` knows it by, or 0. The keys without a letter of
+/// their own get one that nothing else has: esc is x, and pages and halves of them are < > - +.
+priv fn copy_command(p: Press) -> u32 {
+    // These work with every modifier, as in Herdr.
+    let named: [(u32, u32); 10] = [
+        (terminal.KEY_ESCAPE, 'x'), (terminal.KEY_ENTER, 'y'), (terminal.KEY_LEFT, 'h'), (terminal.KEY_RIGHT, 'l'), (terminal.KEY_UP, 'k'), (terminal.KEY_DOWN, 'j')
+        (terminal.KEY_PAGE_UP, '<'), (terminal.KEY_PAGE_DOWN, '>'), (terminal.KEY_HOME, '0'), (terminal.KEY_END, '$')
+    ]
+    for k in named { if p.code == k.0 { return k.1 } }
+    let (code, mods) = p.settled()
+    if mods == terminal.MOD_CTRL { return match code { 'b' => '<', 'f' => '>', 'u' => '-', 'd' => '+', _ => 0 } }
+    if mods == terminal.MOD_SHIFT && code >= 'a' && code <= 'z' { return if code is 'v' | 'g' | 'w' | 'b' | 'e' | 'n' { code - 32 } else { 0 } }
+    if (mods & ~terminal.MOD_SHIFT) != 0 || (code is 'x' | '<' | '>' | '-' | '+') { return 0 }
+    if code == ' ' { 'v' } else { code }
 }
 
 fn App.copy_key(mut a: App, p: Press) needs { Gh } {
-    let .Some(i) = a.pane_at(a.picked.address) else { a.mode = .Terminal; a.dirty = true; return }
-    let v = a.panes[i].vt
-    let bar = v.bar()
-    let (last_x, last_y, page) = (v.cols - 1, if bar.total > 0 { bar.total - 1 } else { 0 }, v.rows.to_u64())
-    let (x, y) = (a.picked.x, a.picked.y)
-    let ctrl = (p.mods & terminal.MOD_CTRL) != 0
-    if p.code == 'q' || (p.code == terminal.KEY_ESCAPE && !a.picked.active) {
-        a.unpick()
-        v.to_bottom()
-        a.mode = .Terminal
-        return
+    a.dirty = true
+    let .Some(i) = a.pane_at(a.picked.address) else { a.unpick(); a.mode = .Terminal; return }
+    if a.found.typing { a.search_key(i, p); return }
+    if a.config.is_prefix(p) { a.mode = .Prefix; return }
+    let at = a.panes[i].vt.pinned(PIN_HEAD)
+    match copy_command(p) {
+        'x' => {
+            if a.picked.kind == Chosen.Nothing && a.found.query == "" { a.unpick(); return }
+            a.picked.kind = .Nothing
+            a.found = Found {}
+        }
+        'q' => a.unpick()
+        'y' => { a.copy_out(); a.unpick() }
+        '<' => a.page_copy(i, at, false, false)
+        '>' => a.page_copy(i, at, false, true)
+        '-' => a.page_copy(i, at, true, false)
+        '+' => a.page_copy(i, at, true, true)
+        'v' => a.mark_copy(i, at, .Cells)
+        'V' => a.mark_copy(i, at, .Rows)
+        'h' => a.place_copy(i, Point { x: less(at.x, 1), y: at.y })
+        'l' => a.place_copy(i, Point { x: at.x + 1, y: at.y })
+        'k' => a.place_copy(i, Point { x: at.x, y: if at.y > 0 { at.y - 1 } else { 0 } })
+        'j' => a.place_copy(i, Point { x: at.x, y: at.y + 1 })
+        'g' => a.place_copy(i, Point { x: at.x, y: 0 })
+        'G' => {
+            a.panes[i].vt.to_bottom()
+            let total = a.panes[i].vt.bar().total
+            a.place_copy(i, Point { x: at.x, y: total })
+        }
+        '0' => a.place_copy(i, Point { x: 0, y: at.y })
+        '^' => a.place_copy(i, Point { x: a.panes[i].vt.text_edge(at.y, false), y: at.y })
+        '$' => a.place_copy(i, Point { x: a.panes[i].vt.text_edge(at.y, true), y: at.y })
+        'w' => a.place_copy(i, a.panes[i].vt.hop(at, .Next, false))
+        'W' => a.place_copy(i, a.panes[i].vt.hop(at, .Next, true))
+        'b' => a.place_copy(i, a.panes[i].vt.hop(at, .Previous, false))
+        'B' => a.place_copy(i, a.panes[i].vt.hop(at, .Previous, true))
+        'e' => a.place_copy(i, a.panes[i].vt.hop(at, .End, false))
+        'E' => a.place_copy(i, a.panes[i].vt.hop(at, .End, true))
+        '{' => a.place_copy(i, Point { x: at.x, y: a.panes[i].vt.paragraph(at.y, false) })
+        '}' => a.place_copy(i, Point { x: at.x, y: a.panes[i].vt.paragraph(at.y, true) })
+        '/' => a.ask_search(false)
+        '?' => a.ask_search(true)
+        'n' => a.to_match(i, !a.found.back)
+        'N' => a.to_match(i, a.found.back)
+        _ => ()
     }
-    if p.code == terminal.KEY_ESCAPE { a.picked.active = false }
-    else if p.code == 'y' || p.code == terminal.KEY_ENTER {
-        if a.picked.active { a.copy_out() }
-        a.unpick()
-        v.to_bottom()
-        a.mode = .Terminal
-        return
-    }
-    else if p.code == 'v' || p.code == ' ' {
-        a.picked.active = !a.picked.active
-        a.picked.ax = x
-        a.picked.ay = y
-    }
-    else if p.code == 'h' || p.code == terminal.KEY_LEFT { a.picked.x = less(x, 1) }
-    else if p.code == 'l' || p.code == terminal.KEY_RIGHT { a.picked.x = std.num.min<u16>(x + 1, last_x) }
-    else if p.code == 'j' || p.code == terminal.KEY_DOWN { a.picked.y = std.num.min<u64>(y + 1, last_y) }
-    else if p.code == 'k' || p.code == terminal.KEY_UP { a.picked.y = if y > 0 { y - 1 } else { 0 } }
-    else if p.code == '0' || p.code == terminal.KEY_HOME { a.picked.x = 0 }
-    else if p.code == '$' || p.code == terminal.KEY_END { a.picked.x = last_x }
-    else if p.code == 'g' { a.picked.y = 0 }
-    else if p.code == 'G' { a.picked.y = last_y }
-    else if (ctrl && p.code == 'd') || p.code == terminal.KEY_PAGE_DOWN { a.picked.y = std.num.min<u64>(y + page / 2, last_y) }
-    else if (ctrl && p.code == 'u') || p.code == terminal.KEY_PAGE_UP { a.picked.y = if y > page / 2 { y - page / 2 } else { 0 } }
-    // The view follows the cursor.
-    if a.picked.y < bar.offset { v.to_row(a.picked.y) } else if a.picked.y >= bar.offset + page { v.to_row(a.picked.y + 1 - page) }
-    a.select()
 }

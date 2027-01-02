@@ -255,7 +255,7 @@ fn App.tab_rows(a: App) -> Vec<TabRow> {
     if a.space == "" || a.space_at >= a.doc.spaces.len() { return out }
     for j in 0..a.doc.spaces[a.space_at].tabs.len() {
         let t = a.doc.spaces[a.space_at].tabs[j]
-        out.push(TabRow { id: t.id.clone(), label: clean_line(a.tab_name(a.space_at, j)), custom: t.name != "", zoomed: a.zoomed.len() > 0 && a.zoomed.contains(a.focus.get_cloned(t.id) ?? "") })
+        out.push(TabRow { id: t.id.clone(), label: clean_line(a.tab_name(a.space_at, j)), custom: t.name != "", zoomed: a.zoomed.contains(t.id) })
     }
     out
 }

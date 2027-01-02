@@ -7,9 +7,10 @@ enum Act {
     NewTab, RenameTab, PreviousTab, NextTab, CloseTab, TabNumber { n: u64 }
     SplitRight, SplitDown, ClosePane, RenamePane, Zoom, CopyMode, FocusLeft, FocusDown, FocusUp, FocusRight
     SwapLeft, SwapDown, SwapUp, SwapRight, CycleNext, CyclePrevious, LastPane, ResizeMode, Sidebar, OpenCard
-    SpaceNumber { n: u64 }, AgentNumber { n: u64 }, ResizeLeft, ResizeDown, ResizeUp, ResizeRight, NavUp, NavDown, Command { n: u64 }
+    SpaceNumber { n: u64 }, AgentNumber { n: u64 }, ResizeLeft, ResizeDown, ResizeUp, ResizeRight, NavUp, NavDown, Command { n: u64 }, ReloadConfig
+    Settings, EditScrollback, ClearPane, MoveTabPrevious, MoveTabNext
     // Not built yet.
-    Settings, Machines, ReloadConfig, NewWorktree, OpenWorktree, RemoveWorktree, MoveTabPrevious, MoveTabNext, EditScrollback, ClearPane
+    Machines, NewWorktree, OpenWorktree, RemoveWorktree
 }
 
 fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
@@ -17,34 +18,32 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
     let here = a.space != ""
     match act {
         .None => ()
-        .Help => a.open(.Help { top: 0 })
-        .Wall => a.open(.Wall { at: a.everything().find_index({ x => x.focused }) ?? 0 })
+        .Help => a.open(.Help { w: Help {} })
+        .Wall => a.open_wall()
         .Detach => { a.quit = true }
-        .NewSpace => a.new_space()
-        .RenameSpace => { if here { a.open(.Rename { what: .Space { id: a.space.clone() }, text: a.doc.spaces[a.space_at].name.clone() }) } }
-        .CloseSpace => { if here { a.open(.Confirm { space: a.space.clone(), name: a.space_name(a.space_at) }) } }
+        .NewSpace => a.ask_new_space()
+        .RenameSpace => a.ask_space_name(a.space.clone())
+        .CloseSpace => a.ask_close_space(a.space.clone())
         .Navigate => a.navigate()
-        .Goto => a.open(.Goto { query: "", at: 0 })
+        .Goto => a.open_goto()
         .PreviousSpace => a.step_space(-1)
         .NextSpace => a.step_space(1)
         .PreviousAgent => a.step_agent(-1)
         .NextAgent => a.step_agent(1)
-        .NewTab => a.new_tab()
-        .RenameTab => { if here { a.open(.Rename { what: .Tab { id: a.tab() }, text: a.doc.spaces[a.space_at].tabs[a.tab_at].name.clone() }) } }
+        .NewTab => a.ask_new_tab()
+        .RenameTab => a.ask_tab_name(a.tab())
         .PreviousTab => a.step_tab(-1)
         .NextTab => a.step_tab(1)
-        .CloseTab => { if here { a.close(.CloseTab { tab: a.tab() }) } }
+        .CloseTab => a.ask_close_tab(a.tab())
         .TabNumber(n) => { if here && n < a.doc.spaces[a.space_at].tabs.len() { a.show_tab(a.doc.spaces[a.space_at].tabs[n].id.clone()) } }
         .SplitRight => a.split(false)
         .SplitDown => a.split(true)
-        .ClosePane => { if here { a.close(.ClosePane { pane: a.pane() }) } }
-        .RenamePane => {
-            let id = a.pane()
-            if a.tiles.tiles.find_index({ t => t.id == id }) is .Some(i) { a.open(.Rename { what: .Pane { id }, text: a.tiles.tiles[i].title.clone() }) }
-        }
+        .ClosePane => { if a.sees_pane() { a.ask_close_pane(a.pane()) } else { a.fail_with("the focused pane is not on the screen") } }
+        .RenamePane => a.ask_pane_name(a.pane())
         .Zoom => {
-            let id = a.pane()
-            if a.zoomed.contains(id) { a.zoomed.retain { z => z != id } } else { a.zoomed.push(id) }
+            let id = a.tab()
+            if a.zoomed.contains(id) { a.zoomed.retain { z => z != id } } else if id != "" { a.zoomed.push(id) }
+            a.side.reveal_tab = true
             a.stale = true
         }
         .CopyMode => a.start_copy()
@@ -61,26 +60,32 @@ fn App.run(mut a: App, act: Act) needs { Gh, std.sys.Random } {
         .LastPane => a.show_pane(a.last_pane.clone())
         .ResizeMode => { a.mode = .Resize }
         .OpenCard => a.open_card()
+        .Settings => a.open_settings()
+        .EditScrollback => a.edit_scrollback()
+        .ClearPane => a.clear_pane()
+        .MoveTabPrevious => a.move_tab(-1)
+        .MoveTabNext => a.move_tab(1)
+        .Command(n) => a.run_command(n)
         .Sidebar => {
             a.side.collapsed = .Some(!a.collapsed())
             a.save_side()
             a.stale = true
         }
         .SpaceNumber(n) => {
-            let order = a.space_order()
-            if n < order.len() { a.show_space(order[n]) }
+            let list = a.space_order()
+            if n < list.len() { a.show_space(list[n]) }
         }
         .AgentNumber(n) => {
-            let order = a.agent_order()
-            if n < order.len() { a.show_pane(a.model.agents[order[n]].pane.clone()) }
+            let list = a.agent_order()
+            if n < list.len() { a.show_pane(a.model.agents[list[n]].pane.clone()) }
         }
-        .ResizeLeft => a.push_seam(false, -2)
-        .ResizeDown => a.push_seam(true, 1)
-        .ResizeUp => a.push_seam(true, -1)
-        .ResizeRight => a.push_seam(false, 2)
+        .ResizeLeft => a.push_seam(.Left)
+        .ResizeDown => a.push_seam(.Down)
+        .ResizeUp => a.push_seam(.Up)
+        .ResizeRight => a.push_seam(.Right)
         .NavUp => a.step_nav(-1)
         .NavDown => a.step_nav(1)
-        .Command { .. } => a.fail_with("jane cannot run the commands of the config yet")
-        .Settings | .Machines | .ReloadConfig | .NewWorktree | .OpenWorktree | .RemoveWorktree | .MoveTabPrevious | .MoveTabNext | .EditScrollback | .ClearPane => a.fail_with("jane cannot do this yet")
+        .ReloadConfig => a.chore(.Reload)
+        .Machines | .NewWorktree | .OpenWorktree | .RemoveWorktree => a.fail_with("jane cannot do this yet")
     }
 }

@@ -1,0 +1,283 @@
+/// Copy mode and the selection, by keys and by mouse. The cases of copy mode are those of the original in Rust.
+namespace jane
+
+/// A pane of 20 by 4 cells with some text, and copy mode in it.
+priv fn copy_sample() -> App needs { Gh, Hooks, std.sys.Fs, std.sys.Random } {
+    let a = world(100, 24)
+    a.panes[0].vt.become(Vt.open(20, 4))
+    a.output(0, b"alpha beta.gamma\r\n  indented line\r\n\r\npara two\r\nx-y z\r\n")
+    for i in 0..10 { a.output(0, std.bytes.of_str("l $i\r\n")) }
+    a.output(0, b"$ ")
+    a.run_copy()
+    a
+}
+
+priv fn App.run_copy(mut a: App) needs { Gh, std.sys.Random } { a.run(.CopyMode) }
+
+priv fn App.types(mut a: App, text: str) needs { Gh, std.sys.Random } { for c in text.chars() { a.key(Press { code: scalar(c), mods: 0, kind: terminal.KEY_PRESS, key: 0 }) } }
+
+priv fn App.ctrl(mut a: App, c: u32) needs { Gh, std.sys.Random } { a.key(Press { code: c, mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS, key: 0 }) }
+
+/// Types one key again and again, and looks where the cursor is after each.
+priv fn App.walks(mut a: App, key: str, places: [(u16, u64)]) -> bool needs { Gh, std.sys.Random } {
+    for p in places {
+        a.types(key)
+        if a.at() != p { return false }
+    }
+    true
+}
+
+priv fn App.at(a: App) -> (u16, u64) needs { Gh } {
+    let p = a.panes[0].vt.pinned(PIN_HEAD)
+    (p.x, p.y)
+}
+
+/// What went to the clipboard since the last time.
+priv fn App.clipped(mut a: App) -> str {
+    let out = std.mem.take(mut a.host_out).into_str_lossy()
+    let from = out.find("\u{1b}]52;c;") ?? return ""
+    let end = out.find_from("\u{7}", from) ?? out.find_from("\u{1b}\\", from + 7) ?? return ""
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(out[from + 7..end]), .Standard) catch { std.Malformed { .. } => return "" }
+    raw.into_str_lossy()
+}
+
+test "copy mode begins at the cursor of the program" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = copy_sample()
+        assert a.at() == (2, 15)
+        a.types("q")
+        assert a.mode == Mode.Terminal && a.picked.address == ""
+        a.panes[0].vt.scroll(-5)
+        a.run_copy()
+        assert a.at() == (0, 10)
+        a.free()
+    }
+}
+
+test "its cursor moves by cells, lines and words" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = copy_sample()
+        a.types("h")
+        assert a.at() == (1, 15)
+        a.types("hhh")
+        assert a.at() == (0, 15)
+        for _i in 0..30 { a.types("l") }
+        assert a.at() == (19, 15)
+        a.types("kkjjj")
+        assert a.at() == (19, 15)
+        a.types("gj$")
+        assert a.at() == (14, 1)
+        a.types("0")
+        assert a.at() == (0, 1)
+        a.types("^")
+        assert a.at() == (2, 1)
+        a.key(Press { code: terminal.KEY_END, mods: 0, kind: terminal.KEY_PRESS, key: 0 })
+        assert a.at() == (14, 1)
+        a.types("g0")
+        assert a.walks("w", [(6, 0), (10, 0), (11, 0), (2, 1)])
+        assert a.walks("b", [(11, 0), (10, 0)])
+        assert a.walks("e", [(15, 0), (9, 1)])
+        a.types("g0W")
+        assert a.at() == (6, 0)
+        a.types("E")
+        assert a.at() == (15, 0)
+        a.types("W")
+        assert a.at() == (2, 1)
+        a.types("B")
+        assert a.at() == (6, 0)
+        a.types("Bbb")
+        assert a.at() == (0, 0)
+        a.types("Gw")
+        assert a.at() == (0, 15)
+        a.free()
+    }
+}
+
+test "it moves by paragraphs and pages" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = copy_sample()
+        a.types("g0l}")
+        assert a.at() == (1, 2)
+        a.types("}")
+        assert a.at() == (1, 2)
+        a.types("j{")
+        assert a.at() == (1, 2)
+        a.types("{")
+        assert a.at() == (1, 2)
+        a.types("G")
+        assert a.at().1 == 15 && !a.panes[0].vt.scrolled_back()
+        a.key(Press { code: terminal.KEY_PAGE_UP, mods: 0, kind: terminal.KEY_PRESS, key: 0 })
+        assert a.at().1 == 13
+        a.ctrl('u')
+        assert a.at().1 == 11
+        a.ctrl('d')
+        a.ctrl('f')
+        a.ctrl('f')
+        assert a.at().1 == 15
+        // The prefix of the config wins over the page.
+        a.ctrl('b')
+        assert a.mode == Mode.Prefix && a.at().1 == 15
+        a.types("\u{1b}")
+        assert a.mode == Mode.Copy
+        a.config.keys.prefix = Chord { code: 'a', mods: terminal.MOD_CTRL }
+        a.ctrl('b')
+        assert a.at().1 == 13
+        a.key(Press { code: 'k', mods: terminal.MOD_ALT, kind: terminal.KEY_PRESS, key: 0 })
+        assert a.at().1 == 13
+        a.free()
+    }
+}
+
+test "it copies cells, rows or the match, and goes back to where it was" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = copy_sample()
+        a.types("g0wve")
+        assert a.panes[0].vt.bar().offset == 0
+        a.types("y")
+        assert a.clipped() == "beta" && a.mode == Mode.Terminal && !a.panes[0].vt.scrolled_back()
+        a.run_copy()
+        a.types("g0wVjy")
+        assert a.clipped() == "alpha beta.gamma\n  indented line"
+        a.run_copy()
+        a.types("g0w")
+        // A terminal that tells the keys apart says shift and the small letter.
+        a.key(Press { code: 'v', mods: terminal.MOD_SHIFT, kind: terminal.KEY_PRESS, key: 0 })
+        assert a.picked.kind == Chosen.Rows
+        a.types("\u{1b}")
+        assert a.picked.copying && a.picked.kind == Chosen.Nothing
+        a.types("\u{1b}")
+        assert !a.picked.copying && a.clipped() == ""
+        a.panes[0].vt.scroll(-3)
+        let was = a.panes[0].vt.bar().offset
+        a.run_copy()
+        a.types("g")
+        assert a.panes[0].vt.bar().offset == 0
+        a.types("q")
+        assert a.panes[0].vt.bar().offset == was
+        a.run_copy()
+        a.types("?gamma\u{d}y")
+        assert a.clipped() == "gamma"
+        a.free()
+    }
+}
+
+test "a search goes from match to match" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = copy_sample()
+        a.types("?l \u{d}")
+        assert a.found.count() == " 10/10" && a.at() == (0, 14)
+        a.types("n")
+        assert a.at() == (0, 13)
+        a.types("N")
+        assert a.at() == (0, 14) && a.found.count() == " 10/10"
+        // Esc leaves the line, and the search before stays.
+        a.types("/x\u{1b}")
+        assert a.found.count() == " 10/10" && !a.found.typing
+        a.types("/Gamma\u{d}")
+        assert a.found.count() == " 0/0" && a.at() == (0, 14)
+        a.paste(b"gone")
+        a.types("/")
+        a.paste(b"gam\nma")
+        assert a.found.field.text == "gam ma"
+        a.types("\u{1b}/gamma\u{d}")
+        assert a.found.count() == " 1/1" && a.at() == (11, 0)
+        let bar = a.panes[0].vt.bar()
+        assert bar.offset == 0
+        a.types("\u{1b}")
+        assert a.picked.copying && a.found.count() == ""
+        a.free()
+    }
+}
+
+test "what is marked stays on its text while old lines go" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = copy_sample()
+        a.types("gjjjvj$")
+        let before = a.at()
+        a.output(0, b"\x1b[3J")
+        for i in 0..3 { a.output(0, std.bytes.of_str("more $i\r\n")) }
+        // Its lines are gone, and nothing is left of them to copy.
+        a.types("y")
+        assert before == (4, 4) && !a.clipped().contains("x-y")
+        a.run_copy()
+        a.types("kv$")
+        for i in 0..40 { a.output(0, std.bytes.of_str("later $i\r\n")) }
+        a.types("y")
+        assert a.clipped() == "more 2"
+        a.free()
+    }
+}
+
+priv fn App.pokes(mut a: App, kind: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {
+    let c = a.tiles.tiles[0].content
+    a.mouse(kind, 0, 0, c.x + x, c.y + y)
+}
+
+priv fn App.drags(mut a: App, x: u16, y: u16, to_x: u16, to_y: u16) needs { Gh, std.sys.Random } {
+    a.pokes(terminal.MOUSE_PRESS, x, y)
+    a.pokes(terminal.MOUSE_DRAG, to_x, to_y)
+    a.pokes(terminal.MOUSE_RELEASE, to_x, to_y)
+}
+
+test "the mouse selects by cells and by words" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(100, 24)
+        a.output(0, b"one two three four\r\n/usr/lib (and) more")
+        a.drags(8, 0, 4, 0)
+        assert a.clipped() == "two t" && a.picked.address == ""
+        // A click alone marks nothing.
+        a.drags(4, 0, 4, 0)
+        assert a.clipped() == "" && a.picked.address == ""
+        // The second click takes the word, and a drag goes on by words in both directions.
+        a.pokes(terminal.MOUSE_PRESS, 5, 0)
+        a.pokes(terminal.MOUSE_RELEASE, 5, 0)
+        assert a.clipped() == "two" && a.picked.kind == Chosen.Cells
+        a.drags(5, 0, 5, 0)
+        a.pokes(terminal.MOUSE_PRESS, 5, 0)
+        a.pokes(terminal.MOUSE_DRAG, 15, 0)
+        a.pokes(terminal.MOUSE_DRAG, 1, 0)
+        a.pokes(terminal.MOUSE_RELEASE, 1, 0)
+        assert a.clipped() == "one two"
+        a.drags(2, 1, 2, 1)
+        a.drags(2, 1, 2, 1)
+        assert a.clipped() == "/usr/lib"
+        a.types("x")
+        assert a.picked.address == ""
+        a.free()
+    }
+}
+
+test "a selection that is not copied at once waits for ctrl+c" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(100, 24)
+        a.config.ui.copy_on_select = false
+        a.output(0, b"one two three")
+        a.drags(4, 0, 6, 0)
+        assert a.clipped() == "" && a.picked.kind == Chosen.Cells
+        a.ctrl('c')
+        assert a.clipped() == "two" && a.picked.address == ""
+        a.drags(4, 0, 6, 0)
+        a.types("c")
+        assert a.clipped() == "" && a.picked.address == ""
+        a.free()
+    }
+}
+
+test "in copy mode the mouse moves its cursor and marks" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(100, 24)
+        a.output(0, b"one two three")
+        a.run_copy()
+        a.pokes(terminal.MOUSE_PRESS, 4, 0)
+        a.pokes(terminal.MOUSE_RELEASE, 4, 0)
+        assert a.at() == (4, 0) && a.mode == Mode.Copy && a.clipped() == ""
+        a.types("vey")
+        assert a.clipped() == "two"
+        // Another pane ends it.
+        a.run_copy()
+        let c = a.tiles.tiles[1].content
+        a.mouse(terminal.MOUSE_PRESS, 0, 0, c.x + 1, c.y + 1)
+        assert a.mode == Mode.Terminal && !a.picked.copying
+        a.free()
+    }
+}

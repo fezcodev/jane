@@ -129,7 +129,7 @@ def test_a_linked_machine_goes_away_and_comes_back(t):
     t.send("lost")
     t.see("keys do not reach it")
     t.wait(1)
-    t.act("c")
+    t.send("\x02c")
     t.see("box is not connected")
     # Nothing else waits for it.
     t.act("w")
@@ -146,6 +146,23 @@ def test_a_linked_machine_goes_away_and_comes_back(t):
     t.see("back\n.*back")
 
 
+def test_the_finder_heads_workspaces_by_machine(t):
+    t.link("box")
+    far_space(t)
+    t.ready()
+    t.see("far-work")
+    t.act("g")
+    t.see(r"│ Local  ")
+    t.see(r"│ box .*●")
+    t.see(r"│   far-work")
+    t.see("2 terminals")
+    # The name of a machine finds what is on it.
+    t.send("/box")
+    t.see(r"1 terminal\b")
+    t.gone(r"│ Local  ")
+    t.send("\x1b[A\x1b[A\r")
+    t.gone("Go to")
+    t.see("I am box in /usr")
 def test_nothing_waits_for_a_machine_that_hangs(t):
     t.link("box")
     c, _ = far_space(t)
@@ -206,3 +223,151 @@ def test_a_slow_machine(t):
     same((len(value["spaces"]), panes), (1, 5))
     t.wait(3)
     same(c.layout()[1], version)
+
+
+def test_a_hidden_tab_first_shown_while_its_machine_is_away_loads_later(t):
+    far = t.link("box")
+    c, _ = far_space(t)
+    term = c.call("terminal.run", argv=["/bin/sh", "-c", "seq -f 'line %g' 1 300; exec cat"], keep=True, size={"cols": 80, "rows": 24})["address"]
+
+    def put(d):
+        d["spaces"][0]["tabs"].append({"id": "tb2", "name": "", "root": {"id": "tb2", "type": "row", "children": [{"id": "p2", "type": "block", "content": {"terminal": term}}]}})
+
+    c.change(put)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    os.rename(far + "/bin", far + "/gone")
+    t.kill_line(far)
+    t.wait(4)
+    t.act("n")
+    t.see("line 300")
+    os.rename(far + "/gone", far + "/bin")
+    t.until("hc links again", lambda: t.client().call("machine.list")["machines"][0]["state"] == "connected", 40)
+    t.wait(4)
+    x, y = t.find("line 300")
+    for _ in range(120):
+        t.app.mouse(64, x, y - 2)
+    t.see(r"line 1\b")
+
+
+def test_the_last_workspace_here_makes_a_new_one_beside_a_linked_machine(t):
+    t.link("box")
+    far_space(t)
+    t.ready()
+    t.see("far-work")
+    before = t.client().layout()[0]["spaces"][0]["id"]
+    t.act("D")
+    t.see(r"Close workspace\?")
+    t.send("\r")
+    t.until("another one", lambda: [s["id"] for s in t.client().layout()[0]["spaces"]] not in ([], [before]))
+    t.until("its shell", lambda: len([x for x in t.terminals() if x["state"] == "live" and "/" not in x["address"]]) == 1)
+
+
+def test_a_workspace_without_tabs_gets_one(t):
+    t.link("box")
+    c, _ = far_space(t)
+    c.change(lambda d: d["spaces"].append({"id": "bare", "name": "bare-one", "folder": "", "tabs": []}))
+    t.ready()
+    t.click(*t.find("bare-one"))
+    t.wait(1)
+    t.see("far-work")
+    t.config('[keys]\nmove_tab_next = "prefix+y"\n')
+    t.act("R")
+    t.see("reloaded config")
+    for key in "yn\tpzlL":
+        t.act(key)
+    t.app.send("\x02rhjkl\x1b")
+    t.wait(0.2)
+    t.act("c")
+    t.until("a tab in it", lambda: len([s for s in c.layout()[0]["spaces"] if s["id"] == "bare"][0]["tabs"]) == 1)
+
+
+def test_jane_opens_on_the_linked_workspace_that_was_left(t):
+    t.link("box")
+    far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    t.act("v")
+    t.see("┐┌")
+    t.act("h")
+    t.act("z")
+    t.gone("┐┌")
+    t.see("I am box")
+    t.act("q")
+    t.wait(1)
+    t.start()
+    t.see("I am box", 15)
+    t.gone("┐┌")
+    t.act("z")
+    t.see("┐┌")
+
+
+def test_a_popup_of_a_machine_that_went_away_can_be_left(t):
+    t.config('[[keys.command]]\nkey = "prefix+y"\ntype = "popup"\ncommand = "echo POPUP; cat"\ndescription = "my popup"\n')
+    far = t.link("box")
+    far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    t.act("y")
+    t.see("POPUP")
+    os.rename(far + "/bin", far + "/gone")
+    t.kill_line(far)
+    t.wait(4)
+    t.send("x")
+    t.see(r"box is not connected\. ctrl\+b q closes the popup")
+    t.act("q")
+    t.gone("my popup")
+    # jane itself is left as ever.
+    t.click(*t.find("· ~"))
+    t.see("ready>")
+    os.rename(far + "/gone", far + "/bin")
+
+
+def test_a_popup_that_a_hanging_machine_never_starts_can_be_left(t):
+    t.config('[keys]\ndetach = "ctrl+alt+q"\n[[keys.command]]\nkey = "prefix+y"\ntype = "popup"\ncommand = "echo POPUP; cat"\ndescription = "my popup"\n')
+    t.link("box")
+    c, _ = far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    pid = c.call("server.status")["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        t.act("y")
+        t.see("my popup")
+        t.wait(1.2)
+        t.send("x")
+        t.see(r"box does not answer\. ctrl\+b q closes the popup")
+        t.act("q")
+        t.gone("my popup")
+        t.click(*t.find("· ~"))
+        t.see("ready>")
+    finally:
+        os.kill(pid, signal.SIGCONT)
+
+
+def test_a_popup_on_a_machine_that_hangs_can_be_left(t):
+    t.config('[[keys.command]]\nkey = "prefix+y"\ntype = "popup"\ncommand = "echo over there; cat"\n')
+    t.link("box")
+    c, _ = far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    t.act("y")
+    t.see("over there")
+    t.send("typed\r")
+    t.see("typed")
+    pid = c.call("server.status")["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        t.send("x")
+        t.wait(1.3)
+        t.send("x")
+        t.see("box does not answer", 2)
+        t.act("q")
+        t.gone("over there", 2)
+    finally:
+        os.kill(pid, signal.SIGCONT)

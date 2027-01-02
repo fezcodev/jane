@@ -12,6 +12,12 @@ fn MachineStatus.look(s: MachineStatus, look: Theme) -> (str, str, terminal.Colo
     }
 }
 
+/// The same in a word or two. The machine that hc runs on needs none.
+fn MachineRow.signal(m: MachineRow, look: Theme) -> str {
+    let (glyph, word, _) = m.status.look(look)
+    if m.name == "" { "" } else if m.status == MachineStatus.Online { glyph } else if m.auth { "! auth" } else if m.status == MachineStatus.Attention { "! error" } else { "$glyph $word" }
+}
+
 /// Whether there is something to say about the machine's state.
 fn MachineRow.ails(m: MachineRow) -> bool { m.name != "" && m.why != "" }
 
@@ -161,8 +167,8 @@ priv fn App.paint_machine(a: App, mut p: Picture, row: Box4, i: u64) {
     let look = a.config.theme
     let m = a.model.machines[i].clone()
     if a.machine_bg(m) is .Some(c) { p.stand(row, c) }
-    let (glyph, word, color) = m.status.look(look)
-    let signal = if m.name == "" { "" } else if m.status == MachineStatus.Online { glyph } else if m.auth { "! auth" } else if m.status == MachineStatus.Attention { "! error" } else { "$glyph $word" }
+    let (_, _, color) = m.status.look(look)
+    let signal = m.signal(look)
     let left = if signal == "" { row.w } else { less(row.w, std.num.min<u16>(width_of(signal), row.w) + 1) }
     let arrow = if a.side.folded_machines.contains(m.name) { "▸" } else { "▾" }
     let x = p.write(row.x, row.y, left, " $arrow ${m.label}", bold(if m.status == MachineStatus.Disabled { look.overlay0 } else { look.text }))

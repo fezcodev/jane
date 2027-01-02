@@ -11,9 +11,13 @@ def test_two_prefixes_and_numbered_keys(t):
     t.send("\x1b[49;7u")  # ctrl+alt+1
     t.see("FIRST")
     t.send("\x01c")
+    t.see("new tab")
+    t.send("\r")
     t.see(r"^.{27,40} 2 ")
     # The prefix twice types it.
     t.see(r"^.{26}.*[$#%]$")
+    t.send("PS1='ready> '; clear\r")
+    t.see(r"^.{26}ready>$")
     t.send("echo ``")
     t.see(r"echo `$")
 
@@ -39,6 +43,33 @@ def test_navigate_mode_stays_for_moves_and_ends_with_an_action(t):
     t.gone("NAVIGATE")
 
 
+def test_closing_in_navigate_mode_is_about_the_marked_workspace(t):
+    t.ready()
+    t.act("W")
+    t.send("\x15alpha\r")
+    t.see(r"^ . alpha")
+    t.act("N")
+    t.see(r"^ . ~")
+    t.act("W")
+    t.send("\x15beta\r")
+    t.see(r"^ . beta")
+    t.act("w")
+    t.send("\x1b[A")
+    t.wait(0.2)
+    t.send("W")
+    t.see("rename workspace")
+    t.send("\x15gamma\r")
+    t.see(r"^ . gamma")
+    t.act("w")
+    t.send("\x1b[A")
+    t.wait(0.2)
+    t.send("D")
+    t.see("gamma — 1 pane")
+    t.send("\r")
+    t.gone("gamma")
+    t.see(r"^ . beta")
+
+
 def test_a_pane_can_be_resized_without_the_mode(t):
     t.config('[keys]\nresize_pane_left = "ctrl+alt+h"\n')
     t.ready()
@@ -51,12 +82,9 @@ def test_a_pane_can_be_resized_without_the_mode(t):
 
 
 def test_an_action_that_is_not_built_says_so_and_types_nothing(t):
-    t.config('[[keys.command]]\nkey = "prefix+y"\ncommand = "true"\n')
     t.ready()
-    t.act("s")
+    t.act("m")
     t.see("jane cannot do this yet")
-    t.act("y")
-    t.see("jane cannot run the commands of the config yet")
     t.see(r"ready>$")
 
 
@@ -68,8 +96,8 @@ def test_a_theme_and_an_own_color_show(t):
     x, y = t.find("keybinds")
     title = t.app.cells()[y][x]
     assert (title[1].fg.r, title[1].fg.g, title[1].fg.b) == (0xEC, 0xEF, 0xF4) and title[2] == (0x2E, 0x34, 0x40)
-    x, y = t.find("new workspace")
-    key = t.app.cells()[y][x - 27][1].fg
+    x, y = t.find("prefix\\+a")
+    key = t.app.cells()[y][x][1].fg
     assert (key.r, key.g, key.b) == (1, 2, 3)
 
 

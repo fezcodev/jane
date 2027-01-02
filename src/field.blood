@@ -1,0 +1,118 @@
+/// One line of text that somebody types, with Herdr's editing keys. Every window with a field uses this one.
+namespace jane
+
+struct Field {
+    text: str = ""
+    /// The byte in front of which the cursor stands.
+    at: u64 = 0
+    /// The text is only a suggestion, which the first typed character replaces.
+    fresh: bool = false
+    /// What was cut last, for ctrl+y.
+    cut: str = ""
+}
+
+@derive(Copy, Eq)
+priv enum Glyph { Space, Word, Other }
+
+fn Field.new(text: str) -> Field { Field { text: text.clone(), at: text.len() } }
+
+fn Field.suggest(text: str) -> Field { Field { fresh: true, ..Field.new(text) } }
+
+fn Field.clear(mut f: Field) {
+    f.text = ""
+    f.at = 0
+    f.fresh = false
+}
+
+/// Puts typed or pasted text in. Line breaks become spaces, and control characters are left out.
+fn Field.insert(mut f: Field, text: str) {
+    let plain = ""
+    for c in text.chars() {
+        let n = scalar(c)
+        if n == 9 || n == 10 || n == 13 { plain.push(" ") } else if n >= 32 && !(n >= 127 && n < 160) { plain.push_scalar(n) }
+    }
+    if plain == "" { return }
+    if f.fresh { f.clear() }
+    f.text = "${f.text[0..f.at]}$plain${f.text[f.at..f.text.len()]}"
+    f.at += plain.len()
+    // What was typed may join the character in front of it.
+    if f.at < f.text.len() && !f.text.is_char_boundary(f.at) { f.at = f.text.len() }
+}
+
+priv fn Field.back(f: Field, at: u64) -> u64 { if at == 0 { 0 } else { std.text.prev_grapheme(f.text, at) } }
+
+priv fn Field.ahead(f: Field, at: u64) -> u64 { if at >= f.text.len() { f.text.len() } else { std.text.next_grapheme(f.text, at) } }
+
+priv fn Field.sort(f: Field, at: u64) -> Glyph {
+    let c = std.text.decode_char(f.text, at).c
+    if std.text.is_whitespace(c) { .Space } else if std.text.is_alphanumeric(c) || scalar(c) == '_' { .Word } else { .Other }
+}
+
+priv fn Field.word_back(f: Field) -> u64 {
+    let at = f.at
+    while at > 0 && f.sort(f.back(at)) == Glyph.Space { at = f.back(at) }
+    if at == 0 { return 0 }
+    let kind = f.sort(f.back(at))
+    while at > 0 && f.sort(f.back(at)) == kind { at = f.back(at) }
+    at
+}
+
+priv fn Field.word_ahead(f: Field) -> u64 {
+    let (at, n) = (f.at, f.text.len())
+    while at < n && f.sort(at) == Glyph.Space { at = f.ahead(at) }
+    if at >= n { return n }
+    let kind = f.sort(at)
+    while at < n && f.sort(at) == kind { at = f.ahead(at) }
+    at
+}
+
+/// Takes out the text between two bytes. `keep` remembers it for ctrl+y.
+priv fn Field.take_out(mut f: Field, from: u64, to: u64, keep: bool) {
+    if from >= to { return }
+    if keep { f.cut = f.text[from..to].clone() }
+    f.text = "${f.text[0..from]}${f.text[to..f.text.len()]}"
+    f.at = from
+}
+
+/// Does what a key does in a field. False when the key is none of its own.
+fn Field.key(mut f: Field, p: Press) -> bool {
+    let (ctrl, alt, super) = ((p.mods & terminal.MOD_CTRL) != 0, (p.mods & terminal.MOD_ALT) != 0, (p.mods & terminal.MOD_SUPER) != 0)
+    let was = f.fresh
+    f.fresh = false
+    let c = p.code
+    if c == terminal.KEY_LEFT || (ctrl && c == 'b') { f.at = f.back(f.at) }
+    else if c == terminal.KEY_RIGHT || (ctrl && c == 'f') { f.at = f.ahead(f.at) }
+    else if c == terminal.KEY_HOME || (ctrl && c == 'a') { f.at = 0 }
+    else if c == terminal.KEY_END || (ctrl && c == 'e') { f.at = f.text.len() }
+    else if (c == terminal.KEY_BACKSPACE && super) || (ctrl && c == 'c') { f.clear() }
+    else if (c == terminal.KEY_BACKSPACE && (ctrl || alt)) || (ctrl && c == 'w') { f.take_out(f.word_back(), f.at, true) }
+    else if c == terminal.KEY_BACKSPACE || (ctrl && c == 'h') { if was { f.clear() } else { f.take_out(f.back(f.at), f.at, false) } }
+    else if c == terminal.KEY_DELETE || (ctrl && c == 'd') { f.take_out(f.at, f.ahead(f.at), false) }
+    else if ctrl && c == 'u' { f.take_out(0, f.at, true) }
+    else if ctrl && c == 'k' { f.take_out(f.at, f.text.len(), true) }
+    else if ctrl && c == 'y' { f.insert(f.cut.clone()) }
+    else if alt && c == 'b' { f.at = f.word_back() }
+    else if alt && c == 'f' { f.at = f.word_ahead() }
+    else if alt && c == 'd' { f.take_out(f.at, f.word_ahead(), true) }
+    else if types_text(c) && !ctrl && !alt && !super {
+        let typed = ""
+        typed.push_scalar(c)
+        f.fresh = was
+        f.insert(typed)
+    } else {
+        f.fresh = was
+        return false
+    }
+    true
+}
+
+/// Draws the text in one row and returns the place of the cursor, which always shows.
+fn Field.draw(f: Field, mut g: terminal.Grid, row: Box4, style: terminal.Style) -> HostCursor {
+    if row.w == 0 || row.h == 0 { return HostCursor {} }
+    fill(mut g, row, style.bg)
+    let from: u64 = 0
+    while std.text.str_width_range(f.text, from, f.at) > (row.w - 1).to_u64() { from = std.num.min<u64>(f.ahead(from), f.at) }
+    let _ = terminal.put_str_range(mut g, row.x.to_u64(), row.y.to_u64(), row.w.to_u64(), f.text, from, f.text.len(), style)
+    let x = row.x + std.text.str_width_range(f.text, from, f.at).to_u16()
+    HostCursor { x: std.num.min<u16>(x, row.right() - 1), y: row.y, shown: true, shape: .BarBlink }
+}

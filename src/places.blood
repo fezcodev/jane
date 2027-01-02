@@ -1,0 +1,216 @@
+/// Every workspace, pane and child agent as one list that can be searched: for the finder and for the wall.
+namespace jane
+
+struct Spot {
+    to: Click
+    /// The terminal, if it has one.
+    term: str = ""
+    depth: u16 = 0
+    label: str
+    /// Beside the label: the branch of a workspace, the folder of a pane, the title of a child.
+    meta: str = ""
+    /// The whole way there.
+    detail: str = ""
+    agent: str = ""
+    mood: Mood = .None
+    /// The focused pane.
+    here: bool = false
+    /// Its machine is away.
+    stale: bool = false
+    /// The color of `meta`, if it has one of its own.
+    light: Option<terminal.Color> = .None
+    /// In small letters, everything that a search looks at.
+    hay: str = ""
+}
+
+fn Spot.is_space(p: Spot) -> bool { p.to is .Space { .. } }
+
+/// A machine or a workspace, which only heads others.
+fn Spot.is_head(p: Spot) -> bool { p.depth == 0 }
+
+/// A path with `~` for the home folder.
+fn App.tilde(a: App, path: str) -> str {
+    for home in [a.home.clone(), a.real_home.clone()] {
+        if home.len() > 1 && path.starts_with(home) && (path.len() == home.len() || path.byte(home.len()) == '/') { return "~${path[home.len()..path.len()]}" }
+    }
+    path.clone()
+}
+
+priv struct Block { id: str, term: str, title: str }
+
+priv fn Node.blocks(n: Node, mut out: Vec<Block>) {
+    if n.is_pane() { out.push(Block { id: n.id.clone(), term: n.term.clone(), title: n.title.clone() }) }
+    for k in n.kids { k.blocks(mut out) }
+}
+
+fn App.spots(a: App) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    let kids: Map<str, u64> = Map.new()
+    for i in 0..a.model.agents.len() { if a.model.agents[i].kid_count > 0 { kids.insert(a.model.agents[i].term.clone(), i) } }
+    // With several machines, each heads its workspaces.
+    if a.model.machines.len() > 1 {
+        for m in a.model.machines {
+            let (_, _, color) = m.status.look(a.config.theme)
+            let stale = m.name != "" && m.status != MachineStatus.Online
+            out.push(Spot { to: .Machine { name: m.name.clone() }, label: m.label.clone(), meta: m.signal(a.config.theme), light: .Some(color), detail: m.why.clone(), stale, hay: std.text.lower(m.label) })
+            a.add_spots(mut out, .Some(m.name.clone()), kids)
+        }
+    } else { a.add_spots(mut out, .None, kids) }
+    out
+}
+
+/// The workspaces of one machine, or of all, with what is in them.
+priv fn App.add_spots(a: App, mut out: Vec<Spot>, machine: Option<str>, kids: Map<str, u64>) {
+    let focused = a.pane()
+    for i in 0..a.doc.spaces.len() {
+        let s = a.doc.spaces[i]
+        if machine is .Some(name) && name != s.machine { continue }
+        let known = i < a.model.spaces.len() && a.model.spaces[i].id == s.id
+        let name = if known { a.model.spaces[i].name.clone() } else { a.space_name(i) }
+        let branch = if known { a.model.spaces[i].branch.clone() } else { "" }
+        let stale = known && a.model.spaces[i].stale
+        let lead = if machine is .Some(_) { "${machine_label(s.machine)} / $name" } else { name.clone() }
+        let around = std.text.lower(if machine is .Some(_) { "${machine_label(s.machine)} $name $branch" } else { "$name $branch" })
+        out.push(Spot { to: .Space { id: s.id.clone() }, label: name.clone(), meta: branch, detail: a.tilde(s.folder), stale, hay: around.clone() })
+        for j in 0..s.tabs.len() {
+            let blocks: Vec<Block> = []
+            s.tabs[j].root.blocks(mut blocks)
+            let tab = a.tab_name(i, j)
+            let custom = s.tabs[j].name != ""
+            for n in 0..blocks.len() {
+                let b = blocks[n]
+                let p = Spot { to: .Pane { id: b.id.clone() }, term: b.term.clone(), depth: 1, label: "", detail: "$lead / $tab${if b.term == "" { "" } else { " / ${base_name(b.term)}" }}", here: b.id == focused, stale }
+                let (title, program) = ("", "terminal")
+                if a.model.at.get_cloned(b.term) is .Some(k) && k < a.terms.len() {
+                    let t = a.terms[k]
+                    p.mood = t.mood()
+                    p.agent = t.agent()
+                    p.meta = a.tilde(t.folder())
+                    title = if t.doing != "" { t.doing.clone() } else { still(t.title) }
+                    if p.agent != "" { program = p.agent.clone() } else if t.live_name != "" { program = t.live_name.clone() }
+                }
+                let own = if b.title != "" { b.title.clone() } else { title.clone() }
+                p.label = if blocks.len() == 1 {
+                    if b.title != "" { b.title.clone() } else if custom { tab.clone() } else if title != "" { title.clone() } else if s.tabs.len() > 1 { "$program · $tab" } else { name.clone() }
+                } else {
+                    let pane = if own == "" { program.clone() } else { own.clone() }
+                    if custom && tab != pane { "$tab · $pane · ${n + 1}" } else { "$pane · ${n + 1}" }
+                }
+                p.hay = "$around ${std.text.lower("$tab ${p.label} $title $program ${p.meta} ${base_name(b.term)}")}"
+                let hay = p.hay.clone()
+                let way = p.detail.clone()
+                out.push(move p)
+                if kids.get_cloned(b.term) is .Some(at) {
+                    let g = a.model.agents[at]
+                    for c in g.first_kid..std.num.min<u64>(g.first_kid + g.kid_count, a.model.kids.len()) {
+                        let x = a.model.kids[c]
+                        out.push(Spot {
+                            to: .Agent { pane: b.id.clone(), child: x.address.clone() }, term: x.address.clone(), depth: 2, label: x.name.clone(), meta: x.title.clone()
+                            detail: "$way / ${base_name(x.address)}", mood: x.mood, stale, hay: "$hay ${std.text.lower("${x.name} ${x.title} ${base_name(x.address)}")}"
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The list on the screen: what is looked for, what was found, and the chosen row.
+@derive(std.Default)
+struct Finder {
+    field: Field = Field {}
+    searching: bool = false
+    /// Only agents in this state. `None` is all.
+    mood: Mood = .None
+    /// Only terminals with a pane, and no rows for workspaces.
+    flat: bool = false
+    /// The chosen row. Without one it is the first pane.
+    picked: Option<Click> = .None
+    scroll: Scroll = Scroll {}
+    /// What there was at the last frame, and which of it shows.
+    all: Vec<Spot> = []
+    shown: Vec<u64> = []
+}
+
+/// The places that fit, by number. In a list that is not flat each comes with the machine, the workspace and the pane that it is in.
+fn Finder.sift(mut f: Finder) {
+    let words: Vec<str> = []
+    for x in std.text.lower(f.field.text).split(" ") { if x != "" { words.push(x.clone()) } }
+    f.shown.clear()
+    let (host, space, pane): (Option<u64>, Option<u64>, Option<u64>) = (.None, .None, .None)
+    for i in 0..f.all.len() {
+        let depth = f.all[i].depth
+        if f.flat && depth != 1 { continue }
+        let fits = (f.mood == Mood.None || f.all[i].mood == f.mood) && words.all({ x => f.all[i].hay.contains(x) })
+        if !f.flat {
+            if f.all[i].is_space() { space = .Some(i) } else if depth == 0 {
+                host = .Some(i)
+                space = .None
+            }
+            if depth == 1 { pane = .Some(i) }
+        }
+        if !fits { continue }
+        // What is above it comes first, once.
+        if host is .Some(h) && h != i { f.shown.push(h) }
+        host = .None
+        if space is .Some(s) && s != i { f.shown.push(s) }
+        space = .None
+        if depth == 2 && pane is .Some(p) { f.shown.push(p) }
+        if depth > 0 { pane = .None }
+        f.shown.push(i)
+    }
+}
+
+/// Looks for something else from now on.
+fn Finder.change(mut f: Finder) {
+    f.picked = .None
+    f.scroll.first = 0
+    f.sift()
+}
+
+fn Finder.filter(mut f: Finder, m: Mood) {
+    f.field.clear()
+    f.mood = m
+    f.change()
+}
+
+/// Lets somebody type what to look for.
+fn Finder.seek(mut f: Finder) {
+    f.searching = true
+    if f.mood != Mood.None { f.filter(.None) }
+}
+
+fn Finder.paste(mut f: Finder, text: str) {
+    if !f.searching { return }
+    f.field.insert(text)
+    f.change()
+}
+
+/// A key while something is typed.
+fn Finder.type_key(mut f: Finder, p: Press) {
+    let before = f.field.text.clone()
+    let _ = f.field.key(p)
+    if f.field.text != before { f.change() }
+}
+
+/// Which of the shown rows is chosen.
+fn Finder.at(f: Finder) -> u64 {
+    if f.picked is .Some(p) && f.shown.find_index({ i => f.all[i].to == p }) is .Some(at) { return at }
+    f.shown.find_index({ i => !f.all[i].is_head() }) ?? 0
+}
+
+/// The chosen place, if there is any.
+fn Finder.spot(f: Finder) -> Option<Spot> { if f.shown.len() == 0 { .None } else { .Some(f.all[f.shown[f.at()]].clone()) } }
+
+/// Chooses a row, or the last one when there are fewer.
+fn Finder.go(mut f: Finder, to: u64) { if f.shown.len() > 0 { f.picked = .Some(f.all[f.shown[std.num.min<u64>(to, f.shown.len() - 1)]].to.clone()) } }
+
+fn Finder.step(mut f: Finder, by: i64) {
+    let to = f.at().to_i64() + by
+    f.go(if to < 0 { 0 } else { to.to_u64() })
+}
+
+/// The state that a letter asks for, in the finder and on the wall.
+fn mood_key(c: u32) -> Option<Mood> {
+    match c { 'b' => .Some(.Blocked), 'w' => .Some(.Working), 'i' => .Some(.Idle), 'd' => .Some(.Done), 'a' => .Some(.None), _ => .None }
+}

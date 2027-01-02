@@ -53,7 +53,14 @@ fn App.sidebar_width(a: App) -> u16 {
 }
 
 /// Keeps `App.side` over a restart. Called after each change of what is above its first empty line.
-fn App.save_side(mut _a: App) {}
+fn App.save_side(mut a: App) {
+    a.prefs.sidebar_collapsed = a.side.collapsed
+    a.prefs.sidebar_width = if a.side.width > 0 { .Some(a.side.width) } else { .None }
+    a.prefs.sidebar_section_split = .Some(a.side.split)
+    a.prefs.agent_panel_sort = if a.side.sort is .Some(s) { .Some(if s == Sort.Priority { "priority" } else { "spaces" }) } else { .None }
+    a.prefs.collapsed_groups = a.side.folded.clone()
+    a.save_prefs()
+}
 
 /// Whether the switcher of the narrow layout fills the screen.
 fn App.switching(a: App) -> bool { a.regions.narrow && a.mode == Mode.Navigate && !a.covered() }
@@ -75,9 +82,3 @@ fn App.fold_machine(mut a: App, name: str) {
     if a.side.folded_machines.contains(name) { a.side.folded_machines.retain { n => n != name } } else { a.side.folded_machines.push(name.clone()) }
     a.rows_old()
 }
-
-/// The rows of the menu of jane itself, which the narrow layout lists too.
-fn App.menu_rows(_a: App) -> Vec<(str, Act)> { [("keybinds", .Help), ("detach", .Detach)] }
-
-/// Opens that menu.
-fn App.open_menu(mut a: App) needs { Gh, std.sys.Random } { if a.update_ready() { a.open_notice() } else { a.run(.Help) } }

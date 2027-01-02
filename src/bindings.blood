@@ -19,6 +19,9 @@ fn all_known() -> Vec<Known> {
     let (g, w, t, p) = ("general", "workspaces", "tabs", "panes")
     [
         known("help", .Help, "prefix+?", g, "this help")
+        known("detach", .Detach, "prefix+q", g, "leave (the terminals keep running)")
+        known("wall", .Wall, "prefix+a", g, "all terminals at once, live")
+        known("goto", .Goto, "prefix+g", g, "go to a pane")
         known("settings", .Settings, "prefix+s", g, "settings")
         known("machines", .Machines, "prefix+m", g, "machines")
         known("new_workspace", .NewSpace, "prefix+shift+n", w, "new workspace")
@@ -28,8 +31,6 @@ fn all_known() -> Vec<Known> {
         known("rename_workspace", .RenameSpace, "prefix+shift+w", w, "rename workspace")
         known("close_workspace", .CloseSpace, "prefix+shift+d", w, "close workspace")
         known("workspace_picker", .Navigate, "prefix+w", w, "pick a workspace")
-        known("goto", .Goto, "prefix+g", g, "go to a pane")
-        known("detach", .Detach, "prefix+q", g, "leave (the terminals keep running)")
         known("reload_config", .ReloadConfig, "prefix+shift+r", g, "read the config again")
         known("open_notification_target", .OpenCard, "prefix+o", g, "go to the pane of the last notification")
         known("previous_workspace", .PreviousSpace, "", w, "previous workspace")
@@ -71,7 +72,6 @@ fn all_known() -> Vec<Known> {
         known("resize_pane_up", .ResizeUp, "", p, "make the pane lower")
         known("resize_pane_right", .ResizeRight, "", p, "make the pane wider")
         known("toggle_sidebar", .Sidebar, "prefix+b", g, "narrow or wide sidebar")
-        known("wall", .Wall, "prefix+a", g, "all terminals at once, live")
     ]
 }
 
@@ -97,11 +97,12 @@ priv fn named_keys() -> Vec<(str, u32)> {
 }
 
 /// The same key always gets the same code and modifiers, however the terminal or the config said it: a shifted
-/// letter is the small letter with shift, and another shifted character is that character alone.
+/// letter is the small letter with shift, and another shifted character is that character alone. What shift makes of a
+/// letter like é depends on the keyboard, so that stays as it was said.
 priv fn settle(code: u32, mods: u8) -> (u32, u8) {
     let m = mods & (terminal.MOD_SHIFT | terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER | terminal.MOD_HYPER | terminal.MOD_META)
     if code >= 'A' && code <= 'Z' { return (code + 32, m | terminal.MOD_SHIFT) }
-    if (m & terminal.MOD_SHIFT) == 0 || !types_text(code) || code == ' ' || (code >= 'a' && code <= 'z') { return (code, m) }
+    if (m & terminal.MOD_SHIFT) == 0 || !types_text(code) || code == ' ' || code > 127 || (code >= 'a' && code <= 'z') { return (code, m) }
     for c in 33..127 { if c.to_u32() != code && unshifted(c.to_u32()) == code { return (c.to_u32(), m & ~terminal.MOD_SHIFT) } }
     (code, m & ~terminal.MOD_SHIFT)
 }

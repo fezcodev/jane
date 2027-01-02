@@ -70,7 +70,7 @@ fn App.step_nav(mut a: App, by: i64) {
 }
 
 fn App.leave_navigate(mut a: App) {
-    a.mode = .Terminal
+    a.mode = a.rest()
     a.nav = .None
     a.dirty = true
 }
@@ -135,12 +135,18 @@ fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
             let there = match act {
                 .SpaceNumber(n) => n < a.space_order().len()
                 .TabNumber(n) => a.space != "" && n < a.doc.spaces[a.space_at].tabs.len()
-                .AgentNumber(n) => n < a.model.agents.len()
+                .AgentNumber(n) => n < a.agent_order().len()
                 _ => true
             }
             if !there { return }
+            let marked = a.nav.clone()
             a.leave_navigate()
-            a.run(act)
+            // These two are about the workspace that the keys point at, which need not be the one on the screen.
+            match act {
+                .RenameSpace => { if marked is .Some(.Space { id }) { a.ask_space_name(id) } }
+                .CloseSpace => { if marked is .Some(.Space { id }) { a.ask_close_space(id) } }
+                _ => a.run(act)
+            }
         }
     }
     a.dirty = true

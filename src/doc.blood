@@ -47,10 +47,12 @@ enum Edit {
     RenameTab { tab: str, name: str }
     RenameSpace { space: str, name: str }
     RenamePane { pane: str, name: str }
-    Weigh { node: str, index: u64, first: f64, second: f64 }
+    /// Shares the room of two neighbors in `node`, which both must still be there side by side.
+    Weigh { node: str, one: str, other: str, first: f64, second: f64 }
     /// `ahead` says that `a` comes before `b` until they are swapped.
     Swap { tab: str, a: str, b: str, ahead: bool }
-    MoveTab { tab: str, to: u64 }
+    /// Puts it right before or after another tab of its workspace.
+    MoveTab { tab: str, other: str, after: bool }
     /// Puts them before another space, in this order. Without one they go to the end.
     MoveSpaces { spaces: Vec<str>, before: str }
     Adopt { space: str, tab: str, term: str, folder: str, pane: str, wrap: str, after: str }
@@ -270,6 +272,13 @@ fn Node.first_pane(n: Node) -> str {
     ""
 }
 
+/// The panes that can be seen, in their order.
+fn Node.in_view(n: Node, mut out: Vec<str>) {
+    if n.hidden { return }
+    if n.is_pane() { out.push(n.id.clone()) }
+    if n.shape == Shape.Stack { if n.shown_child() is .Some(i) { n.kids[i].in_view(mut out) } } else { for k in n.kids { k.in_view(mut out) } }
+}
+
 fn Node.last_pane(n: Node) -> str {
     if n.is_pane() { return n.id.clone() }
     for i in 0..n.kids.len() {
@@ -333,10 +342,10 @@ fn Node.split(mut n: Node, target: str, column: bool, fresh: Node, wrap: str) ->
     false
 }
 
-/// Takes out the pane that shows `term`, or without one the node `id`.
+/// Takes out the pane that shows `term`, or without one the pane `id`. A split can have the same id.
 fn Node.remove(mut n: Node, id: str, term: str) -> bool {
     for i in 0..n.kids.len() {
-        if if term != "" { n.kids[i].term == term } else { n.kids[i].id == id } {
+        if if term != "" { n.kids[i].term == term } else { n.kids[i].is_pane() && n.kids[i].id == id } {
             let gone = n.kids.remove(i) catch { NotFound => return false }
             if n.is_line() && n.kids.len() > 0 {
                 let heir = if i > 0 { i - 1 } else { 0 }
@@ -400,13 +409,25 @@ fn Node.ahead(n: Node, a: str, b: str) -> bool {
     false
 }
 
-fn Node.weigh(mut n: Node, id: str, index: u64, first: f64, second: f64) {
-    if n.id == id && index + 1 < n.kids.len() {
-        n.kids[index].resize(first)
-        n.kids[index + 1].resize(second)
+/// The next one after a child. A hidden one between them has no room to share.
+priv fn Node.after(n: Node, index: u64) -> Option<u64> { if n.kids[index + 1..n.kids.len()].find_index({ k => !k.hidden }) is .Some(k) { .Some(index + 1 + k) } else { .None } }
+
+/// The ids of a child and of the next one that shows.
+fn Node.neighbors(n: Node, index: u64) -> Option<(str, str)> {
+    if index >= n.kids.len() { return .None }
+    if n.after(index) is .Some(k) { .Some((n.kids[index].id.clone(), n.kids[k].id.clone())) } else { .None }
+}
+
+fn Node.weigh(mut n: Node, id: str, one: str, other: str, first: f64, second: f64) {
+    if n.id == id {
+        let .Some(i) = n.kids.find_index({ k => k.id == one }) else { return }
+        let .Some(k) = n.after(i) else { return }
+        if n.kids[k].id != other { return }
+        n.kids[i].resize(first)
+        n.kids[k].resize(second)
         return
     }
-    for k in mut n.kids { k.weigh(id, index, first, second) }
+    for k in mut n.kids { k.weigh(id, one, other, first, second) }
 }
 
 fn Node.retitle(mut n: Node, id: str, title: str) {
@@ -500,22 +521,26 @@ fn Doc.close_tab(mut d: Doc, i: u64, j: u64) {
     }
 }
 
-/// Takes a pane out: the one that shows `term`, or without one the pane `id`.
-priv fn Doc.close_pane(mut d: Doc, id: str, term: str) {
+/// Takes a pane out: the one that shows `term`, or without one the pane `id`. False when there is none.
+priv fn Doc.close_pane(mut d: Doc, id: str, term: str) -> bool {
     for i in 0..d.spaces.len() {
         for j in 0..d.spaces[i].tabs.len() {
             let root = d.spaces[i].tabs[j].root
             // Another program can save a tab that is only the pane itself.
             if root.is_pane() {
-                if if term != "" { root.term == term } else { root.id == id } { d.close_tab(i, j); return }
+                if if term != "" { root.term == term } else { root.id == id } { d.close_tab(i, j); return true }
                 continue
             }
             if !d.spaces[i].tabs[j].root.remove(id, term) { continue }
             d.spaces[i].tabs[j].root.collapse()
-            if d.spaces[i].tabs[j].root.first_pane() == "" { d.close_tab(i, j) }
-            return
+            // A pane without an id counts too.
+            let left: Vec<(str, str)> = []
+            d.spaces[i].tabs[j].root.panes(mut left)
+            if left.len() == 0 { d.close_tab(i, j) }
+            return true
         }
     }
+    false
 }
 
 fn new_tab(id: str, pane: str, term: str) -> Tab {
@@ -555,17 +580,17 @@ fn Doc.apply(mut d: Doc, machine: str, e: Edit) {
         .Split { target, column, pane, term, wrap } => {
             if d.pane_of(term) == "" { d.split(target, column, pane, term, wrap) }
         }
-        .ClosePane { pane } => { if pane != "" { d.close_pane(pane, "") } }
+        .ClosePane { pane } => { if pane != "" { let _ = d.close_pane(pane, "") } }
         .CloseTab { tab } => { if d.tab_place(tab) is .Some(at) { d.close_tab(at.0, at.1) } }
         .CloseSpace { space } => { if d.space_index(space) is .Some(i) { let _ = d.spaces.try_remove(i) } }
         .Gone { term } => {
-            while term != "" && d.pane_of(term) != "" { d.close_pane("", term) }
+            while term != "" && d.close_pane("", term) {}
         }
         .RenameTab { tab, name } => { if d.tab_place(tab) is .Some(at) { d.spaces[at.0].tabs[at.1].name = name.trim() } }
         .RenameSpace { space, name } => { if d.space_index(space) is .Some(i) { d.spaces[i].name = name.trim() } }
         .RenamePane { pane, name } => { if d.place(pane) is .Some(at) { d.spaces[at.0].tabs[at.1].root.retitle(pane, name.trim()) } }
-        .Weigh { node, index, first, second } => {
-            if d.place(node) is .Some(at) { d.spaces[at.0].tabs[at.1].root.weigh(node, index, first, second) }
+        .Weigh { node, one, other, first, second } => {
+            if d.place(node) is .Some(at) { d.spaces[at.0].tabs[at.1].root.weigh(node, one, other, first, second) }
         }
         .Swap { tab, a, b, ahead } => {
             let .Some(at) = d.tab_place(tab) else { return }
@@ -579,11 +604,13 @@ fn Doc.apply(mut d: Doc, machine: str, e: Edit) {
                 let _ = d.spaces[at.0].tabs[at.1].root.replace("swap", y)
             }
         }
-        .MoveTab { tab, to } => {
-            let .Some(at) = d.tab_place(tab) else { return }
-            let to = std.num.min<u64>(to, d.spaces[at.0].tabs.len() - 1)
-            let moved = d.spaces[at.0].tabs.remove(at.1) catch { NotFound => return }
-            d.spaces[at.0].tabs.insert(to, move moved) ?? ()
+        .MoveTab { tab, other, after } => {
+            let .Some(from) = d.tab_place(tab) else { return }
+            let .Some(to) = d.tab_place(other) else { return }
+            if tab == other || from.0 != to.0 { return }
+            let moved = d.spaces[from.0].tabs.remove(from.1) catch { NotFound => return }
+            let at = if to.1 > from.1 { to.1 - 1 } else { to.1 }
+            d.spaces[from.0].tabs.insert(if after { at + 1 } else { at }, move moved) ?? ()
         }
         .MoveSpaces { spaces, before } => {
             if spaces.contains(before) || (before != "" && d.space_index(before) is .None) { return }

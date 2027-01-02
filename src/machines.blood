@@ -150,6 +150,9 @@ fn App.home_of(a: App, id: str) -> str {
 /// Whether the layout of the machine where hc is was read at least once.
 fn App.is_loaded(a: App) -> bool { a.machines.list[0].slot.ready }
 
+/// Whether the layout of a linked machine was not read yet.
+fn App.is_to_come(a: App, name: str) -> bool { name != "" && !(a.machine_at(name) is .Some(i) && a.machines.list[i].slot.ready) }
+
 fn App.edited(a: App, e: Edit) -> str {
     if e is .Gone { term } {
         let pane = a.doc.pane_of(term)
@@ -319,6 +322,7 @@ fn App.wrote_layout(mut a: App, machine: str, turn: u64, why: str, kind: str, r:
     }
     // Somebody was faster, or hc gave no clear answer and may have taken it. Either way the newest layout tells, and
     // the edits are made again on it.
+    let n = a.machines.list[i].slot.sent
     a.machines.list[i].slot.sent = 0
     a.machines.list[i].slot.stale = true
     if kind == "conflict" { return }
@@ -328,7 +332,7 @@ fn App.wrote_layout(mut a: App, machine: str, turn: u64, why: str, kind: str, r:
     a.fail_with("cannot save the layout: $why")
     if a.machines.list[i].slot.tries < 3 { return }
     a.machines.list[i].slot.tries = 0
-    let n = a.machines.list[i].slot.whole()
+    // Only what was refused goes. What was done since then has its own chance.
     a.machines.list[i].slot.queue.drop_front(n)
     a.machines.list[i].slot.rebase(machine)
     a.gather()

@@ -4,7 +4,7 @@ namespace jane
 priv fn shown(mut v: Vt, w: u16, h: u16) -> terminal.Grid needs { Gh } {
     let g = terminal.new_grid(w.to_u64(), h.to_u64())
     let lanes = Lanes {}
-    let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, w, h), mut lanes, terminal.style_fg_bg(terminal.ansi(0), terminal.ansi(7)), 0)
+    let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, w, h), mut lanes, [], 0)
     g
 }
 
@@ -73,26 +73,6 @@ test "the scrollback keeps far more than Ghostty's default" {
     }
 }
 
-test "a selection is drawn and copied" {
-    provide { std.Unsafe, Gh, Hooks } {
-        let v = Vt.open(10, 3)
-        v.feed(b"one two-three\r\nfour")
-        assert v.selected_text().len() == 0
-        assert v.select(4, 0, 2, 1)
-        assert v.selected_text().into_str_lossy() == "two-three"
-        let g = shown(mut v, 10, 3)
-        assert terminal.cell_style(g, 3, 0).bg == terminal.Color.Default
-        assert terminal.cell_style(g, 4, 0).bg == terminal.ansi(7)
-        assert terminal.cell_style(g, 2, 1).bg == terminal.ansi(7)
-        assert terminal.cell_style(g, 3, 1).bg == terminal.Color.Default
-        assert v.select_word(1, 2)
-        assert v.selected_text().into_str_lossy() == "four"
-        v.unselect()
-        assert v.selected_text().len() == 0
-        v.free()
-    }
-}
-
 test "modes, replies and the bell" {
     provide { std.Unsafe, Gh, Hooks } {
         let v = Vt.open(10, 3)
@@ -139,8 +119,9 @@ test "an empty or a freed terminal does nothing" {
         let v = Vt.none()
         v.feed(b"x")
         v.resize(5, 5, 1, 1)
-        assert !v.select(0, 0, 1, 0)
-        assert v.selected_text().len() == 0
+        v.pin(PIN_MARK, Point { x: 1, y: 1 })
+        assert v.pinned(PIN_MARK) == Point {}
+        assert v.text_between(Point {}, Point { x: 1, y: 0 }) == ""
         assert line(shown(mut v, 4, 2), 0) == ""
         v.free()
         let w = Vt.open(4, 2)

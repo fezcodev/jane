@@ -1,0 +1,214 @@
+namespace jane
+
+priv fn kid(id: str, shape: Shape, move kids: Vec<Node>) -> Node { Node { id: id.clone(), shape, kids } }
+
+test "a border is that of the nearest line with a neighbour on that side" {
+    // a | (b over (c | hidden | d))
+    let hidden = Node { hidden: true, ..pane_node("x", "") }
+    let low = kid("low", .Row, [pane_node("c", ""), hidden, pane_node("d", "")])
+    let root = kid("top", .Row, [pane_node("a", ""), kid("col", .Column, [pane_node("b", ""), low])])
+    assert root.divider("a", .Right) == .Some(("top", 0))
+    assert root.divider("a", .Left) is .None
+    assert root.divider("c", .Left) == .Some(("top", 0))
+    assert root.divider("c", .Right) == .Some(("low", 0))
+    assert root.divider("d", .Left) == .Some(("low", 0))
+    assert root.divider("d", .Right) is .None
+    assert root.divider("d", .Up) == .Some(("col", 0))
+    assert root.divider("b", .Down) == .Some(("col", 0))
+    let all: Vec<str> = []
+    root.in_view(mut all)
+    assert all == ["a", "b", "c", "d"]
+    root.weigh("low", "c", "d", 0.25, 0.75)
+    // Not side by side, or not in this order.
+    root.weigh("low", "d", "c", 0.5, 0.5)
+    root.weigh("low", "c", "x", 0.5, 0.5)
+    assert root.kids[1].kids[1].kids[0].weight == 0.25 && root.kids[1].kids[1].kids[1].weight == 0.0 && root.kids[1].kids[1].kids[2].weight == 0.75
+}
+
+test "keys and the mouse move a border, and a drag only when it ends" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        let wide = a.regions.surface.w
+        assert wide == 100 && a.tiles.seams[0].pos - a.regions.surface.x == 50
+        for want in [(Act.ResizeRight, 55u16), (Act.ResizeLeft, 50), (Act.ResizeUp, 50)] {
+            a.run(want.0)
+            a.relayout()
+            assert a.tiles.seams[0].pos - a.regions.surface.x == want.1
+        }
+        for _i in 0..20 {
+            a.run(.ResizeLeft)
+            a.relayout()
+        }
+        assert a.tiles.seams[0].pos - a.regions.surface.x == 10
+        let (x, before) = (a.tiles.seams[0].pos, a.doc.spaces[0].tabs[0].root.kids[0].weight)
+        a.mouse(terminal.MOUSE_PRESS, 0, 0, x, 5)
+        a.mouse(terminal.MOUSE_DRAG, 0, 0, x + 30, 5)
+        a.relayout()
+        assert a.tiles.seams[0].pos == x + 30 && a.doc.spaces[0].tabs[0].root.kids[0].weight == before
+        // What opens over it gives up the drag.
+        a.run(.Help)
+        a.relayout()
+        assert a.tiles.seams[0].pos == x
+        a.shut()
+        a.mouse(terminal.MOUSE_PRESS, 0, 0, x, 5)
+        a.mouse(terminal.MOUSE_DRAG, 0, 0, x + 20, 5)
+        a.mouse(terminal.MOUSE_RELEASE, 0, 0, x + 20, 5)
+        a.relayout()
+        assert a.tiles.seams[0].pos == x + 20
+        a.free()
+    }
+}
+
+test "a tab that is zoomed shows whichever pane has the focus" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        a.run(.Zoom)
+        a.relayout()
+        assert a.tiles.tiles.len() == 1 && a.tiles.tiles[0].id == "p0"
+        a.run(.CycleNext)
+        a.relayout()
+        assert a.tiles.tiles.len() == 1 && a.tiles.tiles[0].id == "p1"
+        a.run(.SwapLeft)
+        a.run(.ResizeLeft)
+        a.run(.LastPane)
+        a.run(.Zoom)
+        a.relayout()
+        assert a.tiles.tiles.len() == 2 && a.pane() == "p0"
+        a.run(.SwapRight)
+        a.relayout()
+        assert a.tiles.tiles[0].id == "p1" && a.pane() == "p0"
+        a.free()
+    }
+}
+
+test "a border that another program changed while it was dragged stays where it is" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        let x = a.tiles.seams[0].pos
+        a.mouse(terminal.MOUSE_PRESS, 0, 0, x, 5)
+        a.mouse(terminal.MOUSE_DRAG, 0, 0, x + 20, 5)
+        a.edit(.Split { target: "p0", column: false, pane: "new", term: "t99", wrap: "s99" })
+        a.relayout()
+        let before = a.doc.write("")
+        a.mouse(terminal.MOUSE_RELEASE, 0, 0, x + 20, 5)
+        assert a.doc.write("") == before
+        a.free()
+    }
+}
+
+test "the scrollback opens in its editor only when no window has the keys" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        a.online = true
+        a.to_edit = ToEdit { of: a.focused(), path: "/x" }
+        a.run(.Help)
+        a.open_editor()
+        assert !a.has_popup() && a.overlays.len() == 1
+        a.shut()
+        a.run(.FocusRight)
+        a.relayout()
+        a.open_editor()
+        assert !a.has_popup()
+        a.run(.FocusLeft)
+        a.relayout()
+        a.open_editor()
+        assert a.has_popup() && a.to_edit.path == ""
+        a.free()
+    }
+}
+
+test "closing by the menu ends what the entry said, also when git tells of worktrees meanwhile" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        a.config.ui.confirm_close = false
+        let first = a.space.clone()
+        for id in ["tree", "last"] { a.edit(.NewSpace { space: id.clone(), name: id.clone(), folder: "/w", tab: "t$id", pane: "p$id", term: "" }) }
+        a.relayout()
+        a.remodel()
+        assert a.right_click(.Space { id: first.clone() }, 1, 1)
+        for i in 0..a.model.spaces.len() {
+            if a.model.spaces[i].id == first || a.model.spaces[i].id == "tree" { a.model.spaces[i].group = 1 }
+            if a.model.spaces[i].id == "tree" { a.model.spaces[i].linked = true }
+        }
+        assert a.group_of(first).len() == 2
+        a.key(Press { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS, key: 0 })
+        a.key(Press { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS, key: 0 })
+        assert a.doc.space_index(first) is .None
+        assert a.doc.space_index("tree") is .Some(_)
+        a.free()
+    }
+}
+
+test "a popup that hc does not attach can be left" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        a.to_edit = ToEdit { of: a.focused(), path: "/x" }
+        a.open_editor()
+        a.answer(std.bytes.of_str("{\"id\":${a.next_id - 1},\"result\":{\"address\":\"t9\"}}"))
+        let i = a.pane_at("t9") ?? 99
+        a.panes[i].link = .Ended
+        a.key(Press { code: 'x', mods: 0, kind: terminal.KEY_PRESS, key: 0 })
+        assert a.has_popup() && a.error.contains("ctrl+b q closes the popup")
+        a.key(Press { code: 'b', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS, key: 0 })
+        a.key(Press { code: 'q', mods: 0, kind: terminal.KEY_PRESS, key: 0 })
+        assert !a.has_popup()
+        a.free()
+    }
+}
+
+test "a workspace without tabs has no tab, also when the one it had is in another" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        assert a.pane() != ""
+        let tabs = std.mem.take(mut a.doc.spaces[0].tabs)
+        a.doc.spaces.push(Space { machine: "", id: "other", folder: "/w", tabs: move tabs })
+        a.fix_view()
+        assert a.space != "other" && a.tab() == "" && a.pane() == ""
+        a.free()
+    }
+}
+
+test "a pane that another program has hidden is not closed" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        let own = a.pane()
+        let n = a.doc.panes().len()
+        for i in 0..a.doc.spaces[0].tabs[0].root.kids.len() { if a.doc.spaces[0].tabs[0].root.kids[i].id == own { a.doc.spaces[0].tabs[0].root.kids[i].hidden = true } }
+        a.run(.ClosePane)
+        a.zoomed.push(a.tab())
+        a.run(.ClosePane)
+        assert a.doc.panes().len() == n && a.error != ""
+        for i in 0..a.doc.spaces[0].tabs[0].root.kids.len() { a.doc.spaces[0].tabs[0].root.kids[i].hidden = false }
+        a.run(.ClosePane)
+        assert a.doc.panes().len() == n - 1
+        a.free()
+    }
+}
+
+test "the scrollback waits for the history that is on its way" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        let i = a.pane_at(a.focused()) ?? 99
+        a.panes[i].vt.become(Vt.open(40, 10))
+        a.panes[i].load_serial = 7
+        a.edit_scrollback()
+        assert a.error.contains("on its way")
+        a.panes[i].load_serial = 0
+        a.error = ""
+        let before = a.next_id
+        a.edit_scrollback()
+        assert a.error == "" && a.next_id == before + 1
+        a.free()
+    }
+}
+
+test "a command without a connection to hc says that it does not run" {
+    provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
+        let a = world(126, 24)
+        a.config.keys.commands = [UserCommand { command: "make" }]
+        a.online = false
+        a.run_command(0)
+        assert a.error.contains("make: ") && a.error.contains("not connected")
+        a.free()
+    }
+}

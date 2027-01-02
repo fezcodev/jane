@@ -277,6 +277,18 @@ fn Config.step(c: Config, p: Press) -> Step {
     if code == '[' && mods == terminal.MOD_CTRL { .Leave } else { .None }
 }
 
+/// What a key does in resize mode. The keys that start the mode also end it, with or without the prefix.
+fn Config.resize_step(c: Config, p: Press) -> Step {
+    let (code, mods) = p.settled()
+    if code == terminal.KEY_ESCAPE || code == terminal.KEY_ENTER || c.keys.binds.any({ b => b.act == Act.ResizeMode && b.chord.code == code && b.chord.mods == mods }) { return .Leave }
+    let letter = if (mods & terminal.MOD_SHIFT) == 0 { code } else { 0 }
+    if letter == 'h' || code == terminal.KEY_LEFT { .Stay { act: .ResizeLeft } }
+    else if letter == 'j' || code == terminal.KEY_DOWN { .Stay { act: .ResizeDown } }
+    else if letter == 'k' || code == terminal.KEY_UP { .Stay { act: .ResizeUp } }
+    else if letter == 'l' || code == terminal.KEY_RIGHT { .Stay { act: .ResizeRight } }
+    else { .None }
+}
+
 /// The keys of an action as a person reads them, or nothing. Those after the prefix come without it.
 fn Config.keys_of(c: Config, act: Act) -> str { join_keys(c.keys.binds, act, false) }
 

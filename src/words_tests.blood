@@ -1,0 +1,96 @@
+/// Words, links and marks in the text of a terminal.
+namespace jane
+
+priv fn screen_of(cols: u16, text: str) -> Vt needs { Gh, Hooks } {
+    let v = Vt.open(cols, 4)
+    v.feed(std.bytes.of_str(text))
+    v
+}
+
+priv fn taken(text: str, x: u16) -> str needs { Gh, Hooks } {
+    let v = screen_of(60, text)
+    let out = if v.word_at(Point { x, y: 0 }) is .Some(w) { v.text_between(w.0, w.1) } else { "nothing" }
+    v.free()
+    out
+}
+
+test "a double click takes a word, a path in quotes or a link" {
+    provide { std.Unsafe, Gh, Hooks } {
+        assert taken("one two-three four", 6) == "two-three"
+        assert taken("one two", 3) == "nothing"
+        assert taken("see (src/main.rs:12), or", 7) == "src/main.rs:12"
+        assert taken("say \"hello\".", 6) == "hello"
+        assert taken("open 'a dir/a file' now", 8) == "a dir/a file"
+        assert taken("a 'b c' d", 3) == "b"
+        assert taken("go to https://a.dev/x_(y)?q=1. Then", 20) == "https://a.dev/x_(y)?q=1"
+        assert taken("(https://a.dev/x)", 5) == "https://a.dev/x"
+        assert taken("漢字 x", 2) == "漢字"
+        assert taken("price: 5.$", 7) == "5"
+    }
+}
+
+test "a link goes on over the end of a row" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = screen_of(12, "see https://a.dev/long/path ok")
+        let .Some(w) = v.link_at(Point { x: 2, y: 1 }) else { assert false; return }
+        assert w.url == "https://a.dev/long/path"
+        assert w.from == Point { x: 4, y: 0 } && w.to == Point { x: 2, y: 2 }
+        assert v.link_at(Point { x: 1, y: 0 }) is .None
+        v.free()
+    }
+}
+
+test "links that a program made" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = screen_of(40, "go \u{1b}]8;;https://a.dev/x\u{7}漢字\u{1b}]8;;\u{7} or https://b.dev/y \u{1b}]8;;file:///etc/passwd\u{7}no\u{1b}]8;;\u{7}")
+        for x in 3..7 {
+            let .Some(w) = v.link_at(Point { x: x.to_u16(), y: 0 }) else { assert false; return }
+            assert w.url == "https://a.dev/x" && w.from.x == 3 && w.to.x == 6
+        }
+        let .Some(plain) = v.link_at(Point { x: 15, y: 0 }) else { assert false; return }
+        assert plain.url == "https://b.dev/y"
+        assert v.link_at(Point { x: 0, y: 0 }) is .None
+        assert v.link_at(Point { x: 28, y: 0 }) is .None
+        v.free()
+    }
+}
+
+test "marks lie over the text, and never on half a character" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = screen_of(10, "\u{1b}[1mab漢d\u{1b}[0m\r\nfour")
+        let (g, lanes) = (terminal.new_grid(10, 4), Lanes {})
+        let solid = terminal.style_fg_bg(terminal.ansi(0), terminal.ansi(7))
+        let line = terminal.style_full(terminal.Color.Default, terminal.Color.Default, terminal.ATTR_UNDERLINE)
+        let marks = [
+            Stroke { from: Point { x: 1, y: 0 }, to: Point { x: 2, y: 0 }, style: solid, coat: .Solid }
+            Stroke { from: Point { x: 4, y: 0 }, to: Point { x: 1, y: 1 }, style: terminal.style_fg_bg(terminal.ansi(1), terminal.ansi(2)), coat: .Over }
+            Stroke { from: Point { x: 0, y: 1 }, to: Point { x: 0, y: 1 }, style: line, coat: .Line }
+        ]
+        let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, 10, 4), mut lanes, marks, 0)
+        assert terminal.cell_style(g, 0, 0).bg == terminal.Color.Default
+        for x in 1..4 { assert terminal.cell_style(g, x, 0).bg == terminal.ansi(7) }
+        assert !terminal.attr_has(terminal.cell_style(g, 1, 0).attr, terminal.ATTR_BOLD)
+        assert terminal.attr_has(terminal.cell_style(g, 4, 0).attr, terminal.ATTR_BOLD)
+        assert terminal.cell_style(g, 9, 0).bg == terminal.ansi(2)
+        let s = terminal.cell_style(g, 0, 1)
+        assert s.bg == terminal.ansi(2) && terminal.attr_has(s.attr, terminal.ATTR_UNDERLINE)
+        assert terminal.cell_style(g, 2, 1).bg == terminal.Color.Default
+        v.free()
+    }
+}
+
+test "a place moves with its text, also over new columns" {
+    provide { std.Unsafe, Gh, Hooks } {
+        let v = screen_of(20, "one two three four")
+        v.pin(PIN_MARK, Point { x: 8, y: 0 })
+        v.pin(PIN_HEAD, Point { x: 12, y: 0 })
+        v.resize(7, 4, 9, 20)
+        assert v.text_between(v.pinned(PIN_MARK), v.pinned(PIN_HEAD)).replace("\n", "") == "three"
+        v.unpin()
+        assert v.pinned(PIN_HEAD) == Point {}
+        // Places may outlive nothing: the terminal gives them back.
+        v.pin(PIN_HIT, Point { x: 90, y: 90 })
+        assert v.pinned(PIN_HIT).x == 6
+        v.free()
+    }
+}

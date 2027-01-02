@@ -69,8 +69,8 @@ priv fn is_colorful(c: terminal.Color) -> bool { !(c is .Default | .Rgb { .. }) 
 /// Fades the panes that still show the screen of a line that is gone. What the user selects stays clear.
 fn App.fade(mut a: App, mut g: terminal.Grid) {
     if !a.keeps_screen() { return }
-    let look = a.config.theme.badge(a.config.theme.accent)
-    let clear = terminal.pack_cell_b(look.fg, look.bg)
+    let (at, chosen) = (a.config.theme.badge(a.config.theme.accent), a.selected_style())
+    let (clear, selected) = (terminal.pack_cell_b(at.fg, at.bg), terminal.pack_cell_b(chosen.fg, chosen.bg))
     let host = Ground { ink: read_color(a.fg) ?? terminal.Color.Default, back: read_color(a.bg) ?? terminal.Color.Default }
     let s = a.regions.surface
     let (from, to) = (s.x.to_u64(), std.num.min<u64>(s.right().to_u64(), g.cols))
@@ -84,7 +84,7 @@ fn App.fade(mut a: App, mut g: terminal.Grid) {
         for x in from..to {
             let (p, q) = (g.next_a[base + x], g.next_b[base + x])
             let (fresh, text) = a.shows_fresh(x.to_u16(), y)
-            let now = if fresh || q == clear { (p, q) } else { faded(p, q, text, host) }
+            let now = if fresh || q == clear || q == selected { (p, q) } else { faded(p, q, text, host) }
             one.push(now.0)
             two.push(now.1)
         }
@@ -94,6 +94,7 @@ fn App.fade(mut a: App, mut g: terminal.Grid) {
 
 /// Whether a cell belongs to a pane with a fresh screen, and whether it shows a program.
 priv fn App.shows_fresh(a: App, x: u16, y: u16) -> (bool, bool) {
+    if a.popup.tile is .Some(t) && t.rect.has(x, y) { return (a.online && !(a.pane_at(t.term) is .Some(i) && a.panes[i].waits()), t.content.has(x, y)) }
     for t in a.tiles.tiles {
         if !t.rect.has(x, y) { continue }
         let stale = !a.online || (a.pane_at(t.term) is .Some(i) && a.panes[i].waits())
