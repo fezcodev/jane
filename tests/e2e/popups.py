@@ -197,7 +197,8 @@ def test_popups_of_a_killed_jane_end_and_those_of_a_running_one_stay(t):
     t.ready()
     time.sleep(0.5)
     t.act("y")
-    t.see("mine")
+    t.see("┌ echo mine; cat ─")
+    t.see("│mine")
     here = next(x["labels"]["jane.owner"] for x in t.call("terminal.list")["terminals"] if "jane.owner" in x["labels"]).rsplit(":", 1)[0]
     t.send("\x04")
     t.gone("mine")

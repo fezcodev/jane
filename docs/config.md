@@ -8,7 +8,7 @@ jane config check           # what is wrong in your file
 jane config reset-keys      # takes [keys] out of your file, and keeps the old one beside it
 ```
 
-[parity.md](parity.md) says which settings do nothing.
+These settings are read and do nothing, because `hc` does their work or jane has no use for them: `onboarding`, `[session]`, `[server]`, `remote.manage_ssh_config`, `update.channel`, `update.manifest_check` and `experimental.pane_history`. `experimental.switch_ascii_input_source_in_prefix` does nothing yet.
 
 ## The file
 
