@@ -307,15 +307,16 @@ fn App.edit_scrollback(mut a: App) needs { Gh, std.sys.Random } {
     a.put(Put { address, name: "scrollback.txt", data: move text, edit: true })
 }
 
-/// A scrollback that waits for its editor. Without a path there is none.
+/// The scrollback of the terminal `of`, a file now that waits for its editor. Without a path there is none.
 @derive(std.Default)
-struct ToEdit { machine: str = "", path: str = "" }
+struct ToEdit { of: str = "", path: str = "" }
 
 /// Opens the editor once the scrollback is a file on the machine of its terminal. What the user has opened meanwhile
-/// comes first, and keeps its keys.
+/// comes first and keeps its keys, and so does another pane that the user went to.
 fn App.open_editor(mut a: App) needs { Gh } {
-    if a.to_edit.path == "" || a.covered() || a.mode != Mode.Terminal || !a.online { return }
-    let ToEdit { machine, path } = std.mem.take(mut a.to_edit)
+    if a.to_edit.path == "" || a.covered() || a.mode != Mode.Terminal || !a.online || a.focused() != a.to_edit.of { return }
+    let ToEdit { of, path } = std.mem.take(mut a.to_edit)
+    let machine = machine_of(of)
     let env = a.active_env()
     // Another machine has an editor of its own, which its profile may name.
     let here = machine == "" && !a.away.remote

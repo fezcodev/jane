@@ -124,12 +124,15 @@ fn App.draw_ask(mut a: App, mut g: terminal.Grid, title: str, f: Field, yes: str
 /// Something that happens only after a yes.
 enum Yes { CloseSpaces { spaces: Vec<str> }, CloseTab { tab: str }, ClosePane { pane: str }, CloseAgent { pane: str, child: str } }
 
-/// `spaces` are the workspaces that close, with the `panes` that they had when it was asked.
-struct Question { title: str, detail: str, yes: Yes, spaces: Vec<str> = [], panes: Vec<str> = [] }
+/// `spaces` are the workspaces that close. `ends` is what would end when it was asked: their panes, or the helpers of
+/// an agent.
+struct Question { title: str, detail: str, yes: Yes, spaces: Vec<str> = [], ends: Vec<str> = [] }
 
-/// A yes counts for what the question was about. With a pane that another program has added since, it is asked anew.
+/// A yes counts for what the question was about. With a pane or a helper that came since, it is asked anew.
 priv fn App.said_yes(mut a: App, w: Question) needs { Gh, std.sys.Random } {
-    if a.panes_in(w.spaces).any({ p => !w.panes.contains(p) }) { a.ask_close(w.spaces, w.yes) } else { a.agreed(w.yes) }
+    if w.yes is .CloseAgent { pane, child } {
+        if a.helpers_of([child.clone()]).any({ h => !w.ends.contains(h) }) { a.ask_close_agent(pane, child) } else { a.agreed(w.yes) }
+    } else if a.panes_in(w.spaces).any({ p => !w.ends.contains(p) }) { a.ask_close(w.spaces, w.yes) } else { a.agreed(w.yes) }
 }
 
 priv fn App.panes_in(a: App, spaces: Vec<str>) -> Vec<str> {
@@ -194,7 +197,7 @@ priv fn App.ask_close(mut a: App, spaces: Vec<str>, yes: Yes) needs { Gh, std.sy
     }
     let panes = if n == 1 { "1 pane" } else { "$n panes" }
     let (title, detail) = if spaces.len() > 1 { ("Close worktree group?", "$name — ${spaces.len()} workspaces, $panes") } else { ("Close workspace?", "$name — $panes") }
-    a.open(.Question { w: Question { title, detail, yes: yes.clone(), spaces: spaces.clone(), panes: a.panes_in(spaces) } })
+    a.open(.Question { w: Question { title, detail, yes: yes.clone(), spaces: spaces.clone(), ends: a.panes_in(spaces) } })
 }
 
 /// A workspace and the worktrees that hang under it: they close together.
@@ -240,6 +243,7 @@ fn App.ask_close_agent(mut a: App, pane: str, child: str) needs { Gh, std.sys.Ra
         return
     }
     let name = if a.term_at(child) is .Some(k) { a.terms[k].kid_name() } else { child.clone() }
-    let n = a.helpers_of([child.clone()]).len()
-    a.open(.Question { w: Question { title: "Close agent?", detail: if n == 0 { name } else if n == 1 { "$name — and 1 helper below it" } else { "$name — and $n helpers below it" }, yes } })
+    let ends = a.helpers_of([child.clone()])
+    let n = ends.len()
+    a.open(.Question { w: Question { title: "Close agent?", detail: if n == 0 { name } else if n == 1 { "$name — and 1 helper below it" } else { "$name — and $n helpers below it" }, yes, ends } })
 }

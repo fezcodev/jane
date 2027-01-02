@@ -239,7 +239,8 @@ fn App.to_program(mut a: App, t: Tile, kind: u8, button: u8, mods: u8, x: u16, y
     let cx = std.num.min<u16>(less(x, c.x), less(c.w, 1))
     let cy = std.num.min<u16>(less(y, c.y), less(c.h, 1))
     let bytes = a.keys.mouse(a.panes[i].vt, kind, button, mods, cx, cy, a.cell_w, a.cell_h)
-    if a.panes[i].vt.scrolled_back() {
+    // A pointer that only moves, or that the program does not ask about, leaves the view where the user scrolled it.
+    if bytes.len() > 0 && kind != terminal.MOUSE_MOVE && a.panes[i].vt.scrolled_back() {
         a.panes[i].vt.to_bottom()
         a.soak(i)
     }

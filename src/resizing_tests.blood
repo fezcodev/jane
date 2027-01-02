@@ -100,11 +100,17 @@ test "the scrollback opens in its editor only when no window has the keys" {
     provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
         let a = world(126, 24)
         a.online = true
-        a.to_edit = ToEdit { machine: "", path: "/x" }
+        a.to_edit = ToEdit { of: a.focused(), path: "/x" }
         a.run(.Help)
         a.open_editor()
         assert !a.has_popup() && a.overlays.len() == 1
         a.shut()
+        a.run(.FocusRight)
+        a.relayout()
+        a.open_editor()
+        assert !a.has_popup()
+        a.run(.FocusLeft)
+        a.relayout()
         a.open_editor()
         assert a.has_popup() && a.to_edit.path == ""
         a.free()

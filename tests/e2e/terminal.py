@@ -289,3 +289,18 @@ def test_copy_mode(t):
     t.send("y")
     same(t.copied(), "copy this")
     t.gone(r" COPY ")
+
+
+def test_a_pointer_that_moves_leaves_the_scrollback_where_it_is(t):
+    t.ready()
+    t.send("seq 300; printf '\\033[?1003h\\033[?1006h'; cat >/dev/null\r")
+    t.see(r"^.{26}300")
+    t.wait(.3)
+    x = max(len(line) for line in t.app.lines()) - 1
+    t.app.mouse(0, x, 1)
+    t.app.mouse(0, x, 1, True)
+    t.see(r"^.{26}1 *[▐▕]$")
+    for n in range(5):
+        t.app.mouse(35, 40 + n, 10)
+    t.wait(.3)
+    t.see(r"^.{26}1 *[▐▕]$")
