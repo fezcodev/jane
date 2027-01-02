@@ -71,10 +71,11 @@ priv struct Text { address: str, parts: Vec<Bit>, pace: Pace = Pace {}, flying: 
 priv struct Bit { kind: u8, data: Vec<u8>, at: u64 = 0 }
 
 /// The step of an upload that hc answered.
-enum Sent { Whole, Begun, Piece { bytes: u64 }, Finished, Text { address: str, bytes: u64 } }
+enum Sent { Whole, Far { machine: str }, Begun, Piece { bytes: u64 }, Finished, Text { address: str, bytes: u64 } }
 
-/// Files take turns, so they arrive in the order they were sent, and only one at a time fills the line.
-struct Uploads { priv puts: Vec<Put> = [], priv texts: Vec<Text> = [] }
+/// Files take turns, so they arrive in the order they were sent, and only one at a time fills the line. Those for linked
+/// machines are in `far` and take turns for each machine, so one that hangs holds up no other.
+struct Uploads { priv puts: Vec<Put> = [], priv far: Vec<Put> = [], priv texts: Vec<Text> = [] }
 
 /// Sends a file, and pastes its path into the terminal once it is there.
 priv fn put_file(mut a: App, address: str, name: str, move data: Vec<u8>) needs { std.sys.Random } {
@@ -86,27 +87,50 @@ fn App.put(mut a: App, move p: Put) needs { std.sys.Random } {
         a.fail_with("${p.fails()}: ${a.place()} is not connected")
         return
     }
+    let machine = machine_of(p.address)
+    if machine != "" {
+        a.uploads.far.push(move p)
+        if a.uploads.far.filter({ f => machine_of(f.address) == machine }).len() == 1 { a.start_far(machine) }
+        return
+    }
     a.uploads.puts.push(move p)
     if a.uploads.puts.len() == 1 { a.start_put() }
 }
+
+/// Sends the next file for a linked machine whole: the local hc makes the pieces.
+priv fn App.start_far(mut a: App, machine: str) {
+    let .Some(i) = a.uploads.far.find_index({ f => machine_of(f.address) == machine }) else { return }
+    a.busy(a.uploads.far[i].doing())
+    a.pulse.loading(now())
+    let text = whole_put(a.uploads.far[i])
+    a.ask("terminal.put", text, .Upload { step: .Far { machine: machine.clone() } })
+}
+
+priv fn whole_put(p: Put) -> str {
+    let text = "{\"terminal\":${quote(p.address)},\"name\":${quote(p.name)},\"data\":\""
+    std.enc.push_base64(mut text, p.data, p.data.len(), .Standard)
+    text.push("\"}")
+    text
+}
+
+priv fn Put.doing(p: Put) -> str { if p.edit { "sending the scrollback" } else { "uploading the image" } }
 
 priv fn Put.fails(p: Put) -> str { if p.edit { "cannot open the scrollback" } else { "cannot paste the image" } }
 
 priv fn App.start_put(mut a: App) needs { std.sys.Random } {
     if a.uploads.puts.len() == 0 {
-        a.busy("")
-        a.pulse.loading(0)
+        if a.uploads.far.len() == 0 {
+            a.busy("")
+            a.pulse.loading(0)
+        }
         return
     }
     let (address, name, n) = (a.uploads.puts[0].address.clone(), a.uploads.puts[0].name.clone(), a.uploads.puts[0].data.len())
-    a.busy(if a.uploads.puts[0].edit { "sending the scrollback" } else { "uploading the image" })
+    a.busy(a.uploads.puts[0].doing())
     a.pulse.loading(now())
     let head = "{\"terminal\":${quote(address)},\"name\":${quote(name)}"
-    // For a terminal on a linked machine the local hc makes the pieces.
-    if n <= WHOLE || !a.pieces || address.contains("/") {
-        let text = "$head,\"data\":\""
-        std.enc.push_base64(mut text, a.uploads.puts[0].data, n, .Standard)
-        text.push("\"}")
+    if n <= WHOLE || !a.pieces {
+        let text = whole_put(a.uploads.puts[0])
         a.ask("terminal.put", text, .Upload { step: .Whole })
         return
     }
@@ -147,6 +171,17 @@ fn App.uploaded(mut a: App, step: Sent, sent: u64, why: str, kind: str, path: st
         }
         return
     }
+    if step is .Far { machine } {
+        let .Some(i) = a.uploads.far.find_index({ f => machine_of(f.address) == machine }) else { return }
+        let .Some(p) = a.uploads.far.try_remove(i) else { return }
+        a.put_done(p, path, why)
+        a.start_far(machine)
+        if a.uploads.puts.len() == 0 && a.uploads.far.len() == 0 {
+            a.busy("")
+            a.pulse.loading(0)
+        }
+        return
+    }
     if a.uploads.puts.len() == 0 { return }
     a.pulse.loading(at)
     if step is .Piece { bytes } {
@@ -181,12 +216,14 @@ fn App.uploaded(mut a: App, step: Sent, sent: u64, why: str, kind: str, path: st
 
 priv fn App.end_put(mut a: App, path: str, why: str) needs { Gh, std.sys.Random } {
     let .Some(p) = a.uploads.puts.try_remove(0) else { return }
-    if why != "" {
-        // Leaves no part of the file behind.
-        if p.id != "" { a.ask("terminal.put_abort", "{\"transfer\":\"${p.id}\"}", .Quiet) }
-        a.fail_with("${p.fails()}: $why")
-    } else if p.edit { a.to_edit = ToEdit { machine: machine_of(p.address), path: path.clone() } } else { a.paste_into(p.address, std.bytes.of_str("$path ")) }
+    // Leaves no part of the file behind.
+    if why != "" && p.id != "" { a.ask("terminal.put_abort", "{\"transfer\":\"${p.id}\"}", .Quiet) }
+    a.put_done(p, path, why)
     a.start_put()
+}
+
+priv fn App.put_done(mut a: App, p: Put, path: str, why: str) needs { Gh, std.sys.Random } {
+    if why != "" { a.fail_with("${p.fails()}: $why") } else if p.edit { a.to_edit = ToEdit { of: p.address.clone(), path: path.clone() } } else { a.paste_into(p.address, std.bytes.of_str("$path ")) }
 }
 
 /// Sends input to an attached pane. What is typed behind a long text waits for its turn there, and keys for other
@@ -237,9 +274,10 @@ fn App.uploads_lost(mut a: App) {
     // The rest of a long text counts as typed until now.
     if a.uploads.texts.len() > 0 { a.pulse.typed = now() }
     a.uploads.texts.clear()
-    if a.uploads.puts.len() == 0 { return }
-    let what = a.uploads.puts[0].fails()
+    let lost = if a.uploads.puts.len() > 0 { a.uploads.puts[0].fails() } else if a.uploads.far.len() > 0 { a.uploads.far[0].fails() } else { "" }
+    if lost == "" { return }
     a.uploads.puts.clear()
+    a.uploads.far.clear()
     a.busy("")
-    a.fail_with("$what: the connection was lost")
+    a.fail_with("$lost: the connection was lost")
 }

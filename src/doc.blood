@@ -51,7 +51,8 @@ enum Edit {
     Weigh { node: str, one: str, other: str, first: f64, second: f64 }
     /// `ahead` says that `a` comes before `b` until they are swapped.
     Swap { tab: str, a: str, b: str, ahead: bool }
-    MoveTab { tab: str, to: u64 }
+    /// Puts it right before or after another tab of its workspace.
+    MoveTab { tab: str, other: str, after: bool }
     /// Puts them before another space, in this order. Without one they go to the end.
     MoveSpaces { spaces: Vec<str>, before: str }
     Adopt { space: str, tab: str, term: str, folder: str, pane: str, wrap: str, after: str }
@@ -603,11 +604,13 @@ fn Doc.apply(mut d: Doc, machine: str, e: Edit) {
                 let _ = d.spaces[at.0].tabs[at.1].root.replace("swap", y)
             }
         }
-        .MoveTab { tab, to } => {
-            let .Some(at) = d.tab_place(tab) else { return }
-            let to = std.num.min<u64>(to, d.spaces[at.0].tabs.len() - 1)
-            let moved = d.spaces[at.0].tabs.remove(at.1) catch { NotFound => return }
-            d.spaces[at.0].tabs.insert(to, move moved) ?? ()
+        .MoveTab { tab, other, after } => {
+            let .Some(from) = d.tab_place(tab) else { return }
+            let .Some(to) = d.tab_place(other) else { return }
+            if tab == other || from.0 != to.0 { return }
+            let moved = d.spaces[from.0].tabs.remove(from.1) catch { NotFound => return }
+            let at = if to.1 > from.1 { to.1 - 1 } else { to.1 }
+            d.spaces[from.0].tabs.insert(if after { at + 1 } else { at }, move moved) ?? ()
         }
         .MoveSpaces { spaces, before } => {
             if spaces.contains(before) || (before != "" && d.space_index(before) is .None) { return }

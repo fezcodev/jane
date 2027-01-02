@@ -139,8 +139,14 @@ fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
                 _ => true
             }
             if !there { return }
+            let marked = a.nav.clone()
             a.leave_navigate()
-            a.run(act)
+            // These two are about the workspace that the keys point at, which need not be the one on the screen.
+            match act {
+                .RenameSpace => { if marked is .Some(.Space { id }) { a.ask_space_name(id) } }
+                .CloseSpace => { if marked is .Some(.Space { id }) { a.ask_close_space(id) } }
+                _ => a.run(act)
+            }
         }
     }
     a.dirty = true

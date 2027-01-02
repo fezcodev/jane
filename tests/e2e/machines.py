@@ -347,3 +347,27 @@ def test_a_popup_that_a_hanging_machine_never_starts_can_be_left(t):
         t.see("ready>")
     finally:
         os.kill(pid, signal.SIGCONT)
+
+
+def test_a_popup_on_a_machine_that_hangs_can_be_left(t):
+    t.config('[[keys.command]]\nkey = "prefix+y"\ntype = "popup"\ncommand = "echo over there; cat"\n')
+    t.link("box")
+    c, _ = far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    t.act("y")
+    t.see("over there")
+    t.send("typed\r")
+    t.see("typed")
+    pid = c.call("server.status")["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        t.send("x")
+        t.wait(1.3)
+        t.send("x")
+        t.see("box does not answer", 2)
+        t.act("q")
+        t.gone("over there", 2)
+    finally:
+        os.kill(pid, signal.SIGCONT)

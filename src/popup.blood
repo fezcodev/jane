@@ -34,7 +34,7 @@ struct Popup {
     tile: Option<Tile> = .None
 }
 
-/// A program that has not started after this long may never do so.
+/// A program that has not started after this long may never do so, and a machine that is silent for so long may hang.
 priv const STUCK_NS: u64 = 1_000_000_000
 priv const OWNER_LABEL: str = "jane.owner"
 
@@ -186,6 +186,10 @@ fn App.popup_key(mut a: App, p: Press) -> bool needs { Gh } {
     let term = a.popup.term.clone()
     // A program that no key reaches must not keep the user in.
     let stuck = a.why_stuck()
+    // Only an answer shows that a linked machine still gets keys. hc takes long to notice when one hangs.
+    if machine_of(term) != "" && !is_pending(term) && !a.popup.peek && a.checking(term) is .None {
+        a.ask("terminal.get", "{\"terminal\":${quote(term)}}", .Check { address: term.clone() })
+    }
     let peek = a.popup.peek || stuck != ""
     if !peek && a.mode == Mode.Prefix {
         a.mode = .Terminal
@@ -211,12 +215,20 @@ fn App.popup_key(mut a: App, p: Press) -> bool needs { Gh } {
     true
 }
 
+/// Since when hc owes an answer about this terminal.
+priv fn App.checking(a: App, term: str) -> Option<u64> {
+    for x in a.asks.values_view() { if x.what is .Check { address } && address == term { return .Some(x.at) } }
+    .None
+}
+
 /// Why the program of a popup that jane started gets no keys, or empty.
 priv fn App.why_stuck(a: App) -> str {
     let p = a.popup
     if p.peek { return "" }
     if a.is_cut_off(p.term) { return "${machine_of(p.term)} is not connected" }
-    if is_pending(p.term) && now() > p.asked_ns + STUCK_NS { "${if p.machine == "" { "hc" } else { p.machine.clone() }} does not answer" } else { "" }
+    if a.pane_at(p.term) is .Some(i) && a.panes[i].link == Link.Ended { return "the program cannot be shown" }
+    let since = if is_pending(p.term) { Option.Some(p.asked_ns) } else { a.checking(p.term) }
+    if since is .Some(at) && now() > at + STUCK_NS { "${if p.machine == "" { "hc" } else { p.machine.clone() }} does not answer" } else { "" }
 }
 
 /// The keys that leave a popup which does not take every key.
@@ -296,6 +308,7 @@ priv const EDIT_TEXT: str = "f=$$1; eval \"$${EDITOR:-vi} \\\"\\$$f\\\"\"; s=$$?
 fn App.edit_scrollback(mut a: App) needs { Gh, std.sys.Random } {
     let address = a.focused()
     let .Some(i) = a.pane_at(address) else { return }
+    if a.panes[i].load_serial != 0 { a.fail_with("the scrollback is still on its way: try again in a moment"); return }
     let text = a.panes[i].vt.whole_text()
     if text.len() == 0 || text[text.len() - 1] != '\n' { text.push('\n') }
     // The hc at the other end of a line takes no pieces for the machines that it links to.
@@ -308,15 +321,16 @@ fn App.edit_scrollback(mut a: App) needs { Gh, std.sys.Random } {
     a.put(Put { address, name: "scrollback.txt", data: move text, edit: true })
 }
 
-/// A scrollback that waits for its editor. Without a path there is none.
+/// The scrollback of the terminal `of`, a file now that waits for its editor. Without a path there is none.
 @derive(std.Default)
-struct ToEdit { machine: str = "", path: str = "" }
+struct ToEdit { of: str = "", path: str = "" }
 
 /// Opens the editor once the scrollback is a file on the machine of its terminal. What the user has opened meanwhile
-/// comes first, and keeps its keys.
+/// comes first and keeps its keys, and so does another pane that the user went to.
 fn App.open_editor(mut a: App) needs { Gh } {
-    if a.to_edit.path == "" || a.covered() || a.mode != Mode.Terminal || !a.online { return }
-    let ToEdit { machine, path } = std.mem.take(mut a.to_edit)
+    if a.to_edit.path == "" || a.covered() || a.mode != Mode.Terminal || !a.online || a.focused() != a.to_edit.of { return }
+    let ToEdit { of, path } = std.mem.take(mut a.to_edit)
+    let machine = machine_of(of)
     let env = a.active_env()
     // Another machine has an editor of its own, which its profile may name.
     let here = machine == "" && !a.away.remote

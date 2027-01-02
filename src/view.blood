@@ -59,7 +59,11 @@ fn App.fix_view(mut a: App) {
     }
     a.machines.last.insert(a.doc.spaces[a.space_at].machine.clone(), a.space.clone())
     let tabs = a.doc.spaces[a.space_at].tabs.len()
-    if tabs == 0 { return }
+    if tabs == 0 {
+        // A tab that it had can be in another workspace now.
+        let _ = a.tabs.remove(a.space)
+        return
+    }
     let chosen = a.tabs.get_cloned(a.space) ?? ""
     if a.doc.spaces[a.space_at].tabs.find_index({ t => t.id == chosen }) is .Some(j) { a.tab_at = j } else {
         a.tab_at = std.num.min<u64>(a.tab_at, tabs - 1)
@@ -83,6 +87,14 @@ fn App.has_tab(a: App) -> bool { a.space != "" && a.doc.spaces[a.space_at].tabs.
 fn App.tab(a: App) -> str { a.tabs.get_cloned(a.space) ?? "" }
 
 fn App.pane(a: App) -> str { a.focus.get_cloned(a.tab()) ?? "" }
+
+/// Whether the focused pane can be seen. Another program can have hidden it, or put another one of its stack in front.
+fn App.sees_pane(a: App) -> bool {
+    if !a.has_tab() { return false }
+    let all: Vec<str> = []
+    a.doc.spaces[a.space_at].tabs[a.tab_at].root.in_view(mut all)
+    a.zoomed.contains(a.tab()) || all.contains(a.pane())
+}
 
 /// The terminal in the focused pane, or empty.
 fn App.focused(a: App) -> str {
@@ -259,7 +271,9 @@ fn App.move_tab(mut a: App, by: i64) needs { Gh } {
     if !a.has_tab() { return }
     let n = a.doc.spaces[a.space_at].tabs.len()
     a.side.reveal_tab = true
-    a.edit(.MoveTab { tab: a.tab(), to: if by > 0 { (a.tab_at + 1) % n } else { (a.tab_at + n - 1) % n } })
+    if n < 2 { return }
+    let to = if by > 0 { (a.tab_at + 1) % n } else { (a.tab_at + n - 1) % n }
+    a.edit(.MoveTab { tab: a.tab(), other: a.doc.spaces[a.space_at].tabs[to].id.clone(), after: to > a.tab_at })
 }
 
 /// Puts two panes of the shown tab in each other's place.

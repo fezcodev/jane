@@ -508,6 +508,31 @@ def test_the_wall_has_its_room_with_the_tabs_at_the_bottom(t):
     t.see("ready>")
 
 
+def test_closing_a_tab_that_moved_meanwhile_asks_again_when_it_has_more(t):
+    t.ready()
+    t.act("X")
+    t.see("Close workspace\\?")
+    t.see("— 1 pane")
+    term = t.call("terminal.run", argv=["cat"], keep=True, size={"cols": 80, "rows": 24})["address"]
+    other = t.call("terminal.run", argv=["cat"], keep=True, size={"cols": 80, "rows": 24})["address"]
+    block = lambda name, address: {"id": name, "type": "block", "content": {"terminal": address}}
+
+    def move(d):
+        tab = d["spaces"][0]["tabs"].pop()
+        tab["root"]["children"].append(block("px", term))
+        d["spaces"].pop(0)
+        d["spaces"].append({"id": "spx", "name": "elsewhere", "folder": "/", "tabs": [{"id": "tby", "name": "", "root": {"id": "tby", "type": "row", "children": [block("py", other)]}}, tab]})
+    t.client().change(move)
+    t.wait(0.5)
+    t.send("\r")
+    t.see("Close tab\\?")
+    t.see("elsewhere — 2 panes")
+    same(len([x for x in t.terminals() if x["state"] == "live"]), 3)
+    t.send("\r")
+    t.gone("Close tab")
+    t.until("only that tab ends", lambda: [x["address"] for x in t.terminals() if x["state"] == "live"] == [other])
+
+
 def test_closing_asks_again_when_there_is_more_to_close(t):
     t.ready()
     t.act("D")

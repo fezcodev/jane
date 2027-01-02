@@ -29,6 +29,8 @@ def run(path, name):
     except Exception:
         why = traceback.format_exc() + (t.app.text() if t and t.app else "")
     finally:
+        if why and t and t.app and t.app.ended:
+            why += f"\njane had ended by itself, with {t.app.close()}"
         if t:
             try:
                 t.stop()
