@@ -24,7 +24,7 @@ struct Menu { items: Vec<Entry>, at: u64 = 0, x: u16, y: u16, up: bool = false, 
 const RIGHT_CLICK_LABEL: str = "herdr.right-click"
 
 /// What the menu of jane itself has. The narrow layout lists the same.
-fn App.menu_rows(_a: App) -> Vec<(str, Act)> { [("all terminals", .Wall), ("settings", .Settings), ("keybinds", .Help), ("detach", .Detach)] }
+fn App.menu_rows(_a: App) -> Vec<(str, Act)> { [("all terminals", .Wall), ("settings", .Settings), ("keybinds", .Help), ("reload config", .ReloadConfig), ("detach", .Detach)] }
 
 /// Opens the menu of jane itself, above the word that was clicked on.
 fn App.open_menu(mut a: App) {

@@ -76,6 +76,10 @@ priv fn App.hints(a: App) -> Vec<(str, Tone)> {
     let help = [(a.config.keys_of(.Help), Tone.Key), (" keybinds", Tone.Plain)]
     let out: Vec<(str, Tone)> = match a.mode {
         .Terminal => []
+        .Prefix if a.has_popup() => [
+            (" PREFIX ", .Badge), (" ", .Plain), ("esc", .Key), (" cancel  ", .Plain), (a.config.keys.prefix.label(), .Key), (" send prefix  ", .Plain)
+            (a.close_key(), .Key), (" close", .Plain)
+        ]
         .Prefix => [
             (" PREFIX ", .Badge), (" ", .Plain), ("esc", .Key), (" cancel  ", .Plain), (a.config.keys.prefix.label(), .Key), (" send prefix  ", .Plain)
             (a.config.keys_of(.Navigate), .Key), (" workspace nav  ", .Plain)
@@ -101,6 +105,6 @@ priv fn App.hints(a: App) -> Vec<(str, Tone)> {
         out.push(("tab", .Key))
         out.push((" pane  ", .Plain))
     }
-    if a.mode is .Prefix | .Navigate { for h in help { out.push(h.clone()) } }
+    if a.mode == Mode.Navigate || (a.mode == Mode.Prefix && !a.has_popup()) { for h in help { out.push(h.clone()) } }
     out
 }

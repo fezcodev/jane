@@ -24,7 +24,7 @@ priv fn App.divider(a: App, side: Side) -> Option<(str, u64)> {
 
 /// A key moves the border of the focused pane on the side that it names, or else the one on the other side.
 fn App.push_seam(mut a: App, side: Side) needs { Gh } {
-    if a.space == "" || a.tiles.zoomed { return }
+    if !a.has_tab() || a.tiles.zoomed { return }
     let .Some(d) = a.divider(side) else { return }
     let .Some(i) = a.tiles.seams.find_index({ s => s.node == d.0 && s.index == d.1 }) else { return }
     let s = a.tiles.seams[i]

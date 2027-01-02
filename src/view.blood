@@ -77,6 +77,9 @@ fn App.fix_view(mut a: App) {
     }
 }
 
+/// Whether the shown workspace has a tab. Another program can have made one without.
+fn App.has_tab(a: App) -> bool { a.space != "" && a.doc.spaces[a.space_at].tabs.len() > 0 }
+
 fn App.tab(a: App) -> str { a.tabs.get_cloned(a.space) ?? "" }
 
 fn App.pane(a: App) -> str { a.focus.get_cloned(a.tab()) ?? "" }
@@ -224,14 +227,14 @@ fn App.step_space(mut a: App, by: i64) { if step(a.space_order(), a.space, by) i
 fn App.step_agent(mut a: App, by: i64) { if step(a.agent_order().map({ i => a.model.agents[i].pane.clone() }), a.pane(), by) is .Some(id) { a.show_pane(id) } }
 
 fn App.step_tab(mut a: App, by: i64) {
-    if a.space == "" { return }
+    if !a.has_tab() { return }
     let n = a.doc.spaces[a.space_at].tabs.len()
     let to = if by > 0 { (a.tab_at + 1) % n } else { (a.tab_at + n - 1) % n }
     a.show_tab(a.doc.spaces[a.space_at].tabs[to].id.clone())
 }
 
 fn App.step_pane(mut a: App, by: i64) {
-    if a.space == "" { return }
+    if !a.has_tab() { return }
     let all: Vec<str> = []
     a.doc.spaces[a.space_at].tabs[a.tab_at].root.in_view(mut all)
     if step(all, a.pane(), by) is .Some(id) { a.show_pane(id) }
@@ -251,7 +254,7 @@ fn App.swap_side(mut a: App, side: Side) needs { Gh } {
 
 /// Moves the shown tab, around the ends.
 fn App.move_tab(mut a: App, by: i64) needs { Gh } {
-    if a.space == "" { return }
+    if !a.has_tab() { return }
     let n = a.doc.spaces[a.space_at].tabs.len()
     a.side.reveal_tab = true
     a.edit(.MoveTab { tab: a.tab(), to: if by > 0 { (a.tab_at + 1) % n } else { (a.tab_at + n - 1) % n } })
@@ -259,7 +262,7 @@ fn App.move_tab(mut a: App, by: i64) needs { Gh } {
 
 /// Puts two panes of the shown tab in each other's place.
 fn App.swap(mut a: App, other: str) needs { Gh } {
-    if a.space == "" { return }
+    if !a.has_tab() { return }
     let from = a.pane()
     let ahead = a.doc.spaces[a.space_at].tabs[a.tab_at].root.ahead(from, other)
     a.edit(.Swap { tab: a.tab(), a: from, b: other.clone(), ahead })

@@ -506,3 +506,18 @@ def test_the_wall_has_its_room_with_the_tabs_at_the_bottom(t):
     t.see("1 terminals|1 terminal")
     t.see(r"┌ . ~.*┐")
     t.see("ready>")
+
+
+def test_closing_asks_again_when_there_is_more_to_close(t):
+    t.ready()
+    t.act("D")
+    t.see("Close workspace\\?")
+    t.see("— 1 pane")
+    term = t.call("terminal.run", argv=["cat"], keep=True, size={"cols": 80, "rows": 24})["address"]
+    t.client().change(lambda d: d["spaces"][0]["tabs"].append({"id": "tbx", "name": "", "root": {"id": "tbx", "type": "row", "children": [{"id": "px", "type": "block", "content": {"terminal": term}}]}}))
+    t.wait(0.5)
+    t.send("\r")
+    t.see("— 2 panes")
+    same(len([x for x in t.terminals() if x["state"] == "live"]), 2)
+    t.send("\x1b")
+    t.gone("Close workspace")

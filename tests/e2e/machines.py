@@ -272,6 +272,13 @@ def test_a_workspace_without_tabs_gets_one(t):
     t.click(*t.find("bare-one"))
     t.wait(1)
     t.see("far-work")
+    t.config('[keys]\nmove_tab_next = "prefix+y"\n')
+    t.act("R")
+    t.see("reloaded config")
+    for key in "yn\tpzlL":
+        t.act(key)
+    t.app.send("\x02rhjkl\x1b")
+    t.wait(0.2)
     t.act("c")
     t.until("a tab in it", lambda: len([s for s in c.layout()[0]["spaces"] if s["id"] == "bare"][0]["tabs"]) == 1)
 
@@ -317,3 +324,26 @@ def test_a_popup_of_a_machine_that_went_away_can_be_left(t):
     t.click(*t.find("· ~"))
     t.see("ready>")
     os.rename(far + "/gone", far + "/bin")
+
+
+def test_a_popup_that_a_hanging_machine_never_starts_can_be_left(t):
+    t.config('[keys]\ndetach = "ctrl+alt+q"\n[[keys.command]]\nkey = "prefix+y"\ntype = "popup"\ncommand = "echo POPUP; cat"\ndescription = "my popup"\n')
+    t.link("box")
+    c, _ = far_space(t)
+    t.ready()
+    t.click(*t.find("far-work"))
+    t.see("I am box")
+    pid = c.call("server.status")["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        t.act("y")
+        t.see("my popup")
+        t.wait(1.2)
+        t.send("x")
+        t.see(r"box does not answer\. ctrl\+b q closes the popup")
+        t.act("q")
+        t.gone("my popup")
+        t.click(*t.find("· ~"))
+        t.see("ready>")
+    finally:
+        os.kill(pid, signal.SIGCONT)

@@ -27,12 +27,15 @@ struct Popup {
 
     /// 0 without a popup.
     priv number: u64 = 0
+    priv asked_ns: u64 = 0
     /// The terminal. Until hc has started it, a name in its place, whose pane keeps what is typed.
     term: str = ""
     /// Where it is, when there is room for it.
     tile: Option<Tile> = .None
 }
 
+/// A program that has not started after this long may never do so.
+priv const STUCK_NS: u64 = 1_000_000_000
 priv const OWNER_LABEL: str = "jane.owner"
 
 fn PopupSize.of(s: PopupSize, room: u16) -> u16 {
@@ -81,6 +84,7 @@ priv fn App.show_popup(mut a: App, move p: Popup) needs { Gh } {
     a.next_serial += 1
     a.popup = move p
     a.popup.number = a.next_serial
+    a.popup.asked_ns = now()
     if a.popup.term == "" { a.popup.term = "pending:popup${a.next_serial}" }
     a.laid_out()
     a.stale = true
@@ -181,13 +185,17 @@ fn App.popup_key(mut a: App, p: Press) -> bool needs { Gh } {
     if !a.online { return false }
     let term = a.popup.term.clone()
     // A program that no key reaches must not keep the user in.
-    let peek = a.popup.peek || a.is_cut_off(term)
+    let stuck = a.why_stuck()
+    let peek = a.popup.peek || stuck != ""
+    if !peek && a.mode == Mode.Prefix {
+        a.mode = .Terminal
+        a.dirty = true
+    }
     if peek && p.kind != terminal.KEY_RELEASE {
         if a.mode == Mode.Prefix {
             a.mode = .Terminal
             a.dirty = true
-            let act = a.config.act(p, true)
-            if act == Act.Detach || (p.code == 'q' && a.config.keys_of(.Detach) == "") {
+            if a.config.act(p, true) == Act.Detach || (p.code == 'q' && p.mods == 0 && a.close_key() == "q") {
                 a.leave_popup()
                 return true
             }
@@ -199,14 +207,25 @@ fn App.popup_key(mut a: App, p: Press) -> bool needs { Gh } {
         }
     }
     a.forward_to(term, p)
-    if peek && !a.popup.peek && p.kind != terminal.KEY_RELEASE { a.fail_with("${machine_of(term)} is not connected. ${a.closes()} closes the popup") }
+    if stuck != "" && p.kind != terminal.KEY_RELEASE { a.fail_with("$stuck. ${a.closes()} closes the popup") }
     true
 }
 
+/// Why the program of a popup that jane started gets no keys, or empty.
+priv fn App.why_stuck(a: App) -> str {
+    let p = a.popup
+    if p.peek { return "" }
+    if a.is_cut_off(p.term) { return "${machine_of(p.term)} is not connected" }
+    if is_pending(p.term) && now() > p.asked_ns + STUCK_NS { "${if p.machine == "" { "hc" } else { p.machine.clone() }} does not answer" } else { "" }
+}
+
 /// The keys that leave a popup which does not take every key.
-priv fn App.closes(a: App) -> str {
-    let keys = a.config.keys_of(.Detach)
-    "${a.config.keys.prefix.label()} ${if keys == "" { "q" } else { keys }}"
+priv fn App.closes(a: App) -> str { "${a.config.keys.prefix.label()} ${a.close_key()}" }
+
+/// The same without the prefix: those that detach after it, or else q.
+fn App.close_key(a: App) -> str {
+    let keys = a.config.keys.binds.filter({ b => b.act == Act.Detach && b.chord.prefixed }).map({ b => b.says.clone() })
+    if keys.len() == 0 { "q" } else { std.text.join(keys, " / ") }
 }
 
 /// The user leaves a popup whose program goes on. One that jane started is ended, if hc still can.
@@ -222,7 +241,7 @@ fn App.draw_popup(mut a: App, mut g: terminal.Grid, mut l: Lanes) needs { Gh } {
     let .Some(t) = a.popup.tile.clone() else { return }
     fill(mut g, t.rect, look.panel_bg)
     let _ = frame(mut g, t.rect, on(ink(look.accent), look.panel_bg))
-    if t.title != "" { let _ = put(mut g, t.rect.x + 1, t.rect.y, less(t.rect.w, 2), " ${t.title} ", on(bold(look.accent), look.panel_bg)) }
+    if t.title != "" { let _ = put(mut g, t.rect.x + 1, t.rect.y, less(t.rect.w, 2), " ${t.title} ", on(ink(look.accent), look.panel_bg)) }
     if a.pane_at(t.term) is .Some(i) { a.draw_content(mut g, mut l, t, i, true) }
 }
 
@@ -295,7 +314,7 @@ struct ToEdit { machine: str = "", path: str = "" }
 /// Opens the editor once the scrollback is a file on the machine of its terminal. What the user has opened meanwhile
 /// comes first, and keeps its keys.
 fn App.open_editor(mut a: App) needs { Gh } {
-    if a.to_edit.path == "" || a.covered() || !a.online { return }
+    if a.to_edit.path == "" || a.covered() || a.mode != Mode.Terminal || !a.online { return }
     let ToEdit { machine, path } = std.mem.take(mut a.to_edit)
     let env = a.active_env()
     // Another machine has an editor of its own, which its profile may name.

@@ -124,7 +124,19 @@ fn App.draw_ask(mut a: App, mut g: terminal.Grid, title: str, f: Field, yes: str
 /// Something that happens only after a yes.
 enum Yes { CloseSpaces { spaces: Vec<str> }, CloseTab { tab: str }, ClosePane { pane: str }, CloseAgent { pane: str, child: str } }
 
-struct Question { title: str, detail: str, yes: Yes }
+/// `spaces` are the workspaces that close, with the `panes` that they had when it was asked.
+struct Question { title: str, detail: str, yes: Yes, spaces: Vec<str> = [], panes: Vec<str> = [] }
+
+/// A yes counts for what the question was about. With a pane that another program has added since, it is asked anew.
+priv fn App.said_yes(mut a: App, w: Question) needs { Gh, std.sys.Random } {
+    if a.panes_in(w.spaces).any({ p => !w.panes.contains(p) }) { a.ask_close(w.spaces, w.yes) } else { a.agreed(w.yes) }
+}
+
+priv fn App.panes_in(a: App, spaces: Vec<str>) -> Vec<str> {
+    let all: Vec<(str, str)> = []
+    for s in spaces { if a.doc.space_index(s) is .Some(i) { for t in a.doc.spaces[i].tabs { t.root.panes(mut all) } } }
+    all.map { p => p.0.clone() }
+}
 
 priv fn App.agreed(mut a: App, y: Yes) needs { Gh, std.sys.Random } {
     match y {
@@ -136,12 +148,12 @@ priv fn App.agreed(mut a: App, y: Yes) needs { Gh, std.sys.Random } {
 }
 
 fn App.question_key(mut a: App, move w: Question, p: Press) needs { Gh, std.sys.Random } {
-    if p.code == terminal.KEY_ENTER || p.code == 'y' { a.agreed(w.yes) }
+    if p.code == terminal.KEY_ENTER || p.code == 'y' { a.said_yes(w) }
     else if p.code != terminal.KEY_ESCAPE && p.code != 'n' && p.code != 'q' { a.keep(.Question { w }) }
 }
 
 fn App.question_mouse(mut a: App, move w: Question, m: Poke) -> bool needs { Gh, std.sys.Random } {
-    if m.pressed() && m.on is .Button { .. } { a.agreed(w.yes) } else { a.keep(.Question { w }) }
+    if m.pressed() && m.on is .Button { .. } { a.said_yes(w) } else { a.keep(.Question { w }) }
     false
 }
 
@@ -181,7 +193,8 @@ priv fn App.ask_close(mut a: App, spaces: Vec<str>, yes: Yes) needs { Gh, std.sy
         for t in a.doc.spaces[i].tabs { n += terms_in(t.root).len() }
     }
     let panes = if n == 1 { "1 pane" } else { "$n panes" }
-    a.open(.Question { w: if spaces.len() > 1 { Question { title: "Close worktree group?", detail: "$name — ${spaces.len()} workspaces, $panes", yes: yes.clone() } } else { Question { title: "Close workspace?", detail: "$name — $panes", yes: yes.clone() } } })
+    let (title, detail) = if spaces.len() > 1 { ("Close worktree group?", "$name — ${spaces.len()} workspaces, $panes") } else { ("Close workspace?", "$name — $panes") }
+    a.open(.Question { w: Question { title, detail, yes: yes.clone(), spaces: spaces.clone(), panes: a.panes_in(spaces) } })
 }
 
 /// A workspace and the worktrees that hang under it: they close together.
