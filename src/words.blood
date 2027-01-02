@@ -1,0 +1,262 @@
+/// Words, paragraphs and links in the text of a terminal, as copy mode and the mouse need them.
+namespace jane
+
+/// How many rows of a line that wraps are read in each direction to find what is at one place.
+priv const NEAR_ROWS: u64 = 64
+/// How far a paragraph is looked for.
+priv const PARAGRAPH_ROWS: u64 = 1000
+/// How many cells a link of a program can have in each direction.
+priv const LINK_CELLS: u64 = 8192
+
+@derive(Copy, Eq)
+enum WordPart { Blank, Sign, Letter }
+
+fn part_of(c: u32, big: bool) -> WordPart {
+    if is_space(c) { return .Blank }
+    if big || c == '_' { return .Letter }
+    if std.text.Char.check(c) is .Some(x) && std.text.is_alphanumeric(x) { .Letter } else { .Sign }
+}
+
+/// The cells of one row, each with its first character.
+priv fn Vt.glyphs(v: Vt, y: u64) -> Vec<Mark> needs { Gh } {
+    let out: Vec<Mark> = []
+    v.read_marks(y, false, mut out)
+    out.retain { m => m.first }
+    out
+}
+
+// --- Copy mode moves by words ---
+
+@derive(Copy, Eq)
+enum Hop { Next, Previous, End }
+
+/// A walk along the text, cell by cell. The end of a line that does not wrap is a blank of its own.
+priv struct Walk { y: u64, i: u64 = 0, row: Vec<Mark>, total: u64 }
+
+priv const LINE_END: u16 = 0xffff
+
+priv fn Vt.walk_row(v: Vt, y: u64) -> Vec<Mark> needs { Gh } {
+    let out = v.glyphs(y)
+    if !v.wraps(y) || out.len() == 0 { out.push(Mark { c: ' ', x: LINE_END, to_x: LINE_END, y, first: true, last: true }) }
+    out
+}
+
+priv fn Walk.step(mut w: Walk, v: Vt, ahead: bool) -> bool needs { Gh } {
+    if ahead {
+        if w.i + 1 < w.row.len() { w.i += 1; return true }
+        if w.y + 1 >= w.total { return false }
+        w.y += 1
+        w.row = v.walk_row(w.y)
+        w.i = 0
+    } else {
+        if w.i > 0 { w.i -= 1; return true }
+        if w.y == 0 { return false }
+        w.y -= 1
+        w.row = v.walk_row(w.y)
+        w.i = w.row.len() - 1
+    }
+    true
+}
+
+/// Where the next word begins, or where this one ends. `big` ones end only at blanks.
+fn Vt.hop(v: Vt, from: Point, hop: Hop, big: bool) -> Point needs { Gh } {
+    let w = Walk { y: from.y, row: v.walk_row(from.y), total: v.bar().total }
+    w.i = at_cell(w.row, from) ?? 0
+    let ahead = hop != Hop.Previous
+    let now = part_of(w.row[w.i].c, big)
+    if !w.step(v, ahead) { return from }
+    if hop == Hop.Next && now != WordPart.Blank { while part_of(w.row[w.i].c, big) == now { if !w.step(v, true) { return from } } }
+    while part_of(w.row[w.i].c, big) == WordPart.Blank { if !w.step(v, ahead) { return from } }
+    let best = Point { x: w.row[w.i].x, y: w.y }
+    if hop == Hop.Next { return best }
+    let word = part_of(w.row[w.i].c, big)
+    while w.step(v, ahead) && part_of(w.row[w.i].c, big) == word { best = Point { x: w.row[w.i].x, y: w.y } }
+    best
+}
+
+/// The first or the last cell of a row with text in it.
+fn Vt.text_edge(v: Vt, y: u64, last: bool) -> u16 needs { Gh } {
+    let out: u16 = 0
+    for m in v.glyphs(y) {
+        if is_space(m.c) { continue }
+        out = m.x
+        if !last { return out }
+    }
+    out
+}
+
+/// The next empty line, or the one before. Without one it stays.
+fn Vt.paragraph(v: Vt, y: u64, ahead: bool) -> u64 needs { Gh } {
+    let total = v.bar().total
+    let from = if ahead { y + 1 } else if y > PARAGRAPH_ROWS { y - PARAGRAPH_ROWS } else { 0 }
+    let to = if ahead { std.num.min<u64>(y + 1 + PARAGRAPH_ROWS, total) } else { y }
+    if from >= to { return y }
+    let text = v.rows_text(from, to)
+    let (at, row, best) = (0u64, from, y)
+    while row < to && at <= text.len() {
+        let end = std.bytes.find_byte(text, at, text.len(), '\n')
+        if std.text.from_utf8_lossy(text[at..end]).trim() == "" {
+            if ahead { return row }
+            best = row
+        }
+        at = end + 1
+        row += 1
+    }
+    // Ghostty leaves out empty lines at the end.
+    if row >= to { best } else if ahead { row } else { to - 1 }
+}
+
+// --- What a double click and a link take ---
+
+/// The cells of the line around a row, or what of it is near.
+priv fn Vt.near(v: Vt, y: u64) -> Vec<Mark> needs { Gh } {
+    let (from, to, total) = (y, y, v.bar().total)
+    while from > 0 && y - from < NEAR_ROWS && v.wraps(from - 1) { from -= 1 }
+    while to + 1 < total && to - y < NEAR_ROWS && v.wraps(to) { to += 1 }
+    let out: Vec<Mark> = []
+    for r in from..to + 1 { for m in v.glyphs(r) { out.push(m) } }
+    out
+}
+
+/// The cell at a place, or else the last one before it in the row.
+priv fn at_cell(line: [Mark], p: Point) -> Option<u64> {
+    let out: Option<u64> = .None
+    for i in 0..line.len() { if line[i].y == p.y && line[i].x <= p.x { out = .Some(i) } }
+    out
+}
+
+/// What a double click takes: a link, a path in quotes, or else the word.
+fn Vt.word_at(v: Vt, p: Point) -> Option<(Point, Point)> needs { Gh } {
+    let line = v.near(p.y)
+    let at = at_cell(line, p)?
+    let span = url_span(line, at) ?? path_span(line, at) ?? word_span(line, at)?
+    .Some((Point { x: line[span.0].x, y: line[span.0].y }, Point { x: line[span.1].to_x, y: line[span.1].y }))
+}
+
+priv fn holds_at(line: [Mark], at: u64, text: str) -> bool {
+    if at + text.len() > line.len() { return false }
+    for i in 0..text.len() { if line[at + i].c != text.byte(i).to_u32() { return false } }
+    true
+}
+
+priv fn url_span(line: [Mark], at: u64) -> Option<(u64, u64)> {
+    let from: u64 = 0
+    while from <= at && from < line.len() {
+        if line[from].c != 'h' || !(holds_at(line, from, "http://") || holds_at(line, from, "https://")) {
+            from += 1
+            continue
+        }
+        let to = from
+        while to + 1 < line.len() && !is_space(line[to + 1].c) { to += 1 }
+        if at <= to {
+            while to > from && hangs(line[from..to + 1]) { to -= 1 }
+            return if at <= to { .Some((from, to)) } else { .None }
+        }
+        from = to + 1
+    }
+    .None
+}
+
+/// Whether the last character ends the sentence around a link, and not the link.
+priv fn hangs(url: [Mark]) -> bool {
+    let last = url[url.len() - 1].c
+    let open: u32 = match last {
+        '"' | '\'' | '`' | '.' | ',' | ';' | ':' | '!' | '?' => return true
+        ')' => '('
+        ']' => '['
+        '}' => '{'
+        '>' => '<'
+        _ => return false
+    }
+    let depth: i64 = 0
+    for m in url[0..url.len() - 1] { if m.c == open { depth += 1 } else if m.c == last { depth -= 1 } }
+    depth <= 0
+}
+
+priv fn path_span(line: [Mark], at: u64) -> Option<(u64, u64)> {
+    if line[at].c is '"' | '\'' | '`' { return .None }
+    let quotes: [u32; 3] = ['"', '\'', '`']
+    for quote in quotes {
+        let open: Option<u64> = .None
+        let slashes: u64 = 0
+        for i in 0..line.len() {
+            let c = line[i].c
+            let escaped = slashes % 2 == 1
+            slashes = if c == '\\' { slashes + 1 } else { 0 }
+            if c != quote || escaped { continue }
+            let .Some(from) = open else { open = .Some(i); continue }
+            if from < at && at < i && line[from + 1..i].any({ m => m.c == '/' }) { return .Some((from + 1, i - 1)) }
+            open = .None
+        }
+    }
+    .None
+}
+
+priv fn parts_words(c: u32) -> bool {
+    is_space(c) || (c is '|' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '!' | '（' | '）' | '：' | '、' | '。' | '，')
+}
+
+priv fn word_span(line: [Mark], at: u64) -> Option<(u64, u64)> {
+    if parts_words(line[at].c) { return .None }
+    let (from, to) = (at, at)
+    while from > 0 && !parts_words(line[from - 1].c) { from -= 1 }
+    while to + 1 < line.len() && !parts_words(line[to + 1].c) { to += 1 }
+    while from <= to && (line[from].c is '<' | '"' | '\'' | '`') { from += 1 }
+    if from < to && line[to].c == '$' && closes(line[to - 1].c) { to -= 1 }
+    while from <= to && closes(line[to].c) {
+        if to == 0 { return .None }
+        to -= 1
+    }
+    if from <= at && at <= to { .Some((from, to)) } else { .None }
+}
+
+priv fn closes(c: u32) -> bool { c is '>' | '"' | '\'' | '`' | '.' | ':' | '?' }
+
+/// A link and its cells.
+struct WebLink { url: str, from: Point, to: Point }
+
+/// The link at a place: one that the program made, or else an address in the text.
+fn Vt.link_at(v: Vt, p: Point) -> Option<WebLink> needs { Gh } {
+    let url = v.link_of(p)
+    if url != "" {
+        if !is_web(url) { return .None }
+        let (total, from, to) = (v.bar().total, p, p)
+        for _n in 0..LINK_CELLS {
+            if from.x == 0 && from.y == 0 { break }
+            let next = if from.x > 0 { Point { x: from.x - 1, y: from.y } } else { Point { x: v.cols - 1, y: from.y - 1 } }
+            if v.link_of(next) != url { break }
+            from = next
+        }
+        for _n in 0..LINK_CELLS {
+            if to.x + 1 >= v.cols && to.y + 1 >= total { break }
+            let next = if to.x + 1 < v.cols { Point { x: to.x + 1, y: to.y } } else { Point { x: 0, y: to.y + 1 } }
+            if v.link_of(next) != url { break }
+            to = next
+        }
+        return .Some(WebLink { url, from, to })
+    }
+    let line = v.near(p.y)
+    let span = url_span(line, at_cell(line, p)?)?
+    let (a, b) = (line[span.0], line[span.1])
+    let (from, to) = (Point { x: a.x, y: a.y }, Point { x: b.to_x, y: b.y })
+    .Some(WebLink { url: v.text_between(from, to), from, to })
+}
+
+fn is_web(url: str) -> bool { url.starts_with("http://") || url.starts_with("https://") }
+
+/// The link that a program put on a cell, or nothing.
+priv fn Vt.link_of(v: Vt, p: Point) -> str needs { Gh } {
+    let (at, n) = (GridRef {}, 0u64)
+    if Gh.grid_ref(v.term, move GridPoint { tag: 2, x: p.x, y: p.y.to_u32() }, mut at) != 0 { return "" }
+    // The cell after a wide character does not know.
+    if p.x > 0 && v.width_at(p.x, p.y) == 2 { return v.link_of(Point { x: p.x - 1, y: p.y }) }
+    let room: Vec<u8> = Vec.zeroed_u8(256)
+    let r = Gh.grid_link(at, mut room, mut n)
+    if r == OUT_OF_SPACE {
+        room = Vec.zeroed_u8(n)
+        r = Gh.grid_link(at, mut room, mut n)
+    }
+    if r != 0 || n == 0 { return "" }
+    room.truncate(n)
+    room.into_str_lossy()
+}

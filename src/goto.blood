@@ -1,68 +1,169 @@
-/// The window that finds a pane.
+/// The finder: every workspace, pane and child agent, with a search and a filter by state.
 namespace jane
 
-/// The panes that match what was typed: (pane, label).
-fn App.goto_key(mut a: App, query: str, at: u64, p: Press) {
-    let found = a.goto_rows(query)
-    if p.code == terminal.KEY_ENTER {
-        if at < found.len() { a.show_pane(found[at].0) }
+struct Goto { f: Finder }
+
+fn App.open_goto(mut a: App) {
+    let f = Finder { picked: .Some(.Pane { id: a.pane() }), all: a.spots() }
+    f.sift()
+    a.open(.Goto { w: Goto { f } })
+}
+
+fn Goto.paste(move w: Goto, text: str) -> Goto {
+    w.f.paste(text)
+    w
+}
+
+/// To the first pane of the next workspace, or of the one before.
+priv fn Finder.section(mut f: Finder, ahead: bool) {
+    let own = f.at()
+    while own > 0 && !f.all[f.shown[own]].is_head() { own -= 1 }
+    let found: Option<u64> = .None
+    for i in 1..f.shown.len() {
+        if !f.all[f.shown[i - 1]].is_space() || f.all[f.shown[i]].is_head() { continue }
+        if ahead && i - 1 > own { found = .Some(i); break }
+        if !ahead && i - 1 < own { found = .Some(i) }
+    }
+    if found is .Some(i) { f.go(i) }
+}
+
+/// Goes to a place. False when that is not possible now.
+fn App.go_to(mut a: App, p: Option<Spot>) -> bool needs { Gh, std.sys.Random } {
+    let .Some(s) = p else { return false }
+    if s.stale { return false }
+    if s.to is .Machine { name } {
+        if !a.model.spaces.any({ x => x.machine == name }) { return false }
+        a.show_machine(name)
+        return true
+    }
+    if s.to is .Agent { child, .. } && child != "" { a.peek(child) } else { a.click(s.to.clone()) }
+    true
+}
+
+fn App.goto_key(mut a: App, move w: Goto, p: Press) needs { Gh, std.sys.Random } {
+    let c = p.code
+    let typing = w.f.searching
+    if c == terminal.KEY_ESCAPE {
+        if !typing { return }
+        w.f.searching = false
+    }
+    else if c == terminal.KEY_ENTER { if a.go_to(w.f.spot()) { return } }
+    else if c == terminal.KEY_UP || p.is_ctrl('p') { w.f.step(-1) }
+    else if c == terminal.KEY_DOWN || p.is_ctrl('n') { w.f.step(1) }
+    else if c == terminal.KEY_PAGE_UP { w.f.step(-8) }
+    else if c == terminal.KEY_PAGE_DOWN { w.f.step(8) }
+    else if typing { w.f.type_key(p) }
+    else if p.is_ctrl('d') { w.f.step(8) }
+    else if p.is_ctrl('u') { w.f.step(-8) }
+    else if p.is_bare() {
+        if c == terminal.KEY_LEFT { w.f.section(false) }
+        else if c == terminal.KEY_RIGHT { w.f.section(true) }
+        else if c == terminal.KEY_HOME { w.f.go(0) }
+        else if c == terminal.KEY_END || c == 'G' { w.f.go(w.f.shown.len()) }
+        else if c == 'j' { w.f.step(1) }
+        else if c == 'k' { w.f.step(-1) }
+        else if c == 'q' { return }
+        else if c == '/' { w.f.seek() }
+        else if c == terminal.KEY_BACKSPACE {
+            w.f.mood = .None
+            w.f.change()
+        }
+        else if mood_key(c) is .Some(m) { w.f.filter(m) }
+    }
+    a.keep(.Goto { w })
+}
+
+fn App.goto_mouse(mut a: App, move w: Goto, m: Poke) -> bool needs { Gh, std.sys.Random } {
+    let changed = false
+    if m.kind == terminal.MOUSE_SCROLL_UP || m.kind == terminal.MOUSE_SCROLL_DOWN { w.f.step(if m.kind == terminal.MOUSE_SCROLL_UP { -3 } else { 3 }) }
+    else if w.f.scroll.mouse(m, 3) {
+        // The chosen row stays among those that show.
+        w.f.go(std.num.min<u64>(std.num.max<u64>(w.f.at(), w.f.scroll.first), w.f.scroll.first + w.f.scroll.page - 1))
+    }
+    else if m.on is .Search { if m.pressed() { w.f.seek() } }
+    else if !(m.on is .Nothing) && w.f.shown.find_index({ i => w.f.all[i].to == m.on }) is .Some(at) {
+        if m.pressed() && a.go_to(.Some(w.f.all[w.f.shown[at]].clone())) { return true }
+        changed = at != w.f.at()
+        if changed && (m.pressed() || m.kind == terminal.MOUSE_MOVE) { w.f.picked = .Some(m.on.clone()) }
+    }
+    a.keep_quiet(.Goto { w })
+    changed
+}
+
+fn App.draw_goto(mut a: App, mut g: terminal.Grid, mut w: Goto) -> HostCursor {
+    let look = a.config.theme
+    let bg = look.panel_bg
+    let f = std.mem.take(mut w.f)
+    f.all = a.spots()
+    f.sift()
+    let inner = a.draw_panel(mut g, 116, 42, look.accent)
+    let cursor = HostCursor {}
+    if a.window.h >= 3 && a.window.w > 12 { let _ = put(mut g, a.window.x + 2, a.window.y, a.window.w - 4, " Go to ", on(ink(look.accent), bg)) }
+    // The search, and how much it found.
+    let n: u64 = 0
+    for i in f.shown { if !f.all[i].is_head() { n += 1 } }
+    let count = if n == 1 { "1 terminal" } else { "$n terminals" }
+    let line = Box4 { h: 1, ..inner }
+    let room = less(inner.w, width_of(count) + 1)
+    let said = if f.searching { " / " } else if f.mood != Mood.None { " / ${f.mood.word()}" } else if f.field.text != "" { " / ${f.field.text}" } else { " / search agents and terminals" }
+    let _ = put(mut g, line.x, line.y, room, said, on(ink(if f.searching { look.text } else { look.overlay0 }), bg))
+    if f.searching { cursor = f.field.draw(mut g, Box4 { x: line.x + 3, w: less(room, 3), ..line }, on(ink(look.text), bg)) }
+    if inner.w > width_of(count) + 8 { put_right(mut g, line, line.y, count, on(ink(look.overlay0), bg)) }
+    a.hit(line, .Search)
+    // A small window gives its rows to the list first.
+    let (top, below): (u16, u16) = if inner.h >= 10 { (2, 3) } else if inner.h >= 6 { (1, 1) } else { (1, 0) }
+    if top > 1 { let _ = put(mut g, inner.x, inner.y + 1, inner.w, "─".repeat(inner.w.to_u64()), on(ink(look.overlay0), bg)) }
+    let body = Box4 { y: inner.y + top, h: less(inner.h, top + below), ..inner }
+    let at = f.at()
+    f.scroll.fit(f.shown.len(), body.h.to_u64())
+    if f.scroll.held is .None { f.scroll.show(at) }
+    f.scroll.first = std.num.min<u64>(f.scroll.first, f.scroll.most)
+    let rows = f.scroll.draw(mut g, body, look)
+    if f.shown.len() == 0 { let _ = put(mut g, rows.x, rows.y, rows.w, " No matching agents or terminals", on(ink(look.overlay0), bg)) }
+    let many = f.all.len() > 0 && f.all[0].to is .Machine { .. }
+    for i in 0..rows.h {
+        let k = f.scroll.first + i.to_u64()
+        if k >= f.shown.len() { break }
+        let row = Box4 { y: rows.y + i, h: 1, ..rows }
+        let host = f.all[f.shown[k]].to is .Machine { .. }
+        let last = k + 1 >= f.shown.len() || f.all[f.shown[k + 1]].is_head()
+        a.draw_spot(mut g, row, f.all[f.shown[k]], k == at, last, if many && !host { 2 } else { 0 })
+        a.hit(row, f.all[f.shown[k]].to.clone())
+    }
+    if below == 3 && f.shown.len() > 0 {
+        let p = f.all[f.shown[at]]
+        let _ = put(mut g, inner.x + 1, inner.bottom() - 3, less(inner.w, 1), p.detail, on(ink(look.subtext0), bg))
+        let _ = put(mut g, inner.x + 1, inner.bottom() - 2, less(inner.w, 1), p.meta, on(ink(look.overlay0), bg))
+    }
+    if below > 0 {
+        let keys = if f.searching { " search type · move ↑↓/ctrl+n/p · open enter · back esc" } else { " ↑↓/j/k rows · ←→ workspace · / search · a/b/w/i/d filter · enter open · esc close" }
+        let _ = put(mut g, inner.x, inner.bottom() - 1, inner.w, keys, on(ink(look.overlay0), bg))
+    }
+    w.f = move f
+    cursor
+}
+
+priv fn App.draw_spot(a: App, mut g: terminal.Grid, row: Box4, p: Spot, chosen: bool, last: bool, indent: u16) {
+    let look = a.config.theme
+    let plain = chosen || p.stale
+    let base = if p.stale { on(faint(look.overlay0), if chosen { look.surface0 } else { look.panel_bg }) } else if chosen { look.badge(look.accent) } else { on(ink(look.text), look.panel_bg) }
+    if p.is_head() { base = terminal.style_full(base.fg, base.bg, terminal.attr_with(base.attr, terminal.ATTR_BOLD)) }
+    fill(mut g, row, base.bg)
+    let soft = if plain { base } else { on(ink(look.overlay0), look.panel_bg) }
+    if p.is_head() {
+        let x = put(mut g, row.x + 1 + indent, row.y, less(row.w, 2 + indent), p.label, base)
+        let left = Box4 { x: x + 1, w: less(row.right(), x + 2), ..row }
+        if p.meta != "" && left.w > 3 { put_right(mut g, left, row.y, p.meta, if p.light is .Some(c) && !chosen { on(if p.stale { faint(c) } else { ink(c) }, look.panel_bg) } else { soft }) }
         return
     }
-    let down = p.code == terminal.KEY_DOWN || (p.code == 'n' && (p.mods & terminal.MOD_CTRL) != 0)
-    let up = p.code == terminal.KEY_UP || (p.code == 'p' && (p.mods & terminal.MOD_CTRL) != 0)
-    if down { a.open(.Goto { query: query.clone(), at: if at + 1 < found.len() { at + 1 } else { at } }) }
-    else if up { a.open(.Goto { query: query.clone(), at: if at > 0 { at - 1 } else { 0 } }) }
-    else { a.open(.Goto { query: edited(query, p), at: 0 }) }
-}
-
-fn App.draw_goto(mut a: App, mut g: terminal.Grid, query: str, at: u64) -> HostCursor {
-    let look = a.config.theme
-    let inner = a.draw_window(mut g, 80, 20, "go to")
-    let lead = put(mut g, inner.x, inner.y + 1, 2, "> ", on(bold(look.accent), look.panel_bg))
-    let x = put(mut g, lead, inner.y + 1, less(inner.w, 3), query, on(ink(look.text), look.panel_bg))
-    let rows = a.goto_rows(query)
-    let room = less(inner.h, 3).to_u64()
-    let start = if at >= room { at + 1 - room } else { 0 }
-    for i in 0..room {
-        if start + i >= rows.len() { break }
-        let y = inner.y + 3 + i.to_u16()
-        let here = start + i == at
-        let bg = if here { look.active_row_bg } else { look.panel_bg }
-        let row = Box4 { x: inner.x, y, w: inner.w, h: 1 }
-        fill(mut g, row, bg)
-        let _ = put(mut g, inner.x + 1, y, less(inner.w, 1), rows[start + i].1, on(ink(if here { look.text } else { look.subtext0 }), bg))
-        a.hit(row, .Pane { id: rows[start + i].0.clone() })
-    }
-    HostCursor { x, y: inner.y + 1, shown: true, shape: .BarBlink }
-}
-
-fn App.goto_rows(a: App, query: str) -> Vec<(str, str)> {
-    let out: Vec<(str, str)> = []
-    let want = std.text.ascii_lower_str(query)
-    for i in 0..a.slot.doc.spaces.len() {
-        let space = a.space_name(i)
-        for j in 0..a.slot.doc.spaces[i].tabs.len() {
-            let panes: Vec<(str, str)> = []
-            a.slot.doc.spaces[i].tabs[j].root.panes(mut panes)
-            for p in panes {
-                let what = if a.term_at(p.1) is .Some(k) { "${a.terms[k].live_name}  ${still(a.terms[k].title)}" } else { p.1.clone() }
-                let label = "$space / ${a.tab_name(i, j)}  $what"
-                if want == "" || matches(std.text.ascii_lower_str(label), want) { out.push((p.0.clone(), label)) }
-            }
-        }
-    }
-    out
-}
-
-/// Whether the letters of `want` appear in `label` in that order.
-fn matches(label: str, want: str) -> bool {
-    let at: u64 = 0
-    let (text, letters) = (std.bytes.of_str(label), std.bytes.of_str(want))
-    for c in letters {
-        if c == ' ' { continue }
-        let found = std.bytes.find_byte(text, at, text.len(), c)
-        if found >= text.len() { return false }
-        at = found + 1
-    }
-    true
+    let side: u16 = if row.w >= 64 { 24 } else if row.w >= 36 { 12 } else { 0 }
+    let end = row.right() - side
+    let x = row.x + indent + p.depth * 2 - 1
+    x = put(mut g, x, row.y, less(end, x), if last { "└─ " } else { "├─ " }, soft)
+    if p.here { x = put(mut g, x, row.y, less(end, x), "◆ ", base) }
+    x = put(mut g, x, row.y, less(end, x), a.glyph(p.mood), if plain { base } else { on(ink(p.mood.color(look)), look.panel_bg) })
+    let _ = put(mut g, x + 1, row.y, less(end, x + 2), p.label, base)
+    if side == 0 { return }
+    let _ = put(mut g, end + 1, row.y, 11, if p.depth > 1 { "child" } else if p.agent != "" { p.agent.clone() } else { "terminal" }, soft)
+    if side == 24 { let _ = put(mut g, end + 13, row.y, 11, if p.mood == Mood.None { "shell" } else if p.mood == Mood.Unknown { "" } else { p.mood.word() }, soft) }
 }

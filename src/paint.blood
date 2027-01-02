@@ -71,6 +71,7 @@ fn App.take_screens(mut a: App) needs { Gh } {
             let fresh = std.mem.replace(mut a.panes[i].next, Vt.none())
             fresh.scroll_as(a.panes[i].vt)
             a.panes[i].vt.become(move fresh)
+            a.loosen(i)
             a.panes[i].stale = false
             a.panes[i].synced_ns = if a.panes[i].vt.mode(MODE_SYNC) { now() } else { 0 }
             a.panes[i].alternate = a.panes[i].vt.alternate()
@@ -89,6 +90,7 @@ priv fn App.take_history(mut a: App, i: u64) needs { Gh } {
     let fresh = std.mem.replace(mut a.panes[i].load, Vt.none())
     fresh.scroll_as(a.panes[i].vt)
     a.panes[i].vt.become(move fresh)
+    a.loosen(i)
     a.panes[i].channel = a.panes[i].load_channel
     a.panes[i].serial = a.panes[i].load_serial
     a.panes[i].owed = a.panes[i].load_owed
@@ -108,10 +110,7 @@ priv fn App.take_history(mut a: App, i: u64) needs { Gh } {
 /// at the end have no line.
 fn Vt.lines(v: Vt, from: u64, to: u64) -> Vec<str> needs { Gh } {
     if v.term == 0 || to <= from { return [] }
-    let what = GridSelection {}
-    if Gh.grid_ref(v.term, move GridPoint { tag: 2, x: 0, y: from.to_u32() }, mut what.start) != 0 { return [] }
-    if Gh.grid_ref(v.term, move GridPoint { tag: 2, x: v.cols - 1, y: (to - 1).to_u32() }, mut what.end) != 0 { return [] }
-    let text = v.text_of(what, false)
+    let text = v.rows_text(from, to)
     let out: Vec<str> = []
     for l in text.into_str_lossy().split("\n") { out.push(l.trim_end().clone()) }
     while out.len() > 0 && out[out.len() - 1] == "" { out.truncate(out.len() - 1) }

@@ -13,8 +13,6 @@ const ERROR_NS: u64 = 5_000_000_000
 const NOTE_NS: u64 = 2_000_000_000
 const BUSY_NS: u64 = 1_000_000_000
 const CARDS_WAITING: u64 = 8
-/// Windows up to this width get a line in place of a card.
-const NARROW: u16 = 64
 
 @derive(Copy, Eq)
 enum Tint { Red, Yellow, Blue, Green, Accent, Gray }
@@ -232,13 +230,13 @@ fn App.draw_messages(mut a: App, mut g: terminal.Grid) {
         top += 1
     }
     if a.messages.card is .Some(c) {
-        let area = if screen.w <= NARROW { draw_card_line(mut g, screen, top, c, look) } else { draw_card(mut g, screen, top, if c.pane == "" { .TopRight } else { a.config.toasts.corner }, c, look) }
+        let area = if a.regions.narrow { draw_card_line(mut g, screen, top, c, look) } else { draw_card(mut g, screen, top, if c.pane == "" { .TopRight } else { a.config.toasts.corner }, c, look) }
         a.messages.card_area = area
         a.messages.areas.push(area)
     }
     let note = if a.messages.note != "" { a.messages.note.clone() } else if a.messages.busy != "" && now() >= a.messages.busy_from { a.messages.busy.clone() } else { "" }
     if note == "" { return }
-    let room = if screen.w <= NARROW { screen } else { a.regions.surface }
+    let room = if a.regions.narrow { screen } else { a.regions.surface }
     let w = std.num.min<u16>(width_of(note) + 4, room.w)
     if w < 4 || room.h < 3 { return }
     let at = a.config.toasts.copy_corner

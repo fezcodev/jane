@@ -1,5 +1,8 @@
 /// The layout that all clients of hc share: spaces, their tabs, and each tab's tree of panes.
 /// Members this program does not know are kept and written back.
+///
+/// Every machine has a layout of its own, and the same id can be in two of them. So here each id and each address on
+/// a linked machine has its name in front, `box/p1`, as hc says it for terminals. Only what is stored goes without.
 namespace jane
 
 struct Member { key: str, value: std.json.Value }
@@ -23,16 +26,18 @@ struct Node {
 
 struct Tab { id: str, name: str = "", root: Node, extra: Vec<Member> = [] }
 
-struct Space { id: str, name: str = "", folder: str = "", tabs: Vec<Tab> = [], extra: Vec<Member> = [] }
+/// `machine` is the linked machine that the space is on, empty for the one where hc is.
+struct Space { machine: str = "", id: str, name: str = "", folder: str = "", tabs: Vec<Tab> = [], extra: Vec<Member> = [] }
 
 struct Doc { spaces: Vec<Space> = [], extra: Vec<Member> = [] }
 
 @derive(Copy, Eq)
 enum Side { Left, Right, Up, Down }
 
-/// A change to the layout, kept until hc has taken it, and made again on a newer layout.
+/// A change to the layout, kept until hc has taken it, and made again on a newer layout. That one may have it
+/// already, when the answer to a write was lost, so doing it twice must be the same as once.
 enum Edit {
-    NewSpace { space: str, folder: str, tab: str, pane: str, term: str }
+    NewSpace { space: str, name: str, folder: str, tab: str, pane: str, term: str }
     NewTab { space: str, tab: str, pane: str, term: str, after: str }
     Split { target: str, column: bool, pane: str, term: str, wrap: str }
     ClosePane { pane: str }
@@ -42,10 +47,23 @@ enum Edit {
     RenameTab { tab: str, name: str }
     RenameSpace { space: str, name: str }
     RenamePane { pane: str, name: str }
-    Weigh { node: str, index: u64, first: f64, second: f64 }
-    Swap { tab: str, a: str, b: str }
-    MoveTab { tab: str, by: i64 }
+    /// Shares the room of two neighbors in `node`, which both must still be there side by side.
+    Weigh { node: str, one: str, other: str, first: f64, second: f64 }
+    /// `ahead` says that `a` comes before `b` until they are swapped.
+    Swap { tab: str, a: str, b: str, ahead: bool }
+    MoveTab { tab: str, to: u64 }
+    /// Puts them before another space, in this order. Without one they go to the end.
+    MoveSpaces { spaces: Vec<str>, before: str }
     Adopt { space: str, tab: str, term: str, folder: str, pane: str, wrap: str, after: str }
+}
+
+/// An id of a machine's layout as this program uses it.
+fn qualified(machine: str, id: str) -> str { if machine == "" || id == "" { id.clone() } else { "$machine/$id" } }
+
+/// The other way round, for what is stored.
+fn bare(machine: str, id: str) -> str {
+    let n = machine.len()
+    if n > 0 && id.len() > n && id.starts_with(machine) && id.byte(n) == '/' { id[n + 1..id.len()].clone() } else { id.clone() }
 }
 
 fn text_of(v: std.json.Value, key: str) -> str {
@@ -75,39 +93,86 @@ fn extras(v: std.json.Value, known: [str]) -> Vec<Member> {
     out
 }
 
-fn Node.read(v: std.json.Value) -> Node {
-    let n = Node { id: text_of(v, "id"), title: text_of(v, "title"), hidden: flag_of(v, "hidden"), active: text_of(v, "active") }
+priv fn is_text(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.is_str() } else { true } }
+
+priv fn is_flag(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.is_bool() || x.is_null() } else { true } }
+
+priv fn node_trouble(v: std.json.Value) -> str {
+    if !v.is_object() { return "something in a tab is no object" }
+    for key in ["id", "type"] { if !is_text(v, key) { return "a pane or split with a strange $key" } }
+    for key in ["title", "active"] { if !is_text(v, key) && !(v.get_view(key) is .Some(x) && x.is_null()) { return "a pane or split with a strange $key" } }
+    for key in ["hidden", "closable", "resizable"] { if !is_flag(v, key) { return "a pane or split with a strange $key" } }
+    if v.get_view("size") is .Some(size) && !size.is_null() && !size.is_object() { return "a pane or split with a strange size" }
+    let kind = text_of(v, "type")
+    if kind == "block" { return if v.get_view("content") is .Some(c) && c.is_object() { "" } else { "a pane without content" } }
+    if kind != "row" && kind != "column" && kind != "stack" { return "a split of the unknown type \"$kind\"" }
+    let .Some(kids) = v.get_view("children") else { return "a split without children" }
+    let .List { items } = kids else { return "a split without children" }
+    for i in 0..items.len() {
+        let why = node_trouble(items[i])
+        if why != "" { return why }
+    }
+    ""
+}
+
+/// Why this program cannot read a stored layout, or nothing. It never writes one that it cannot read, because that
+/// would lose what a newer program put there.
+fn trouble_in(v: std.json.Value) -> str {
+    if v.is_null() { return "" }
+    if !v.is_object() { return "it is no object" }
+    let .Some(spaces) = v.get_view("spaces") else { return "" }
+    let .List { items } = spaces else { return "its spaces are no list" }
+    for i in 0..items.len() {
+        for key in ["id", "name", "folder"] { if !is_text(items[i], key) { return "a space with a strange $key" } }
+        if !items[i].is_object() { return "a space is no object" }
+        let .Some(tabs) = items[i].get_view("tabs") else { continue }
+        let .List { items: list } = tabs else { return "the tabs of a space are no list" }
+        for j in 0..list.len() {
+            if !list[j].is_object() { return "a tab is no object" }
+            for key in ["id", "name"] { if !is_text(list[j], key) { return "a tab with a strange $key" } }
+            if list[j].get_view("root") is .Some(root) {
+                let why = node_trouble(root)
+                if why != "" { return why }
+            }
+        }
+    }
+    ""
+}
+
+fn Node.read(v: std.json.Value, machine: str) -> Node {
+    let n = Node { id: qualified(machine, text_of(v, "id")), title: text_of(v, "title"), hidden: flag_of(v, "hidden"), active: qualified(machine, text_of(v, "active")) }
     let kind = text_of(v, "type")
     n.shape = if kind == "column" { .Column } else if kind == "stack" { .Stack } else if kind == "block" { .Block } else { .Row }
+    // What has more in it than this program knows stays in `extra` as a whole.
     let plain = false
     if v.get_view("content") is .Some(content) {
-        n.term = text_of(content, "terminal")
-        plain = n.term != ""
+        n.term = qualified(machine, text_of(content, "terminal"))
+        plain = n.term != "" && content.len() == 1
     }
     let weighted = false
     if v.get_view("size") is .Some(size) && size.get_view("weight") is .Some(w) {
-        n.weight = w.as_f64() ?? 0.0
-        weighted = true
+        n.weight = std.num.max<f64>(w.as_f64() ?? 0.0, 0.0)
+        weighted = n.weight > 0.0 && size.len() == 1
     }
     if v.get_view("children") is .Some(kids) && kids is .List { items } {
-        for i in 0..items.len() { n.kids.push(Node.read(items[i])) }
+        for i in 0..items.len() { n.kids.push(Node.read(items[i], machine)) }
     }
     n.extra = extras(v, ["id", "title", "hidden", "active", "type", "children"])
     n.extra.retain { m => !((plain && m.key == "content") || (weighted && m.key == "size")) }
     n
 }
 
-fn Doc.read(v: std.json.Value) -> Doc {
+fn Doc.read(v: std.json.Value, machine: str) -> Doc {
     let d = Doc { extra: extras(v, ["spaces"]) }
     if v.get_view("spaces") is .Some(spaces) && spaces is .List { items } {
         for i in 0..items.len() {
             let sv = items[i]
-            let s = Space { id: text_of(sv, "id"), name: text_of(sv, "name"), folder: text_of(sv, "folder"), extra: extras(sv, ["id", "name", "folder", "tabs"]) }
+            let s = Space { machine: machine.clone(), id: qualified(machine, text_of(sv, "id")), name: text_of(sv, "name"), folder: text_of(sv, "folder"), extra: extras(sv, ["id", "name", "folder", "tabs"]) }
             if sv.get_view("tabs") is .Some(tabs) && tabs is .List { items: tab_items } {
                 for j in 0..tab_items.len() {
                     let tv = tab_items[j]
-                    let root = if tv.get_view("root") is .Some(r) { Node.read(r) } else { Node { id: "" } }
-                    s.tabs.push(Tab { id: text_of(tv, "id"), name: text_of(tv, "name"), root: move root, extra: extras(tv, ["id", "name", "root"]) })
+                    let root = if tv.get_view("root") is .Some(r) { Node.read(r, machine) } else { Node { id: "" } }
+                    s.tabs.push(Tab { id: qualified(machine, text_of(tv, "id")), name: text_of(tv, "name"), root: move root, extra: extras(tv, ["id", "name", "root"]) })
                 }
             }
             d.spaces.push(move s)
@@ -127,38 +192,47 @@ fn put_extras(mut out: str, extra: Vec<Member>) {
     }
 }
 
-fn Node.write(n: Node, mut out: str) {
+fn Node.has_extra(n: Node, key: str) -> bool { n.extra.any({ m => m.key == key }) }
+
+/// Whether the node allows something that is allowed when it says nothing, such as `closable`.
+fn Node.allows(n: Node, key: str) -> bool {
+    for m in n.extra { if m.key == key { return m.value.as_bool() ?? true } }
+    true
+}
+
+fn Node.write(n: Node, machine: str, mut out: str) {
     let kind = match n.shape { .Row => "row", .Column => "column", .Stack => "stack", .Block => "block" }
-    out.push("{\"id\":${quote(n.id)},\"type\":\"$kind\"")
+    out.push("{\"id\":${quote(bare(machine, n.id))},\"type\":\"$kind\"")
     if n.shape == Shape.Block {
-        if n.term != "" { out.push(",\"content\":{\"terminal\":${quote(n.term)}}") }
+        if n.term != "" && !n.has_extra("content") { out.push(",\"content\":{\"terminal\":${quote(bare(machine, n.term))}}") }
     } else {
         out.push(",\"children\":[")
         for i in 0..n.kids.len() {
             if i > 0 { out.push(",") }
-            n.kids[i].write(mut out)
+            n.kids[i].write(machine, mut out)
         }
         out.push("]")
     }
-    if n.weight > 0.0 { out.push(",\"size\":{\"weight\":${n.weight}}") }
-    if n.active != "" { out.push(",\"active\":${quote(n.active)}") }
+    if n.weight > 0.0 && !n.has_extra("size") { out.push(",\"size\":{\"weight\":${n.weight}}") }
+    if n.active != "" { out.push(",\"active\":${quote(bare(machine, n.active))}") }
     if n.title != "" { out.push(",\"title\":${quote(n.title)}") }
     if n.hidden { out.push(",\"hidden\":true") }
     put_extras(mut out, n.extra)
     out.push("}")
 }
 
-fn Doc.write(d: Doc) -> str {
+/// The layout of `machine` as it is stored.
+fn Doc.write(d: Doc, machine: str) -> str {
     let out = "{\"spaces\":["
     for i in 0..d.spaces.len() {
         let s = d.spaces[i]
         if i > 0 { out.push(",") }
-        out.push("{\"id\":${quote(s.id)},\"name\":${quote(s.name)},\"folder\":${quote(s.folder)},\"tabs\":[")
+        out.push("{\"id\":${quote(bare(machine, s.id))},\"name\":${quote(s.name)},\"folder\":${quote(s.folder)},\"tabs\":[")
         for j in 0..s.tabs.len() {
             let t = s.tabs[j]
             if j > 0 { out.push(",") }
-            out.push("{\"id\":${quote(t.id)},\"name\":${quote(t.name)},\"root\":")
-            t.root.write(mut out)
+            out.push("{\"id\":${quote(bare(machine, t.id))},\"name\":${quote(t.name)},\"root\":")
+            t.root.write(machine, mut out)
             put_extras(mut out, t.extra)
             out.push("}")
         }
@@ -197,6 +271,13 @@ fn Node.first_pane(n: Node) -> str {
     ""
 }
 
+/// The panes that can be seen, in their order.
+fn Node.in_view(n: Node, mut out: Vec<str>) {
+    if n.hidden { return }
+    if n.is_pane() { out.push(n.id.clone()) }
+    if n.shape == Shape.Stack { if n.shown_child() is .Some(i) { n.kids[i].in_view(mut out) } } else { for k in n.kids { k.in_view(mut out) } }
+}
+
 fn Node.last_pane(n: Node) -> str {
     if n.is_pane() { return n.id.clone() }
     for i in 0..n.kids.len() {
@@ -214,6 +295,25 @@ fn Node.shown_child(n: Node) -> Option<u64> {
 
 fn pane_node(id: str, term: str) -> Node { Node { id: id.clone(), shape: .Block, term: term.clone() } }
 
+/// An empty row or column in the place of `old`, which gives it its size.
+priv fn wrapped(mut old: Node, axis: Shape, id: str) -> Node {
+    let outer = Node { id: id.clone(), shape: axis }
+    outer.sized_as(old)
+    old.resize(0.0)
+    outer
+}
+
+/// Takes over the size of another node.
+fn Node.sized_as(mut n: Node, other: Node) {
+    n.resize(other.weight)
+    for m in other.extra { if m.key == "size" { n.extra.push(m.clone()) } }
+}
+
+fn Node.resize(mut n: Node, weight: f64) {
+    n.extra.retain { m => m.key != "size" }
+    n.weight = weight
+}
+
 /// Puts `fresh` right of or below `target`. False when the target is not in this tree.
 fn Node.split(mut n: Node, target: str, column: bool, fresh: Node, wrap: str) -> bool {
     let axis: Shape = if column { .Column } else { .Row }
@@ -221,14 +321,15 @@ fn Node.split(mut n: Node, target: str, column: bool, fresh: Node, wrap: str) ->
         if n.kids[i].id == target {
             if n.shape == axis {
                 let half = (if n.kids[i].weight > 0.0 { n.kids[i].weight } else { 1.0 }) / 2.0
-                n.kids[i].weight = half
+                // One with a fixed size keeps it.
+                if n.kids[i].weight > 0.0 || !n.kids[i].has_extra("size") { n.kids[i].resize(half) }
                 let added = fresh.clone()
                 added.weight = half
                 n.kids.insert(i + 1, move added) ?? ()
             } else {
                 let old = n.kids.remove(i) catch { NotFound => return false }
-                let outer = Node { id: wrap.clone(), shape: axis, weight: old.weight }
-                old.weight = 0.0
+                if n.active == target { n.active = wrap.clone() }
+                let outer = wrapped(mut old, axis, wrap)
                 outer.kids.push(move old)
                 outer.kids.push(fresh.clone())
                 n.kids.insert(i, move outer) ?? ()
@@ -240,21 +341,23 @@ fn Node.split(mut n: Node, target: str, column: bool, fresh: Node, wrap: str) ->
     false
 }
 
-fn Node.remove(mut n: Node, id: str) -> bool {
+/// Takes out the pane that shows `term`, or without one the pane `id`. A split can have the same id.
+fn Node.remove(mut n: Node, id: str, term: str) -> bool {
     for i in 0..n.kids.len() {
-        if n.kids[i].id == id {
+        if if term != "" { n.kids[i].term == term } else { n.kids[i].is_pane() && n.kids[i].id == id } {
             let gone = n.kids.remove(i) catch { NotFound => return false }
             if n.is_line() && n.kids.len() > 0 {
                 let heir = if i > 0 { i - 1 } else { 0 }
+                let fixed = gone.has_extra("size") || n.kids[heir].has_extra("size")
                 let kept = if n.kids[heir].weight > 0.0 { n.kids[heir].weight } else { 1.0 }
-                n.kids[heir].weight = kept + (if gone.weight > 0.0 { gone.weight } else { 1.0 })
+                if !fixed { n.kids[heir].weight = kept + (if gone.weight > 0.0 { gone.weight } else { 1.0 }) }
             }
-            if n.shape == Shape.Stack && n.active == id {
+            if n.shape == Shape.Stack && n.active == gone.id {
                 n.active = if n.kids.len() == 0 { "" } else { n.kids[std.num.min<u64>(i, n.kids.len() - 1)].id.clone() }
             }
             return true
         }
-        if n.kids[i].remove(id) { return true }
+        if n.kids[i].remove(id, term) { return true }
     }
     false
 }
@@ -267,7 +370,7 @@ fn Node.collapse(mut n: Node) {
     for k in mut n.kids {
         if k.is_line() && k.kids.len() == 1 {
             let only = k.kids.pop() catch { NotFound => return }
-            only.weight = k.weight
+            only.sized_as(k)
             std.mem.swap(mut k, mut only)
         }
     }
@@ -287,8 +390,9 @@ fn Node.replace(mut n: Node, id: str, with: Node) -> bool {
     for k in mut n.kids {
         if k.id == id {
             let next = with.clone()
-            next.weight = k.weight
+            next.sized_as(k)
             std.mem.swap(mut k, mut next)
+            if n.active == id { n.active = with.id.clone() }
             return true
         }
         if k.replace(id, with) { return true }
@@ -296,13 +400,33 @@ fn Node.replace(mut n: Node, id: str, with: Node) -> bool {
     false
 }
 
-fn Node.weigh(mut n: Node, id: str, index: u64, first: f64, second: f64) {
-    if n.id == id && index + 1 < n.kids.len() {
-        n.kids[index].weight = first
-        n.kids[index + 1].weight = second
+/// Whether the pane `a` comes before `b`.
+fn Node.ahead(n: Node, a: str, b: str) -> bool {
+    let panes: Vec<(str, str)> = []
+    n.panes(mut panes)
+    for p in panes { if p.0 == a || p.0 == b { return p.0 == a } }
+    false
+}
+
+/// The next one after a child. A hidden one between them has no room to share.
+priv fn Node.after(n: Node, index: u64) -> Option<u64> { if n.kids[index + 1..n.kids.len()].find_index({ k => !k.hidden }) is .Some(k) { .Some(index + 1 + k) } else { .None } }
+
+/// The ids of a child and of the next one that shows.
+fn Node.neighbors(n: Node, index: u64) -> Option<(str, str)> {
+    if index >= n.kids.len() { return .None }
+    if n.after(index) is .Some(k) { .Some((n.kids[index].id.clone(), n.kids[k].id.clone())) } else { .None }
+}
+
+fn Node.weigh(mut n: Node, id: str, one: str, other: str, first: f64, second: f64) {
+    if n.id == id {
+        let .Some(i) = n.kids.find_index({ k => k.id == one }) else { return }
+        let .Some(k) = n.after(i) else { return }
+        if n.kids[k].id != other { return }
+        n.kids[i].resize(first)
+        n.kids[k].resize(second)
         return
     }
-    for k in mut n.kids { k.weigh(id, index, first, second) }
+    for k in mut n.kids { k.weigh(id, one, other, first, second) }
 }
 
 fn Node.retitle(mut n: Node, id: str, title: str) {
@@ -312,8 +436,61 @@ fn Node.retitle(mut n: Node, id: str, title: str) {
 
 fn Doc.space_index(d: Doc, id: str) -> Option<u64> { d.spaces.find_index { s => s.id == id } }
 
+/// How often the layout has an id, by what has it. Another program can have saved one twice, and then nobody can say
+/// which of the two is meant.
+fn Doc.count_panes(d: Doc, id: str) -> u64 {
+    let n: u64 = 0
+    for s in d.spaces {
+        for t in s.tabs {
+            let panes: Vec<(str, str)> = []
+            t.root.panes(mut panes)
+            for p in panes { if p.0 == id { n += 1 } }
+        }
+    }
+    n
+}
+
+fn Doc.count_tabs(d: Doc, id: str) -> u64 {
+    let n: u64 = 0
+    for s in d.spaces { for t in s.tabs { if t.id == id { n += 1 } } }
+    n
+}
+
+fn Doc.count_spaces(d: Doc, id: str) -> u64 {
+    let n: u64 = 0
+    for s in d.spaces { if s.id == id { n += 1 } }
+    n
+}
+
+/// Why something cannot be closed, or nothing. Closing ends programs, so there must be no doubt which ones.
+fn Doc.keeps(d: Doc, e: Edit) -> str {
+    let (what, n) = match e {
+        .ClosePane { pane } => {
+            if d.place(pane) is .Some(at) && d.spaces[at.0].tabs[at.1].root.find(pane) is .Some(node) && !node.allows("closable") { return "the layout does not allow to close this pane" }
+            ("panes", d.count_panes(pane))
+        }
+        .CloseTab { tab } => ("tabs", d.count_tabs(tab))
+        .CloseSpace { space } => ("workspaces", d.count_spaces(space))
+        _ => return ""
+    }
+    if n > 1 { "the layout has $n $what with the same id, so nothing was closed" } else { "" }
+}
+
+/// Every terminal in the layout.
+fn Doc.terms(d: Doc) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in d.spaces { for t in s.tabs { for x in terms_in(t.root) { out.push(x.clone()) } } }
+    out
+}
+
+fn Doc.tab_place(d: Doc, id: str) -> Option<(u64, u64)> {
+    for i in 0..d.spaces.len() { if d.spaces[i].tabs.find_index({ t => t.id == id }) is .Some(j) { return .Some((i, j)) } }
+    .None
+}
+
 /// Where a tab or anything inside one is: its space and its tab.
 fn Doc.place(d: Doc, id: str) -> Option<(u64, u64)> {
+    if id == "" { return .None }
     for i in 0..d.spaces.len() {
         for j in 0..d.spaces[i].tabs.len() {
             if d.spaces[i].tabs[j].id == id || d.spaces[i].tabs[j].root.holds(id) { return .Some((i, j)) }
@@ -343,11 +520,26 @@ fn Doc.close_tab(mut d: Doc, i: u64, j: u64) {
     }
 }
 
-fn Doc.close_pane(mut d: Doc, pane: str) {
-    let .Some(at) = d.place(pane) else { return }
-    let _ = d.spaces[at.0].tabs[at.1].root.remove(pane)
-    d.spaces[at.0].tabs[at.1].root.collapse()
-    if d.spaces[at.0].tabs[at.1].root.first_pane() == "" { d.close_tab(at.0, at.1) }
+/// Takes a pane out: the one that shows `term`, or without one the pane `id`. False when there is none.
+priv fn Doc.close_pane(mut d: Doc, id: str, term: str) -> bool {
+    for i in 0..d.spaces.len() {
+        for j in 0..d.spaces[i].tabs.len() {
+            let root = d.spaces[i].tabs[j].root
+            // Another program can save a tab that is only the pane itself.
+            if root.is_pane() {
+                if if term != "" { root.term == term } else { root.id == id } { d.close_tab(i, j); return true }
+                continue
+            }
+            if !d.spaces[i].tabs[j].root.remove(id, term) { continue }
+            d.spaces[i].tabs[j].root.collapse()
+            // A pane without an id counts too.
+            let left: Vec<(str, str)> = []
+            d.spaces[i].tabs[j].root.panes(mut left)
+            if left.len() == 0 { d.close_tab(i, j) }
+            return true
+        }
+    }
+    false
 }
 
 fn new_tab(id: str, pane: str, term: str) -> Tab {
@@ -358,14 +550,23 @@ fn new_tab(id: str, pane: str, term: str) -> Tab {
 
 fn Doc.split(mut d: Doc, target: str, column: bool, pane: str, term: str, wrap: str) {
     let .Some(at) = d.place(target) else { return }
+    if d.spaces[at.0].tabs[at.1].root.id == target && d.spaces[at.0].tabs[at.1].root.is_pane() {
+        let outer = Node { id: wrap.clone(), shape: if column { .Column } else { .Row } }
+        std.mem.swap(mut d.spaces[at.0].tabs[at.1].root, mut outer)
+        d.spaces[at.0].tabs[at.1].root.kids.push(move outer)
+        d.spaces[at.0].tabs[at.1].root.kids.push(pane_node(pane, term))
+        return
+    }
     let _ = d.spaces[at.0].tabs[at.1].root.split(target, column, pane_node(pane, term), wrap)
 }
 
-fn Doc.apply(mut d: Doc, e: Edit) {
+/// Makes a change. What it is about may be gone, and then it does nothing.
+fn Doc.apply(mut d: Doc, machine: str, e: Edit) {
+    if d.keeps(e) != "" { return }
     match e {
-        .NewSpace { space, folder, tab, pane, term } => {
+        .NewSpace { space, name, folder, tab, pane, term } => {
             if d.space_index(space) is .Some(_) || d.pane_of(term) != "" { return }
-            let s = Space { id: space.clone(), folder: folder.clone() }
+            let s = Space { machine: machine.clone(), id: space.clone(), name: name.trim(), folder: folder.clone() }
             s.tabs.push(new_tab(tab, pane, term))
             d.spaces.push(move s)
         }
@@ -378,21 +579,21 @@ fn Doc.apply(mut d: Doc, e: Edit) {
         .Split { target, column, pane, term, wrap } => {
             if d.pane_of(term) == "" { d.split(target, column, pane, term, wrap) }
         }
-        .ClosePane { pane } => d.close_pane(pane)
-        .CloseTab { tab } => { if d.place(tab) is .Some(at) { d.close_tab(at.0, at.1) } }
+        .ClosePane { pane } => { if pane != "" { let _ = d.close_pane(pane, "") } }
+        .CloseTab { tab } => { if d.tab_place(tab) is .Some(at) { d.close_tab(at.0, at.1) } }
         .CloseSpace { space } => { if d.space_index(space) is .Some(i) { let _ = d.spaces.try_remove(i) } }
         .Gone { term } => {
-            let pane = d.pane_of(term)
-            if pane != "" { d.close_pane(pane) }
+            while term != "" && d.close_pane("", term) {}
         }
-        .RenameTab { tab, name } => { if d.place(tab) is .Some(at) { d.spaces[at.0].tabs[at.1].name = name.trim() } }
+        .RenameTab { tab, name } => { if d.tab_place(tab) is .Some(at) { d.spaces[at.0].tabs[at.1].name = name.trim() } }
         .RenameSpace { space, name } => { if d.space_index(space) is .Some(i) { d.spaces[i].name = name.trim() } }
         .RenamePane { pane, name } => { if d.place(pane) is .Some(at) { d.spaces[at.0].tabs[at.1].root.retitle(pane, name.trim()) } }
-        .Weigh { node, index, first, second } => {
-            if d.place(node) is .Some(at) { d.spaces[at.0].tabs[at.1].root.weigh(node, index, first, second) }
+        .Weigh { node, one, other, first, second } => {
+            if d.place(node) is .Some(at) { d.spaces[at.0].tabs[at.1].root.weigh(node, one, other, first, second) }
         }
-        .Swap { tab, a, b } => {
-            let .Some(at) = d.place(tab) else { return }
+        .Swap { tab, a, b, ahead } => {
+            let .Some(at) = d.tab_place(tab) else { return }
+            if a == b || d.spaces[at.0].tabs[at.1].root.ahead(a, b) != ahead { return }
             let one = d.spaces[at.0].tabs[at.1].root.find(a)
             let two = d.spaces[at.0].tabs[at.1].root.find(b)
             if one is .Some(x) && two is .Some(y) {
@@ -402,22 +603,31 @@ fn Doc.apply(mut d: Doc, e: Edit) {
                 let _ = d.spaces[at.0].tabs[at.1].root.replace("swap", y)
             }
         }
-        .MoveTab { tab, by } => {
-            let .Some(at) = d.place(tab) else { return }
-            let n = d.spaces[at.0].tabs.len()
-            let to = if by > 0 { (at.1 + 1) % n } else { (at.1 + n - 1) % n }
+        .MoveTab { tab, to } => {
+            let .Some(at) = d.tab_place(tab) else { return }
+            let to = std.num.min<u64>(to, d.spaces[at.0].tabs.len() - 1)
             let moved = d.spaces[at.0].tabs.remove(at.1) catch { NotFound => return }
             d.spaces[at.0].tabs.insert(to, move moved) ?? ()
+        }
+        .MoveSpaces { spaces, before } => {
+            if spaces.contains(before) || (before != "" && d.space_index(before) is .None) { return }
+            let moved: Vec<Space> = []
+            for id in spaces { if d.space_index(id) is .Some(i) && d.spaces.try_remove(i) is .Some(s) { moved.push(move s) } }
+            let at = d.space_index(before) ?? d.spaces.len()
+            for s in move moved {
+                d.spaces.insert(at, move s) ?? ()
+                at += 1
+            }
         }
         .Adopt { space, tab, term, folder, pane, wrap, after } => {
             if d.pane_of(term) != "" { return }
             let .Some(i) = d.space_index(space) else {
-                let s = Space { id: space.clone(), folder: folder.clone() }
+                let s = Space { machine: machine.clone(), id: space.clone(), folder: folder.clone() }
                 s.tabs.push(new_tab(tab, pane, term))
                 d.spaces.push(move s)
                 return
             }
-            if d.place(tab) is .Some(at) {
+            if d.tab_place(tab) is .Some(at) {
                 let last = d.spaces[at.0].tabs[at.1].root.last_pane()
                 if last != "" { d.split(last, false, pane, term, wrap) }
                 return
@@ -428,38 +638,30 @@ fn Doc.apply(mut d: Doc, e: Edit) {
     }
 }
 
-/// hc's copy of the layout, and the edits that hc has not taken yet.
-struct Slot {
-    ready: bool = false
-    base: str = ""
-    version: u64 = 0
-    doc: Doc = Doc {}
-    queue: Vec<Edit> = []
-    /// How many edits of the queue are on their way, and the layout they make.
-    sent: u64 = 0
-    sent_text: str = ""
-    reading: bool = false
-    stale: bool = true
-    known: u64 = 0
+/// The space, tab, pane or terminal that a change is about, whose machine is the one that gets it.
+fn Edit.about(e: Edit) -> str {
+    match e {
+        .NewSpace { space, .. } | .NewTab { space, .. } | .CloseSpace { space } | .RenameSpace { space, .. } | .Adopt { space, .. } => space.clone()
+        .Split { target, .. } => target.clone()
+        .ClosePane { pane } | .RenamePane { pane, .. } => pane.clone()
+        .CloseTab { tab } | .RenameTab { tab, .. } | .Swap { tab, .. } | .MoveTab { tab, .. } => tab.clone()
+        .Gone { term } => term.clone()
+        .MoveSpaces { spaces, .. } => if spaces.len() > 0 { spaces[0].clone() } else { "" }
+        .Weigh { node, .. } => node.clone()
+    }
 }
 
-fn Slot.rebase(mut s: Slot) {
-    let v = std.json.Value.parse(s.base) ?? std.json.Value.Null
-    let d = Doc.read(v)
-    for e in s.queue { d.apply(e) }
-    s.doc = move d
+/// The terminal that a change puts into the layout, or empty.
+fn Edit.brings(e: Edit) -> str {
+    match e { .NewSpace { term, .. } | .NewTab { term, .. } | .Split { term, .. } | .Adopt { term, .. } => term.clone(), _ => "" }
 }
 
-fn Slot.edit(mut s: Slot, move e: Edit) {
-    s.doc.apply(e)
-    s.queue.push(move e)
-}
-
-fn Slot.took(mut s: Slot, version: u64) {
-    s.queue.drop_front(std.num.min<u64>(s.sent, s.queue.len()))
-    s.sent = 0
-    s.base = std.mem.take(mut s.sent_text)
-    s.version = version
-    s.stale = s.known > version
-    s.rebase()
+/// The same change with another terminal.
+fn Edit.with(e: Edit, term: str) -> Edit {
+    match e {
+        .NewSpace { space, name, folder, tab, pane, .. } => .NewSpace { space: space.clone(), name: name.clone(), folder: folder.clone(), tab: tab.clone(), pane: pane.clone(), term: term.clone() }
+        .NewTab { space, tab, pane, after, .. } => .NewTab { space: space.clone(), tab: tab.clone(), pane: pane.clone(), term: term.clone(), after: after.clone() }
+        .Split { target, column, pane, wrap, .. } => .Split { target: target.clone(), column, pane: pane.clone(), term: term.clone(), wrap: wrap.clone() }
+        _ => e.clone()
+    }
 }

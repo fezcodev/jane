@@ -1,0 +1,46 @@
+/// Links in the text: ctrl shows the one under the mouse, and a click with ctrl opens it on this machine.
+namespace jane
+
+/// Where the mouse is over a terminal, with ctrl held.
+struct Hover { address: str, x: u16, y: u16 }
+
+/// Opens an address with what the system has for it. A browser that starts with it outlives both the job and jane.
+priv const OPEN_LINK: str = "if [ \"$$(uname)\" = Darwin ]; then o=open; else o=xdg-open; fi
+(trap '' HUP; exec \"$$o\" \"$$1\") </dev/null >/dev/null 2>&1 &"
+
+priv fn App.links_on(a: App) -> bool { a.config.ui.mouse_capture && a.mode == Mode.Terminal && !a.covered() && a.host_focused }
+
+priv fn App.link_under(a: App, mods: u8, x: u16, y: u16) -> Option<Hover> {
+    if (mods & terminal.MOD_CTRL) == 0 || !a.links_on() { return .None }
+    let t = a.tiles.tiles.find_index({ t => t.content.has(x, y) })?
+    let c = a.tiles.tiles[t].content
+    .Some(Hover { address: a.tiles.tiles[t].term.clone(), x: x - c.x, y: y - c.y })
+}
+
+/// Remembers where the mouse is, if it can be on a link there.
+fn App.hover_link(mut a: App, moving: bool, mods: u8, x: u16, y: u16) {
+    let next: Option<Hover> = if moving && a.drag is .None { a.link_under(mods, x, y) } else { .None }
+    if next is .None && a.hover is .None { return }
+    for h in [a.hover.clone(), next.clone()] { if h is .Some(o) && a.pane_at(o.address) is .Some(i) { a.soak(i) } }
+    a.hover = move next
+}
+
+/// The link in a terminal that the mouse is on.
+fn App.hovered(a: App, i: u64) -> Option<WebLink> needs { Gh } {
+    let .Some(h) = a.hover.clone() else { return .None }
+    if h.address != a.panes[i].address || !a.links_on() { return .None }
+    a.panes[i].vt.link_at(Point { x: h.x, y: a.panes[i].vt.bar().offset + h.y.to_u64() })
+}
+
+/// A click with ctrl. False when there is no link.
+fn App.open_link(mut a: App, mods: u8, x: u16, y: u16) -> bool needs { Gh } {
+    let .Some(h) = a.link_under(mods, x, y) else { return false }
+    let .Some(i) = a.pane_at(h.address) else { return false }
+    let .Some(w) = a.panes[i].vt.link_at(Point { x: h.x, y: a.panes[i].vt.bar().offset + h.y.to_u64() }) else { return false }
+    // The program does not hear of the button, and not of its release either.
+    a.drag = .Held
+    a.hover = .None
+    a.soak(i)
+    a.start(.Forget, "/bin/sh", ["-c", OPEN_LINK, "sh", w.url], 10)
+    true
+}

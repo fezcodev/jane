@@ -1,137 +1,181 @@
 /// The settings. Everything reads them from `App.config`; nothing else reads the file.
+///
+/// A setting has the same path here as in the file, so `[ui] confirm_close` is `config.ui.confirm_close`.
 namespace jane
 
-/// Whether jane opens in a terminal of another hc.
-@derive(Copy)
-struct Experimental { allow_nested: bool = false }
-
-@derive(Copy)
-struct Updating { version_check: bool = true }
-
 struct Config {
+    /// The colors that count now.
     theme: Theme
-    prefix: Chord
-    binds: Vec<Bind>
-    /// How wide the sidebar is when it is open.
-    sidebar: u16 = 26
-    experimental: Experimental = Experimental {}
-    update: Updating = Updating {}
+    themes: ThemeChoice = ThemeChoice {}
+    keys: Keymap
+    terminal: TerminalSettings = TerminalSettings {}
+    ui: Ui = Ui {}
+    worktrees: WorktreeSettings = WorktreeSettings {}
+    update: UpdateSettings = UpdateSettings {}
+    advanced: AdvancedSettings = AdvancedSettings {}
+    experimental: ExperimentalSettings = ExperimentalSettings {}
+    core: CoreSettings = CoreSettings {}
+    /// Whether programs may show images, from `terminal.kitty_graphics` or its older place.
+    images: bool = true
+    /// Everything around the panes: `chrome.blood`.
+    chrome: Chrome
     /// Notifications, sounds and the title of the window: `telling.blood` and `titles.blood`.
     toasts: Toasts = Toasts {}
     sounds: Sounds = Sounds {}
     window_title: WindowTitle
-    /// Panes show images, and programs that ask hear so.
-    images: bool = true
     /// What is wrong in the file, in the words that the user sees.
     problems: Vec<str> = []
+    /// Whether the file is TOML at all.
+    priv readable: bool = true
 }
 
-fn Config.standard() -> Config {
-    let c = Config { theme: Theme.terminal(), prefix: Chord { code: 'b', mods: terminal.MOD_CTRL }, binds: [], window_title: WindowTitle.read(WINDOW_TITLE) }
-    c.bind_rest([])
-    c
-}
+fn Config.standard() -> Config { Config { theme: ThemeChoice {}.theme("cyan", false), keys: Keymap.standard(), chrome: Chrome.standard(), window_title: WindowTitle.read(WINDOW_TITLE) } }
 
-/// Where the file is, unless `--config` names another.
-fn config_path(home: str) -> str needs { std.sys.Env } { "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"}/jane/config.toml" }
-
-/// Reads the file. Without one, or where it makes no sense, the defaults count.
+/// Reads the file at the start. Without one the defaults count.
 fn Config.load(path: str) -> Config needs { std.sys.Fs } {
-    let text = std.sys.Fs.read(path) catch {
-        std.sys.IoError { kind, .. } => {
+    match config_text(path) {
+        .Ok(text) => Config.read(text)
+        .Err(why) => {
             let c = Config.standard()
-            if kind != std.sys.IoKind.NotFound { c.problems.push("cannot read $path") }
-            return c
+            c.problems.push("config: $why; jane uses its defaults")
+            c
         }
     }
-    Config.read(text)
 }
 
+/// The settings in a text. All or nothing: after a value of the wrong kind the defaults count.
 fn Config.read(text: [u8]) -> Config {
-    let c = Config.standard()
-    let v = toml.parse_bytes(text) catch {
+    let (c, whole) = Config.standard().read_over(text, false)
+    if whole { return c }
+    let plain = Config.standard()
+    plain.problems = c.problems.clone()
+    plain.problems[0].push("; jane uses its defaults")
+    plain
+}
+
+/// Reads a changed text over the settings that count now. A section that cannot be used keeps what it had, and the
+/// problems say so. `.None` when the text as a whole makes no sense; `problems` then say why.
+fn Config.again(mut old: Config, text: [u8]) -> Option<Config> {
+    let (c, _) = old.read_over(text, true)
+    if !c.readable {
+        old.problems = c.problems.clone()
+        old.problems[0].push("; jane keeps its settings")
+        return .None
+    }
+    // What programs were told about images cannot be taken back.
+    if c.images != old.images {
+        c.images = old.images
+        c.problems.push("config: terminal.kitty_graphics counts from the next start of jane")
+    }
+    .Some(move c)
+}
+
+/// Reads a text over these settings. A section with a value of the wrong kind keeps what it had.
+/// `again` is a reload, which also keeps what worked. Also says whether all sections count.
+priv fn Config.read_over(old: Config, text: [u8], again: bool) -> (Config, bool) {
+    let c = old.clone()
+    c.problems.clear()
+    c.readable = true
+    let v = toml.parse_bytes(without_mark(text)) catch {
         toml.Error { line, msg, .. } => {
             c.problems.push("config line $line: $msg")
-            return c
+            c.readable = false
+            return (c, false)
         }
     }
-    let toml.Value.Table { entries } = v else { return c }
-    for e in entries {
-        match e.key {
-            "theme" => c.read_theme(e.value)
-            "keys" => c.read_keys(e.value)
-            "ui" => c.read_ui(e.value)
-            "terminal" => { if e.value.get_bool("kitty_graphics") is .Some(on) { c.images = on } }
-            "experimental" => { if e.value.get("allow_nested") is .Some(v) && v is .Bool { v: on } { c.experimental.allow_nested = on } }
-            "update" => { if e.value.get("version_check") is .Some(v) && v is .Bool { v: on } { c.update.version_check = on } }
-            _ => c.problems.push("config: jane does not know [${e.key}]")
-        }
+    let file = Section.of("", v)
+    let onboarding = file.maybe_flag("onboarding")
+    // Each section is read whole before any of it counts.
+    let f = Findings { again, wrong: file.wrong.clone() }
+
+    let s = file.table("theme")
+    let themes = ThemeChoice.read(mut s)
+    if f.takes(mut s) { c.themes = move themes }
+
+    s = file.table("keys")
+    let keys = Keymap.read(mut s)
+    if f.takes(mut s) { c.keys = move keys }
+
+    s = file.table("terminal")
+    let term = TerminalSettings.read(mut s)
+    if f.takes(mut s) { c.terminal = move term }
+
+    s = file.table("ui")
+    let ui = Ui.read(mut s)
+    let chrome = Chrome.read(mut s)
+    let (toast, sound) = (s.table("toast"), s.table("sound"))
+    let (toasts, sounds, title) = (Toasts.read(mut toast), Sounds.read(mut sound), s.window_title())
+    s.join(move toast)
+    s.join(move sound)
+    if f.takes(mut s) {
+        c.ui = move ui
+        c.toasts = toasts
+        c.sounds = move sounds
+        c.window_title = move title
+        c.chrome = move chrome
     }
-    c
-}
 
-priv fn Config.read_theme(mut c: Config, v: toml.Value) {
-    if v.get_str("name") is .Some(name) {
-        if Theme.named(name) is .Some(t) { c.theme = t } else { c.problems.push("config: there is no theme $name") }
+    s = file.table("worktrees")
+    let worktrees = WorktreeSettings { directory: s.text("directory", "~/.herdr/worktrees") }
+    if f.takes(mut s) { c.worktrees = move worktrees }
+
+    s = file.table("update")
+    let update = UpdateSettings { preview: s.choice("channel", ["stable", "preview"], 0) == 1, version_check: s.flag("version_check", true), manifest_check: s.flag("manifest_check", true) }
+    if f.takes(mut s) { c.update = move update }
+
+    s = file.table("advanced")
+    let most: u64 = 1 << 40
+    // The older name counts when the newer one is not there.
+    let scrollback = s.number("scrollback_lines", 10_000_000, 0, most)
+    let advanced = AdvancedSettings { scrollback_limit_bytes: s.number("scrollback_limit_bytes", scrollback, 0, most) }
+    if f.takes(mut s) { c.advanced = move advanced }
+
+    s = file.table("experimental")
+    let experimental = ExperimentalSettings.read(mut s)
+    if f.takes(mut s) { c.experimental = move experimental }
+
+    let core = CoreSettings { onboarding }
+    for name in ["session", "server", "remote"] {
+        s = file.table(name)
+        if name == "session" {
+            core.resume_agents_on_restore = s.flag("resume_agents_on_restore", true)
+            core.startup_per_agent_delay_ms = s.number("startup_per_agent_delay_ms", 100, 0, std.u32.MAX.to_u64())
+        } else if name == "server" {
+            core.headless_cols = s.number("headless_cols", 120, 0, 65535)
+            core.headless_rows = s.number("headless_rows", 40, 0, 65535)
+        } else { core.manage_ssh_config = s.flag("manage_ssh_config", true) }
+        let _ = f.takes(mut s)
     }
-    if v.get_table("custom") is .Some(custom) && custom is .Table { entries } {
-        for e in entries {
-            let .Str { v: text } = e.value else { c.problems.push("config: theme.custom.${e.key} must be a text"); continue }
-            let .Some(color) = read_color(text) else { c.problems.push("config: $text is no color"); continue }
-            if !c.theme.set(e.key, color) { c.problems.push("config: there is no color ${e.key}") }
-        }
+    c.core = move core
+
+    for e in file.entries {
+        if file.asked.contains(e.key) { continue }
+        let table = e.value is .Table { .. } | .Array { .. }
+        f.notes.push(if e.key == "toast" { "config: jane does not know [toast]; did you mean [ui.toast]?" } else if table { "config: jane does not know [${plain_key(e.key)}]" } else { "config: jane does not know ${plain_key(e.key)}" })
     }
+    c.images = c.terminal.kitty_graphics ?? c.experimental.kitty_graphics ?? true
+    c.theme = c.themes.theme(c.ui.accent, false)
+    let whole = f.wrong.len() == 0
+    c.problems = move f.wrong
+    c.problems.append_move(move f.notes)
+    if again && f.kept.len() > 0 { c.problems[0].push("; ${std.text.join(f.kept, " and ")} ${if f.kept.len() == 1 { "stays as it was" } else { "stay as they were" }}") }
+    (c, whole)
 }
 
-priv fn Config.read_ui(mut c: Config, v: toml.Value) {
-    if v.get_int("sidebar_width") is .Some(n) { c.sidebar = std.num.min<i64>(std.num.max<i64>(n, 18), 60).to_u16() }
-    c.read_telling(v)
+/// What is found while the sections are read, one after the other.
+priv struct Findings { again: bool, wrong: Vec<str> = [], notes: Vec<str> = [], kept: Vec<str> = [] }
+
+/// Notes what is wrong in a section, and says whether it counts.
+priv fn Findings.takes(mut f: Findings, mut s: Section) -> bool {
+    s.finish()
+    let good = s.wrong.len() == 0 && !(f.again && s.weak)
+    if !good { f.kept.push("[${s.at}]") }
+    f.wrong.append_cloned(s.wrong)
+    f.notes.append_cloned(s.notes)
+    good
 }
 
-/// What the user binds comes first; a default that wants the same key gives way.
-priv fn Config.read_keys(mut c: Config, v: toml.Value) {
-    let .Table { entries } = v else { return }
-    let all = all_known()
-    let set: Vec<str> = []
-    let wanted: Vec<(Bind, str)> = []
-    c.binds.clear()
-    for e in entries {
-        let keys: Vec<str> = []
-        match e.value {
-            .Str { v: one } => keys.push(one.clone())
-            .Array { items } => { for x in items { if x is .Str { v: one } { keys.push(one.clone()) } } }
-            _ => { c.problems.push("config: keys.${e.key} must be a text or a list of texts"); continue }
-        }
-        if e.key == "prefix" {
-            if keys.len() == 1 && Chord.read(keys[0]) is .Some(chord) && !chord.prefixed { c.prefix = chord } else { c.problems.push("config: keys.prefix must be one key") }
-            continue
-        }
-        let .Some(i) = all.find_index({ k => k.name == e.key }) else { c.problems.push("config: there is no action ${e.key}"); continue }
-        set.push(e.key.clone())
-        for k in keys {
-            if read_binds(all[i].act, k) is .Some(made) { for b in made { wanted.push((b, e.key.clone())) } } else { c.problems.push("config: keys.${e.key} cannot be $k") }
-        }
-    }
-    // Only now is the prefix known, wherever it stands in the file.
-    for w in wanted { c.bind(w.0, w.1) }
-    c.bind_rest(set)
-}
-
-/// The prefix itself, before or after the prefix, never gets to an action.
-priv fn Config.is_free(c: Config, chord: Chord) -> bool {
-    !c.binds.any({ x => x.chord == chord }) && !(chord.code == c.prefix.code && chord.mods == c.prefix.mods)
-}
-
-priv fn Config.bind(mut c: Config, b: Bind, name: str) {
-    if c.is_free(b.chord) { c.binds.push(b) } else { c.problems.push("config: keys.$name wants ${b.chord.label()}, which is taken") }
-}
-
-/// Gives every action that is not in `set` its default keys, as far as they are free.
-priv fn Config.bind_rest(mut c: Config, set: [str]) {
-    for k in all_known() {
-        if has(set, k.name) { continue }
-        for b in read_binds(k.act, k.keys) ?? [] {
-            if c.is_free(b.chord) { c.binds.push(b) }
-        }
-    }
+/// Some editors put a mark at the start of a file that says how it is encoded.
+fn without_mark(text: [u8]) -> Vec<u8> {
+    if text.len() >= 3 && text[0] == 0xef && text[1] == 0xbb && text[2] == 0xbf { text[3..text.len()].to_vec() } else { text.to_vec() }
 }

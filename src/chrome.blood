@@ -1,0 +1,338 @@
+/// The settings for everything around the panes: sidebar, tab bar, borders and the narrow layout.
+namespace jane
+
+const MOST_ROWS: u64 = 16
+const MOST_PIECES: u64 = 16
+const MOST_RULES: u64 = 16
+const MOST_ENTRIES: u64 = 16
+
+@derive(Copy, Eq)
+enum Sort { Spaces, Priority }
+
+@derive(Copy, Eq)
+enum PaneBorders { Auto, Always, Off }
+
+/// What a row of the sidebar can show. `Label` is a label of the terminal, written as `$name`.
+@derive(Eq)
+enum Token { Icon, State, Machine, Workspace, Branch, Git, Tab, Pane, Agent, RawTitle, Title, Label { name: str } }
+
+/// What a token says about its own look. The rest comes from the theme.
+@derive(Copy)
+struct TokenLook { fg: Option<terminal.Color> = .None, bold: Option<bool> = .None, dim: Option<bool> = .None }
+
+enum Check { Equals { text: str }, Contains { text: str }, StartsWith { text: str }, Above { n: f64 }, Below { n: f64 } }
+
+/// The first rule that fits the text decides its look.
+struct Rule { check: Check, any_case: bool = false, look: TokenLook = TokenLook {}, hide: bool = false }
+
+struct Piece { token: Token, look: TokenLook = TokenLook {}, rules: Vec<Rule> = [] }
+
+/// An entry at the right end of the tab bar.
+enum BarEntry { Zoom, Hostname, Clock { format: str }, Text { text: str }, Command { line: str, every: u64, limit: u64 } }
+
+struct Chrome {
+    sidebar_width: u16 = 26
+    sidebar_least: u16 = 18
+    sidebar_most: u16 = 36
+    start_collapsed: bool = false
+    /// A collapsed sidebar is gone, and not a rail.
+    collapse_hides: bool = false
+    /// Windows up to this width get the narrow layout.
+    narrow: u16 = 64
+    borders: PaneBorders = .Auto
+    outer_borders: bool = true
+    scrollbars: bool = true
+    gaps: bool = true
+    agent_titles: bool = false
+    hide_lone_tab: bool = false
+    tabs_below: bool = false
+    bar: Vec<BarEntry> = []
+    bar_between: str = " "
+    sort: Sort = .Spaces
+    /// State glyphs differ by their shape, and not only by their color.
+    symbols: bool = false
+    motion: bool = true
+    space_rows: Vec<Vec<Piece>> = []
+    space_gap: u16 = 0
+    agent_rows: Vec<Vec<Piece>> = []
+    agent_gap: u16 = 0
+    /// Rows of their own for some agents.
+    rows_of: Vec<AgentRows> = []
+}
+
+struct AgentRows { agent: str, rows: Vec<Vec<Piece>> }
+
+const AGENT_NAMES: [str; 24] = [
+    "pi", "claude", "codex", "gemini", "cursor", "devin", "agy", "cline", "omp", "mastracode", "opencode", "copilot"
+    "kimi", "kiro", "droid", "amp", "grok", "hermes", "kilo", "qodercli", "qwen", "letta", "maki", "muse"
+]
+
+priv fn plain(tokens: Vec<Token>) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for t in tokens { out.push(Piece { token: t.clone() }) }
+    out
+}
+
+fn Chrome.standard() -> Chrome {
+    Chrome {
+        space_rows: [plain([.Icon, .Workspace]), plain([.Branch, .Git])]
+        agent_rows: [plain([.Icon, .Machine, .Workspace, .Tab]), plain([.Agent])]
+    }
+}
+
+fn Chrome.rows_for(c: Chrome, agent: str) -> Vec<Vec<Piece>> {
+    if c.rows_of.len() > 0 && c.rows_of.find_index({ r => r.agent == agent }) is .Some(i) { return c.rows_of[i].rows.clone() }
+    c.agent_rows.clone()
+}
+
+priv fn spins(rows: Vec<Vec<Piece>>) -> bool { rows.any({ r => r.any({ p => p.token is .RawTitle }) }) }
+
+/// Whether a row shows titles with the spinner that many agents turn in them.
+fn Chrome.shows_spinners(c: Chrome) -> bool { spins(c.agent_rows) || c.rows_of.any({ r => spins(r.rows) }) }
+
+/// How wide the sidebar may be.
+fn Chrome.fit_width(c: Chrome, w: u16) -> u16 { std.num.min<u16>(std.num.max<u16>(w, c.sidebar_least), c.sidebar_most) }
+
+priv fn number_of(v: toml.Value) -> Option<f64> {
+    match v { .Int { v: n } => .Some(n.to_f64()), .Float { v: n } => .Some(n), _ => .None }
+}
+
+/// The number that a text is, if it is one.
+priv fn number_in(text: str) -> Option<f64> {
+    let n = std.num.parse_f64(text) catch { std.Malformed { .. } => return .None }
+    if n - n == 0.0 { .Some(n) } else { .None }
+}
+
+priv fn Rule.fits(r: Rule, text: str) -> bool {
+    match r.check {
+        .Above { n } => { if number_in(text) is .Some(x) { x > n } else { false } }
+        .Below { n } => { if number_in(text) is .Some(x) { x < n } else { false } }
+        .Equals { text: want } => { if r.any_case { std.text.ascii_lower_str(text) == std.text.ascii_lower_str(want) } else { text == want } }
+        .Contains { text: want } => { if r.any_case { std.text.ascii_lower_str(text).contains(std.text.ascii_lower_str(want)) } else { text.contains(want) } }
+        .StartsWith { text: want } => { if r.any_case { std.text.ascii_lower_str(text).starts_with(std.text.ascii_lower_str(want)) } else { text.starts_with(want) } }
+    }
+}
+
+/// How the piece looks with this text, or nothing when a rule hides it.
+fn Piece.look_for(p: Piece, text: str) -> Option<TokenLook> {
+    for r in p.rules {
+        if !r.fits(text) { continue }
+        if r.hide { return .None }
+        return .Some(TokenLook {
+            fg: if r.look.fg is .Some(_) { r.look.fg } else { p.look.fg }
+            bold: if r.look.bold is .Some(_) { r.look.bold } else { p.look.bold }
+            dim: if r.look.dim is .Some(_) { r.look.dim } else { p.look.dim }
+        })
+    }
+    .Some(p.look)
+}
+
+/// The look of the theme, with what the token says itself on top.
+fn TokenLook.over(t: TokenLook, base: terminal.Style) -> terminal.Style {
+    let bits = base.attr.bits
+    if t.bold is .Some(on) { bits = if on { bits | terminal.ATTR_BOLD.bits } else { bits & ~terminal.ATTR_BOLD.bits } }
+    if t.dim is .Some(on) { bits = if on { bits | terminal.ATTR_DIM.bits } else { bits & ~terminal.ATTR_DIM.bits } }
+    terminal.style_full(if t.fg is .Some(c) { c } else { base.fg }, base.bg, terminal.Attr { bits })
+}
+
+/// The settings of `[ui]` that belong to this file.
+fn Chrome.read(mut s: Section) -> Chrome {
+    let plain = Chrome.standard()
+    let c = Chrome {
+        sidebar_width: s.cells("sidebar_width", 26)
+        sidebar_least: s.cells("sidebar_min_width", 18)
+        sidebar_most: s.cells("sidebar_max_width", 36)
+        start_collapsed: s.flag("sidebar_start_collapsed", false)
+        collapse_hides: s.choice("sidebar_collapsed_mode", ["compact", "hidden"], 0) == 1
+        narrow: s.cells("mobile_width_threshold", 64)
+        borders: s.pane_borders()
+        outer_borders: s.flag("pane_outer_borders", true)
+        scrollbars: s.flag("pane_scrollbars", true)
+        gaps: s.flag("pane_gaps", true)
+        agent_titles: s.flag("show_agent_labels_on_pane_borders", false)
+        hide_lone_tab: s.flag("hide_tab_bar_when_single_tab", false)
+        tabs_below: s.choice("tab_bar_position", ["top", "bottom"], 0) == 1
+        bar: s.bar()
+        bar_between: clean_line(s.text("tab_bar_right_separator", " "))
+        sort: if s.choice("agent_panel_sort", ["spaces", "workspaces", "priority"], 0) == 2 { .Priority } else { .Spaces }
+        symbols: s.choice("status_indicators", ["dots", "symbols"], 0) == 1
+        motion: s.flag("logo_motion", true)
+    }
+    // Herdr had it once, and it changes nothing any more.
+    let _ = s.value("agent_panel_scope")
+    if c.sidebar_least > c.sidebar_most {
+        s.weaken("sidebar_min_width", "(${c.sidebar_least}) is greater than sidebar_max_width (${c.sidebar_most}); they are 18 and 36")
+        c.sidebar_least = 18
+        c.sidebar_most = 36
+    }
+    let side = s.table("sidebar")
+    let (spaces, agents) = (side.table("spaces"), side.table("agents"))
+    c.space_rows = spaces.rows("rows", false) ?? plain.space_rows
+    c.space_gap = spaces.cells("row_gap", 0)
+    c.agent_rows = agents.rows("rows", true) ?? plain.agent_rows
+    c.agent_gap = agents.cells("row_gap", 0)
+    let own = agents.table("rows_by_agent")
+    for name in AGENT_NAMES { if own.rows(name, true) is .Some(rows) { c.rows_of.push(AgentRows { agent: name.clone(), rows }) } }
+    agents.join(move own)
+    side.join(move spaces)
+    side.join(move agents)
+    s.join(move side)
+    c
+}
+
+/// Without line breaks and other control characters.
+fn clean_line(text: str) -> str {
+    let out = ""
+    for c in text.chars() { if scalar(c) >= 32 && (scalar(c) < 127 || scalar(c) > 159) { out.push_scalar(scalar(c)) } }
+    out
+}
+
+priv fn Section.cells(mut s: Section, key: str, otherwise: u64) -> u16 { s.number(key, otherwise, 0, 65535).to_u16() }
+
+/// Herdr had true and false here once.
+priv fn Section.pane_borders(mut s: Section) -> PaneBorders {
+    if s.value("pane_borders") is .Some(v) && v is .Bool { v: on } { return if on { .Auto } else { .Off } }
+    [PaneBorders.Auto, PaneBorders.Always, PaneBorders.Off][s.choice("pane_borders", ["auto", "always", "off"], 0)]
+}
+
+/// The list under this key, as far as it may go.
+priv fn Section.list(mut s: Section, key: str) -> Option<Vec<toml.Value>> {
+    let .Some(v) = s.value(key) else { return .None }
+    if v is .Array { items } { return .Some(items.clone()) }
+    s.fail(key, "must be a list")
+    .None
+}
+
+priv fn Section.bar(mut s: Section) -> Vec<BarEntry> {
+    let out: Vec<BarEntry> = []
+    let items = s.list("tab_bar_right") ?? []
+    if items.len() > MOST_ENTRIES { s.note("tab_bar_right", "can have $MOST_ENTRIES entries; the others do not show") }
+    for i in 0..std.num.min<u64>(items.len(), MOST_ENTRIES) {
+        let e = Section.of(s.path("tab_bar_right.$i"), items[i])
+        match e.choice("type", ["zoom", "hostname", "text", "datetime", "command"], 5) {
+            0 => out.push(.Zoom)
+            1 => out.push(.Hostname)
+            2 => out.push(.Text { text: clean_line(e.text("text", "")) })
+            3 => {
+                let format = e.text("format", "%H:%M")
+                if format == "" { e.note("format", "is empty, so the entry does not show") } else { out.push(.Clock { format }) }
+            }
+            4 => {
+                let (line, every, limit) = (e.text("command", ""), e.number("interval_seconds", 5, 0, 1 << 62), e.number("timeout_seconds", 2, 0, 1 << 62))
+                if line.trim() == "" { e.note("command", "is empty, so the entry does not show") }
+                else if every < 1 || every > 31_536_000 { e.note("interval_seconds", "must be from 1 to 31536000, so the entry does not show") }
+                else if limit < 1 || limit > 3600 { e.note("timeout_seconds", "must be from 1 to 3600, so the entry does not show") }
+                else { out.push(.Command { line, every, limit }) }
+            }
+            _ => { if e.wrong.len() == 0 { e.fail("type", "is missing") } }
+        }
+        s.join(move e)
+    }
+    out
+}
+
+/// The rows of a layout of the sidebar. Nothing when there are none, or when something in them is wrong.
+priv fn Section.rows(mut s: Section, key: str, agents: bool) -> Option<Vec<Vec<Piece>>> {
+    let .Some(items) = s.list(key) else { return .None }
+    if items.len() > MOST_ROWS { s.fail(key, "can have $MOST_ROWS rows"); return .None }
+    let out: Vec<Vec<Piece>> = []
+    for row in items {
+        let .Array { items: tokens } = row else { s.fail(key, "must be a list of rows, each a list of tokens"); return .None }
+        if tokens.len() > MOST_PIECES { s.fail(key, "can have $MOST_PIECES tokens in a row"); return .None }
+        let line: Vec<Piece> = []
+        for t in tokens {
+            let .Some(p) = s.piece(key, t, agents) else { return .None }
+            line.push(p)
+        }
+        out.push(move line)
+    }
+    .Some(out)
+}
+
+priv fn Section.piece(mut s: Section, key: str, v: toml.Value, agents: bool) -> Option<Piece> {
+    if v is .Str { v: word } {
+        if Token.read(word, agents) is .Some(token) { return .Some(Piece { token }) }
+        s.fail(key, "has no token \"$word\"; own ones start with $$")
+        return .None
+    }
+    let t = Section.of(s.path(key), v)
+    let word = t.text("token", "")
+    let p = Piece { token: Token.read(word, agents) ?? .Icon, look: t.token_look() }
+    if Token.read(word, agents) is .None { t.fail("token", "cannot be \"$word\"; own ones start with $$") }
+    let rules = t.list("rules") ?? []
+    if rules.len() > MOST_RULES { t.fail("rules", "can have $MOST_RULES entries") }
+    else if rules.len() > 0 && (p.token is .Icon | .Git) { t.fail("rules", "need a token with text") }
+    else {
+        for r in rules {
+            let one = Section.of(t.path("rules"), r)
+            if one.rule() is .Some(rule) { p.rules.push(rule) }
+            t.join(move one)
+        }
+    }
+    let good = t.wrong.len() == 0
+    s.join(move t)
+    if good { .Some(p) } else { .None }
+}
+
+priv fn Section.token_look(mut s: Section) -> TokenLook {
+    let out = TokenLook { bold: s.maybe_flag("bold"), dim: s.maybe_flag("dim") }
+    let fg = s.text("fg", "")
+    if fg == "" { return out }
+    out.fg = read_color(fg)
+    if out.fg is .None { s.fail("fg", "is \"$fg\", which is no color") }
+    out
+}
+
+priv fn Section.rule(mut s: Section) -> Option<Rule> {
+    let checks: Vec<Check> = []
+    for key in ["equals", "contains", "starts_with"] {
+        if s.value(key) is .None { continue }
+        let text = s.text(key, "")
+        checks.push(match key { "equals" => .Equals { text }, "contains" => .Contains { text }, _ => .StartsWith { text } })
+    }
+    for key in ["gt", "lt"] {
+        let .Some(v) = s.value(key) else { continue }
+        let n = number_of(v) ?? 0.0 / 0.0
+        if n - n != 0.0 { s.fail(key, "must be a number") }
+        checks.push(if key == "gt" { .Above { n } } else { .Below { n } })
+    }
+    let any_case = s.maybe_flag("ignore_case")
+    let (look, hide) = (s.token_look(), s.flag("hide", false))
+    if checks.len() != 1 { s.fail("rule", "needs one of equals, contains, starts_with, gt, lt"); return .None }
+    if any_case is .Some(_) && checks[0] is .Above { .. } | .Below { .. } { s.fail("ignore_case", "is only for text"); return .None }
+    .Some(Rule { check: checks[0].clone(), any_case: any_case ?? false, look, hide })
+}
+
+/// The token of this name, when such rows have it.
+fn Token.read(name: str, agents: bool) -> Option<Token> {
+    match name {
+        "state_icon" => return .Some(.Icon)
+        "state_text" => return .Some(.State)
+        "workspace" => return .Some(.Workspace)
+        _ => ()
+    }
+    if !agents {
+        match name {
+            "branch" => return .Some(.Branch)
+            "git_status" => return .Some(.Git)
+            _ => ()
+        }
+    } else {
+        match name {
+            "machine" => return .Some(.Machine)
+            "tab" => return .Some(.Tab)
+            "pane" => return .Some(.Pane)
+            "agent" => return .Some(.Agent)
+            "terminal_title" => return .Some(.RawTitle)
+            "terminal_title_stripped" => return .Some(.Title)
+            _ => ()
+        }
+    }
+    if name.len() < 2 || name.len() > 33 || name.byte(0) != '$' { return .None }
+    for i in 1..name.len() {
+        let b = name.byte(i)
+        let fine = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+        if !fine { return .None }
+    }
+    .Some(.Label { name: name[1..name.len()].clone() })
+}

@@ -1,0 +1,68 @@
+namespace jane
+
+priv fn field_tap(mut f: Field, code: u32, mods: u8) { let _ = f.key(Press { code, mods, kind: terminal.KEY_PRESS, key: 0 }) }
+
+priv fn type_in(mut f: Field, text: str) { for c in text.chars() { field_tap(mut f, scalar(c), 0) } }
+
+test "typing replaces a suggestion, and moving keeps it" {
+    let f = Field.suggest("3")
+    type_in(mut f, "logs")
+    assert f.text == "logs"
+    f = Field.suggest("3")
+    field_tap(mut f, terminal.KEY_BACKSPACE, 0)
+    assert f.text == ""
+    f = Field.suggest("3")
+    field_tap(mut f, terminal.KEY_LEFT, 0)
+    type_in(mut f, "1")
+    assert f.text == "13"
+}
+
+test "the editing keys are Herdr's" {
+    let f = Field.new("hello big world")
+    field_tap(mut f, 'w', terminal.MOD_CTRL)
+    assert f.text == "hello big "
+    field_tap(mut f, 'b', terminal.MOD_ALT)
+    assert f.at == 6
+    field_tap(mut f, 'k', terminal.MOD_CTRL)
+    assert f.text == "hello "
+    field_tap(mut f, 'y', terminal.MOD_CTRL)
+    assert f.text == "hello big "
+    field_tap(mut f, 'a', terminal.MOD_CTRL)
+    field_tap(mut f, 'd', terminal.MOD_ALT)
+    assert f.text == " big "
+    f.insert("a\tb\u{7}")
+    assert f.text == "a b big "
+    field_tap(mut f, terminal.KEY_BACKSPACE, terminal.MOD_SUPER)
+    assert f.text == ""
+    assert !f.key(Press { code: terminal.KEY_UP, mods: 0, kind: terminal.KEY_PRESS, key: 0 })
+}
+
+test "a character of several parts moves and goes as one" {
+    let f = Field.new("a👨‍👩‍👧e\u{301}漢")
+    field_tap(mut f, terminal.KEY_BACKSPACE, 0)
+    field_tap(mut f, terminal.KEY_BACKSPACE, 0)
+    assert f.text == "a👨‍👩‍👧"
+    field_tap(mut f, terminal.KEY_LEFT, 0)
+    assert f.at == 1
+    field_tap(mut f, terminal.KEY_DELETE, 0)
+    assert f.text == "a"
+}
+
+test "any keys leave the cursor between two characters" (seed: u64, mut t: std.Tape) {
+    let f = Field.new("")
+    let keys: Vec<(u32, u8)> = [
+        (terminal.KEY_LEFT, 0), (terminal.KEY_RIGHT, 0), (terminal.KEY_BACKSPACE, 0), (terminal.KEY_DELETE, 0), ('w', terminal.MOD_CTRL), ('y', terminal.MOD_CTRL), ('u', terminal.MOD_CTRL)
+        ('k', terminal.MOD_CTRL), ('b', terminal.MOD_ALT), ('f', terminal.MOD_ALT), ('d', terminal.MOD_ALT), ('a', 0), (' ', 0), ('-', 0), (0x301, 0), (0x6F22, 0), (0x1F468, 0), (0x200D, 0), (0x1F469, 0)
+    ]
+    let g = terminal.new_grid(12, 1)
+    for _i in 0..60 {
+        let k = keys[t.pick(keys.len())]
+        field_tap(mut f, k.0, k.1)
+        assert f.at <= f.text.len() && f.text.is_char_boundary(f.at)
+        for w in 1..8 {
+            let c = f.draw(mut g, Box4 { x: 2, y: 0, w: w.to_u16(), h: 1 }, terminal.default_style())
+            assert c.x >= 2 && c.x < 2 + w.to_u16()
+        }
+    }
+    assert seed == seed
+}

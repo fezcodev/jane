@@ -1,0 +1,88 @@
+/// jane's wordmark, and two short animations of it: it writes itself at the start, and light runs through it on a click.
+namespace jane
+
+const WORDMARK: str = "jane"
+const LOGO_STEP_NS: u64 = 60_000_000
+
+@derive(Copy, Eq)
+enum Play { Rest, Write { step: u64 }, Shine { step: u64 } }
+
+@derive(Copy)
+struct Logo { play: Play = .Rest }
+
+/// The looks of the letters at this moment: 0 is hidden, 1 dim, 2 as always, 3 bright.
+fn Play.letter(p: Play, i: u64) -> u64 {
+    match p {
+        .Rest => 2
+        .Write { step } => { if step < i * 2 { 0 } else if step < i * 2 + 1 { 3 } else if step < i * 2 + 3 { 1 } else { 2 } }
+        .Shine { step } => { if step == i || step == i + WORDMARK.len() + 2 { 3 } else { 2 } }
+    }
+}
+
+priv fn Play.next(p: Play) -> Play {
+    match p {
+        .Rest => .Rest
+        .Write { step } => { if step >= WORDMARK.len() * 2 + 2 { .Rest } else { .Write { step: step + 1 } } }
+        .Shine { step } => { if step >= WORDMARK.len() * 2 + 2 { .Rest } else { .Shine { step: step + 1 } } }
+    }
+}
+
+/// Starts an animation, unless the config wants none.
+fn App.play(mut a: App, p: Play) {
+    if !a.config.chrome.motion { return }
+    a.logo.play = p
+    a.timers.set(.Logo, now() + LOGO_STEP_NS)
+    a.pictures_old()
+}
+
+fn App.play_on(mut a: App) {
+    a.logo.play = a.logo.play.next()
+    // Nobody sees it in the narrow layout.
+    if a.regions.narrow { a.logo.play = .Rest }
+    if a.logo.play != Play.Rest { a.timers.set(.Logo, now() + LOGO_STEP_NS) }
+    a.pictures_old()
+}
+
+/// The word in the sidebar or in the middle of an empty screen. Returns where it is.
+priv fn App.letters(a: App, mut p: Picture, x: u16, y: u16, w: u16) -> Box4 {
+    let look = a.config.theme
+    for i in 0..WORDMARK.len() {
+        if i.to_u16() >= w { break }
+        let style = match a.logo.play.letter(i) { 0 => continue, 1 => faint(look.accent), 3 => bold(look.text), _ => bold(look.accent) }
+        let _ = p.write(x + i.to_u16(), y, 1, WORDMARK[i..i + 1].clone(), style)
+    }
+    Box4 { x, y, w: std.num.min<u16>(WORDMARK.len().to_u16(), w), h: 1 }
+}
+
+fn App.paint_logo(a: App, mut p: Picture, area: Box4) {
+    if area.h == 0 || area.w < 2 { return }
+    p.hit(a.letters(mut p, area.x + 1, area.y, area.w - 1), .Logo)
+}
+
+/// Its first letter, for the rail.
+fn App.paint_initial(a: App, mut p: Picture, area: Box4) {
+    let look = a.config.theme
+    let _ = p.write(area.x + 1, area.y, less(area.w, 1), "j", bold(if a.logo.play.letter(0) == 3 { look.text } else { look.accent }))
+    p.hit(Box4 { h: 1, ..area }, .Logo)
+}
+
+/// The word with some lines under it, in the middle of an area. What does not fit goes, the word first.
+fn App.paint_splash(a: App, area: Box4, notes: Vec<str>) -> Picture {
+    let p = Picture {}
+    let look = a.config.theme
+    p.stand(area, look.panel_bg)
+    let n = notes.len().to_u16()
+    let word = area.h >= n + 2 && area.w >= WORDMARK.len().to_u16()
+    let y = area.y + less(area.h, if word { n + 2 } else { n }) / 2
+    if word {
+        let _ = a.letters(mut p, area.x + (area.w - WORDMARK.len().to_u16()) / 2, y, area.w)
+        y += 2
+    }
+    for line in notes {
+        if y >= area.bottom() { break }
+        let wide = width_of(line)
+        if wide <= area.w { let _ = p.write(area.x + (area.w - wide) / 2, y, wide, line, ink(look.overlay0)) } else { let _ = p.write(area.x + 1, y, less(area.w, 1), shorten(line, less(area.w, 1)), ink(look.overlay0)) }
+        y += 1
+    }
+    p
+}

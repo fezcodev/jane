@@ -10,13 +10,14 @@ fn App.snapshot(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
         for i in 0..items.len() { a.terms.push(Term.read(items[i])) }
     }
     a.terms_ready = true
+    a.rows_old()
     a.kill_again()
     // What happened while nobody listened is news too. An agent that counted a turn has worked meanwhile.
     for term in a.terms.map({ t => (t.address.clone(), t.turn) }) {
         if before.get_cloned(term.0) is .Some(was) { a.agent_changed(term.0, if term.1 > was.1 { .Working } else { was.0 }) }
     }
     a.news_next()
-    a.slot.stale = true
+    for m in mut a.machines.list { m.slot.stale = true }
     a.laid_out()
 }
 
@@ -41,11 +42,7 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
     let address = text_of(v, "terminal")
     let data = if v.get_view("data") is .Some(d) { d.to_owned() } else { std.json.Value.Null }
     if kind == "doc" {
-        if text_of(data, "name") == "herdr-app" && !(v.get_view("machine") is .Some(m) && !m.is_null()) {
-            let version = num_of(data, "version")
-            a.slot.known = std.num.max<u64>(a.slot.known, version)
-            if version != a.slot.version { a.slot.stale = true }
-        }
+        if text_of(data, "name") == LAYOUT { a.layout_moved(text_of(v, "machine"), num_of(data, "version")) }
         return
     }
     if address == "" { return }
@@ -53,19 +50,22 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
     if kind == "created" || kind == "restarted" {
         if at is .Some(i) { let _ = a.terms.try_remove(i) }
         a.terms.push(Term.read(data))
-        if kind == "restarted" && a.pane_at(address) is .Some(p) && a.panes[p].link == Link.Ended { a.panes[p].link = .Idle }
+        a.killing.retain { k => k != address }
+        if a.pane_at(address) is .Some(p) && a.panes[p].link == Link.Ended { a.panes[p].link = .Idle }
         a.stale = true
     } else if kind == "removed" {
+        a.killing.retain { k => k != address }
         if at is .Some(i) { let _ = a.terms.try_remove(i) }
     } else if at is .Some(i) {
-        let mood = a.terms[i].mood()
+        let before = a.terms[i].clone()
+        let mood = before.mood()
         if kind == "status" { a.terms[i].set_status(data) }
         else if kind == "turn" { a.terms[i].turn = num_of(data, "turn") }
         else if kind == "title" {
             let (old, title) = (still(a.terms[i].title), text_of(data, "title"))
             let same = old == still(title)
             a.terms[i].title = title
-            if same { return }
+            if same && !a.config.chrome.shows_spinners() { return }
         }
         else if kind == "labels" { if data.get_view("labels") is .Some(l) { a.terms[i].labels(l) } }
         else if kind == "foreground" { a.terms[i].foreground(data) }
@@ -74,12 +74,18 @@ fn App.event(mut a: App, v: std.json.Value) needs { Gh, Hooks } {
             a.terms[i].reason = text_of(data, "reason")
             if kind == "finished" { a.terms[i].state = "finished" }
         }
+        if a.terms[i] == before { return }
         if kind is "status" | "turn" {
             a.tell_seen()
             a.agent_changed(address, mood)
         }
     }
-    a.dirty = true
+    a.moved = true
+    a.rows_old()
+    a.stirred()
+    // Most of what an agent says changes no more than its row, and `freshen` looks at that. Windows over the screen have
+    // rows of their own, and the title of the focused terminal is also that of the window.
+    if a.covered() || !(kind is "title" | "status" | "turn" | "labels" | "keep" | "foreground") || (kind == "title" && address == a.focused()) { a.dirty = true }
 }
 
 fn App.term_at(a: App, address: str) -> Option<u64> { a.terms.find_index { t => t.address == address } }

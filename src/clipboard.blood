@@ -13,7 +13,7 @@ priv const READ_SECONDS: u64 = 3
 /// goes to the program only when there is none.
 priv struct Kept { address: str, bytes: Vec<u8>, looks: bool }
 
-priv struct Found { address: str, kind: str }
+priv struct Pasted { address: str, kind: str }
 
 struct Clip {
     /// This machine has a clipboard that programs can read.
@@ -21,7 +21,7 @@ struct Clip {
     priv held: Vec<Kept> = []
     priv looking: bool = false
     /// Images take turns, so that their paths arrive in the order of the keys.
-    priv found: Vec<Found> = []
+    priv found: Vec<Pasted> = []
     priv reading: bool = false
 }
 
@@ -39,28 +39,28 @@ fn has_clipboard() -> bool needs { std.sys.Env } {
 
 /// The key for it. One that is held down is meant for the program, which may scroll by it.
 fn App.paste_key(mut a: App, p: Press) needs { Gh } {
-    let .Some(i) = a.pane_at(a.focused()) else { return }
+    let address = a.typed_to()
+    let .Some(i) = a.pane_at(address) else { return }
     if p.kind != terminal.KEY_PRESS || !a.panes[i].vt.is_open() {
-        a.forward(p)
+        a.forward_to(address, p)
         return
     }
     if a.picked.address != "" { a.unpick() }
     a.panes[i].vt.to_bottom()
-    a.dirty = true
-    a.paste_image(a.keys.encode(a.panes[i].vt, p))
+    a.soak(i)
+    a.paste_image(address, a.keys.encode(a.panes[i].vt, p))
 }
 
 /// The user wants to paste an image. `bytes` is what the program gets when there is no image.
-fn App.paste_image(mut a: App, bytes: [u8]) needs { Gh } {
-    let address = a.focused()
+fn App.paste_image(mut a: App, address: str, bytes: [u8]) needs { Gh } {
     let .Some(i) = a.pane_at(address) else { return }
-    if !a.panes[i].vt.is_open() || a.drops(i) { return }
+    if !a.panes[i].vt.is_open() || a.refuses(i) { return }
     a.pulse.typed = now()
     if !a.clip.there {
         a.input(address, bytes)
         return
     }
-    a.clip.held.push(Kept { address, bytes: bytes.to_vec(), looks: true })
+    a.clip.held.push(Kept { address: address.clone(), bytes: bytes.to_vec(), looks: true })
     a.look()
 }
 
@@ -69,6 +69,12 @@ fn Clip.holds(mut c: Clip, address: str, bytes: [u8]) -> bool {
     if !c.held.any({ h => h.address == address }) { return false }
     c.held.push(Kept { address: address.clone(), bytes: bytes.to_vec(), looks: false })
     true
+}
+
+/// A terminal has another name now.
+fn Clip.renamed(mut c: Clip, from: str, to: str) {
+    for h in mut c.held { if h.address == from { h.address = to.clone() } }
+    for f in mut c.found { if f.address == from { f.address = to.clone() } }
 }
 
 priv fn App.look(mut a: App) {
@@ -82,7 +88,7 @@ fn App.looked(mut a: App, types: [u8]) {
     a.clip.looking = false
     let kind = best_kind(std.text.from_utf8_lossy(types))
     for h in std.mem.take(mut a.clip.held) {
-        if h.looks && kind != "" { a.clip.found.push(Found { address: h.address.clone(), kind: kind.clone() }) } else { a.reach(h.address, h.bytes) }
+        if h.looks && kind != "" { a.clip.found.push(Pasted { address: h.address.clone(), kind: kind.clone() }) } else { a.reach(h.address, h.bytes) }
     }
     a.read_image()
 }
@@ -92,7 +98,7 @@ fn App.clipboard_lost(mut a: App) {
     a.clip.held.clear()
     if a.clip.found.len() == 0 { return }
     // The first one is being read. Without an address it goes nowhere.
-    a.clip.found = [Found { address: "", kind: "" }]
+    a.clip.found = [Pasted { address: "", kind: "" }]
     a.fail_with("cannot paste the image: the connection was lost")
 }
 

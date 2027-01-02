@@ -115,3 +115,9 @@ fn Keys.mouse(k: Keys, v: Vt, kind: u8, button: u8, mods: u8, x: u16, y: u16, ce
     out.truncate(written)
     out
 }
+
+/// Whether this is ctrl with that key, and nothing else.
+fn Press.is_ctrl(p: Press, c: u32) -> bool { p.code == c && (p.mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER | terminal.MOD_SHIFT)) == terminal.MOD_CTRL }
+
+/// Whether the key comes alone, apart from shift.
+fn Press.is_bare(p: Press) -> bool { (p.mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)) == 0 }

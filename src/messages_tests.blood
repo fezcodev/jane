@@ -2,7 +2,7 @@ namespace jane
 
 priv fn screen(mut a: App) -> str {
     let g = terminal.new_grid(a.cols.to_u64(), a.rows.to_u64())
-    a.regions = regions(a.cols, a.rows, a.sidebar_width())
+    a.regions = regions(a.cols, a.rows, a.sidebar_width(), 1, a.config.chrome)
     a.draw_messages(mut g)
     let out = ""
     for y in 0..g.rows { out.push("${line(g, y)}\n") }

@@ -1,0 +1,165 @@
+/// The parts that windows are made of: the frame, buttons, and a list that scrolls. `field.blood` has the text field.
+namespace jane
+
+/// What the mouse did to the top window. `on` is what lies under it, as the window registered it with `App.hit`.
+struct Poke { kind: u8, button: u8 = 0, x: u16, y: u16, inside: bool, on: Click }
+
+fn Poke.pressed(m: Poke) -> bool { m.kind == terminal.MOUSE_PRESS && m.button == 0 }
+
+/// Where a window of this size goes. A small screen gives it all its room.
+fn popup(cols: u16, rows: u16, w: u16, h: u16) -> Box4 {
+    let pw = std.num.min<u16>(w, if cols >= 24 { cols - 4 } else { cols })
+    let ph = std.num.min<u16>(h, if rows >= 12 { rows - 2 } else { rows })
+    Box4 { x: (cols - pw) / 2, y: (rows - ph) / 2, w: pw, h: ph }
+}
+
+/// An empty window in the middle of the screen. Returns the room inside.
+fn App.draw_panel(mut a: App, mut g: terminal.Grid, w: u16, h: u16, line: terminal.Color) -> Box4 { a.draw_panel_at(mut g, popup(a.cols, a.rows, w, h), line) }
+
+fn App.draw_panel_at(mut a: App, mut g: terminal.Grid, area: Box4, line: terminal.Color) -> Box4 {
+    let bg = a.config.theme.panel_bg
+    a.window = area
+    fill(mut g, area, bg)
+    // Without room for a frame and a line in it, the line counts.
+    if area.w < 3 || area.h < 3 { area } else { frame(mut g, area, on(ink(line), bg)) }
+}
+
+/// The same with a title, and a button that closes it.
+fn App.draw_window(mut a: App, mut g: terminal.Grid, w: u16, h: u16, title: str) -> Box4 {
+    let look = a.config.theme
+    let inner = a.draw_panel(mut g, w, h, look.accent)
+    let _ = put(mut g, inner.x, inner.y, inner.w, title, on(bold(look.text), look.panel_bg))
+    a.draw_close(mut g, inner, " esc close ")
+    inner
+}
+
+fn App.draw_close(mut a: App, mut g: terminal.Grid, inner: Box4, label: str) {
+    let w = width_of(label)
+    if inner.w < w + 8 || inner.h < 2 { return }
+    let at = Box4 { x: inner.right() - w, y: inner.y, w, h: 1 }
+    let _ = put(mut g, at.x, at.y, w, label, a.config.theme.badge(a.config.theme.accent))
+    a.hit(at, .Close)
+}
+
+/// A button: its label, its color (`.Default` for a plain one) and what it does.
+struct Button { label: str, color: terminal.Color, does: Click }
+
+/// Buttons in the middle of a row. Those that do not fit are left out, the last first.
+fn App.draw_buttons(mut a: App, mut g: terminal.Grid, row: Box4, buttons: [Button]) {
+    let look = a.config.theme
+    let (n, total): (u64, u16) = (0, 0)
+    for b in buttons {
+        let w = width_of(b.label) + if n > 0 { 2u16 } else { 0u16 }
+        if total + w > row.w { break }
+        total += w
+        n += 1
+    }
+    let x = row.x + (row.w - total) / 2
+    for i in 0..n {
+        let b = buttons[i]
+        let w = width_of(b.label)
+        let style = if b.color is terminal.Color.Default { on(bold(look.text), look.surface0) } else { look.badge(b.color) }
+        let _ = put(mut g, x, row.y, w, b.label, style)
+        a.hit(Box4 { x, y: row.y, w, h: 1 }, b.does.clone())
+        x += w + 2
+    }
+}
+
+/// Makes everything drawn so far faint, so that a window over it stands out.
+fn dim(mut g: terminal.Grid, mut l: Lanes) {
+    let faint = terminal.pack_cell_a(0, terminal.ATTR_DIM, 0)
+    for y in 0..g.rows {
+        l.a.clear()
+        l.b.clear()
+        for x in 0..g.cols {
+            let c = terminal.cell(g, x, y)
+            l.a.push(c.a | faint)
+            l.b.push(c.b)
+        }
+        let _ = terminal.put_lanes(mut g, y, 0, l.a, l.b)
+    }
+}
+
+/// Which part of a long list shows, and its scrollbar.
+@derive(Copy, std.Default)
+struct Scroll {
+    first: u64 = 0
+    most: u64 = 0
+    page: u64 = 1
+    /// Where the bar is. Without height when everything fits.
+    track: Box4 = Box4 {}
+    /// The row of the thumb that the mouse holds.
+    held: Option<u16> = .None
+}
+
+/// Takes the sizes of this frame: how many rows there are, and how many fit.
+fn Scroll.fit(mut s: Scroll, total: u64, page: u64) {
+    s.page = std.num.max<u64>(page, 1)
+    s.most = if total > s.page { total - s.page } else { 0 }
+    s.first = std.num.min<u64>(s.first, s.most)
+    if s.most == 0 { s.track = Box4 {} }
+}
+
+fn Scroll.step(mut s: Scroll, by: i64) {
+    let to = s.first.to_i64() + by
+    s.first = if to < 0 { 0 } else { std.num.min<u64>(to.to_u64(), s.most) }
+}
+
+/// Scrolls as little as needed to show a row.
+fn Scroll.show(mut s: Scroll, row: u64) {
+    if row < s.first { s.first = row } else if row >= s.first + s.page { s.first = row + 1 - s.page }
+}
+
+priv fn rounded(n: u64, d: u64) -> u64 { if d == 0 { 0 } else { (n * 2 + d) / (d * 2) } }
+
+/// The first row of the thumb in the track, and its length. No length without a bar.
+fn Scroll.thumb(s: Scroll) -> (u16, u16) {
+    let h = s.track.h.to_u64()
+    if s.most == 0 || h == 0 { return (0, 0) }
+    let len = std.num.min<u64>(std.num.max<u64>(rounded(s.page * h, s.most + s.page), 1), h)
+    (rounded(s.first * (h - len), s.most).to_u16(), len.to_u16())
+}
+
+/// Puts the thumb's first row to this row of the track.
+priv fn Scroll.put_thumb(mut s: Scroll, top: u16) {
+    let room = (s.track.h - s.thumb().1).to_u64()
+    s.first = if room == 0 { 0 } else { rounded(std.num.min<u64>(top.to_u64(), room) * s.most, room) }
+}
+
+/// The wheel, a click on the bar and a drag of its thumb. True when it was for the bar.
+fn Scroll.mouse(mut s: Scroll, m: Poke, wheel: i64) -> bool {
+    if m.kind == terminal.MOUSE_SCROLL_UP || m.kind == terminal.MOUSE_SCROLL_DOWN {
+        s.step(if m.kind == terminal.MOUSE_SCROLL_UP { -wheel } else { wheel })
+        return true
+    }
+    if m.kind == terminal.MOUSE_RELEASE && s.held is .Some(_) {
+        s.held = .None
+        return true
+    }
+    if s.track.h == 0 { return false }
+    let row = std.num.min<u16>(less(m.y, s.track.y), s.track.h - 1)
+    if m.kind == terminal.MOUSE_DRAG && s.held is .Some(grab) {
+        s.put_thumb(less(row, grab))
+        return true
+    }
+    if !m.pressed() || !s.track.has(m.x, m.y) { return false }
+    let (top, len) = s.thumb()
+    if row < top || row >= top + len { s.put_thumb(less(row, len / 2)) }
+    s.held = .Some(row - std.num.min<u16>(s.thumb().0, row))
+    true
+}
+
+/// Draws the bar at the right end of `area` when it is needed, and returns the room that is left.
+fn Scroll.draw(mut s: Scroll, mut g: terminal.Grid, area: Box4, look: Theme) -> Box4 {
+    if s.most == 0 || area.w < 2 || area.h == 0 {
+        s.track = Box4 {}
+        return area
+    }
+    s.track = Box4 { x: area.right() - 1, y: area.y, w: 1, h: area.h }
+    let (top, len) = s.thumb()
+    for i in 0..area.h {
+        let thumb = i >= top && i < top + len
+        let _ = put(mut g, s.track.x, area.y + i, 1, if thumb { "▐" } else { "▕" }, on(ink(if thumb { look.overlay1 } else { look.overlay0 }), look.panel_bg))
+    }
+    Box4 { w: area.w - 1, ..area }
+}

@@ -40,7 +40,7 @@ fn Updates.open(move call: Vec<str>) -> Updates needs { std.sys.Env } {
 
 fn App.update_ready(a: App) -> bool { a.updates.jane is .Some(_) || a.updates.hc is .Some(_) }
 
-fn App.open_notice(mut a: App) { if a.update_ready() { a.open(.Notice { top: 0 }) } }
+fn App.open_notice(mut a: App) { if a.update_ready() { a.open(.Notice { w: Notice {} }) } }
 
 fn App.check_updates(mut a: App) {
     if !a.updates.on { return }
@@ -82,6 +82,7 @@ priv fn App.set_updates(mut a: App, move jane: Option<Update>, move hc: Option<U
     if latest_of(hc) != latest_of(a.updates.hc) { a.updates.why = "" }
     a.updates.jane = move jane
     a.updates.hc = move hc
+    a.pictures_old()
     if !a.update_ready() { a.overlays.retain { o => !(o is .Notice { .. }) } }
     a.dirty = true
 }

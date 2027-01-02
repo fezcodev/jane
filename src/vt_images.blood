@@ -77,12 +77,12 @@ fn Vt.image_generation(v: Vt, id: u32) -> u64 needs { Gh } {
     out
 }
 
-/// Changes with every image that comes or goes. 0 as long as no program sent one.
-fn Vt.images_generation(v: Vt) -> u64 needs { Gh } {
-    let images: u64 = 0
-    let out: u64 = 0
-    if v.term != 0 && Gh.images(v.term, GET_IMAGES, mut images) == 0 && images != 0 { let _ = Gh.images_u64(images, IMAGES_GENERATION, mut out) }
-    out
+/// Whether the terminal shows an image, on its screen or in the scrollback.
+fn Vt.has_images(v: Vt) -> bool needs { Gh } {
+    let (images, it): (u64, u64) = (0, 0)
+    if v.term == 0 || Gh.images(v.term, GET_IMAGES, mut images) != 0 || images == 0 || Gh.placed_new(0, mut it) != 0 { return false }
+    defer Gh.placed_free(it)
+    Gh.images_u64(images, IMAGES_PLACED, mut it) == 0 && Gh.placed_next(it)
 }
 
 /// A copy of an image, for sending it. Gray ones become RGB, which every host terminal knows.
@@ -112,21 +112,4 @@ fn Vt.pixels(v: Vt, id: u32) -> Option<Pixels> needs { Gh, Mem } {
         }
         _ => .None
     }
-}
-
-/// The cells that are marked in the rows from `skip` on, as (row, first column, last column).
-fn Vt.marked(v: Vt, skip: u16, rows: u16) -> Vec<(u16, u16, u16)> needs { Gh } {
-    let out: Vec<(u16, u16, u16)> = []
-    let any = GridSelection {}
-    if v.state == 0 || Gh.get_selection(v.term, GET_SELECTION, mut any) != 0 { return out }
-    let it = v.rows_it
-    let _ = Gh.state_u64(v.state, STATE_ROWS, mut it)
-    for _i in 0..skip { let _ = Gh.rows_next(it) }
-    let y: u16 = 0
-    while y < rows && Gh.rows_next(it) {
-        let chosen = RowSelection {}
-        if Gh.row_selection(it, ROW_SELECTION, mut chosen) == 0 { out.push((y, chosen.from, chosen.to)) }
-        y += 1
-    }
-    out
 }

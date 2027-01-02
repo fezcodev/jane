@@ -101,9 +101,10 @@ sleep 1000
 printf '\\n\\e[1m 5 passed\\e[0m in 0.8 s\\n\\n'
 """)
         os.system(f"git init -q -b fix-cart {home}/shop && git init -q -b main {home}/blog")
+        t.config('[theme]\nname = "terminal"\n[ui]\nlogo_motion = false\ntab_bar_right = [{ type = "zoom" }, { type = "command", command = "echo release on Friday" }]\n[ui.toast]\ndelivery = "off"\n[ui.sound]\nenabled = false\n')
+        colors = "".join(f"\x1b]4;{i};{c}\x1b\\" for i, c in enumerate(COLORS)).encode()
         t.start(cols=118, rows=32)
-        for i, c in enumerate(COLORS):
-            t.app.feed(f"\x1b]4;{i};{c}\x1b\\".encode())
+        t.app.feed(colors)
         t.see(r"\$$", 15)
         t.send("cd shop && clear\r")
         t.see(r"shop \$$")
@@ -134,15 +135,29 @@ printf '\\n\\e[1m 5 passed\\e[0m in 0.8 s\\n\\n'
         t.see("May I publish")
         t.wait(1)
         t.act("w")
-        t.send("k\r")
+        t.send("\x1b[A\r")
+        t.see("GET /items")
         t.see("fix-cart", 15)
         t.see(r"^   main", 25)
+        c = t.client()
+        pi = next(x["address"] for x in c.call("terminal.list")["terminals"] if (x.get("status") or {}).get("app") == "pi")
+        for name, state, app in (("reviewer", "working", "claude-code"), ("test-runner", "idle", "pi")):
+            c.call("terminal.run", line=f"printf '\\033]7501;state={state}:app={app}\\033\\\\'; exec cat", cwd=home, parent=pi, outlive_parent=True, name=name, keep=True, size={"cols": 80, "rows": 24})
+        t.see("test-runner")
         t.wait(2)
         for name, title in (("panes", "Three panes, two workspaces and two agents"), ("wall", "All terminals at once, live")):
             with open(f"{out}/{name}.svg", "w") as f:
                 f.write(draw(t.app, title))
             t.act("a")
             t.wait(1)
+        t.start(cols=44, rows=32)
+        t.app.feed(colors)
+        t.see("switch")
+        t.click(*t.find("switch"))
+        t.see("new workspace")
+        t.wait(1)
+        with open(f"{out}/narrow.svg", "w") as f:
+            f.write(draw(t.app, "The list of agents and workspaces in a narrow window"))
     finally:
         t.stop()
 

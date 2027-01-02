@@ -23,13 +23,15 @@ def test_the_core_goes_away_and_comes_back(t):
 
 
 def test_an_agent_shows_its_state(t):
+    t.config('[ui.sidebar.agents]\nrows = [["state_icon", "workspace", "state_text"]]\n')
     t.ready()
     t.act("c")
     t.see(r"^.{27,40} 2 ")
     t.wait(0.5)
-    t.send("printf '\\033]7501;state=working:app=pi\\033\\\\'\r")
+    # A program of its own, as an agent is. What the shell itself prints, hc takes back within half a second.
+    t.send("sh -c 'for s in working blocked; do printf \"\\033]7501;state=$s:app=pi\\007\"; read x; done'\r")
     t.see(r"~ · working")
-    t.send("printf '\\033]7501;state=blocked:app=pi\\033\\\\'\r")
+    t.send("\r")
     t.see(r"~ · blocked")
 
 
@@ -53,15 +55,17 @@ def test_the_config_changes_the_keys(t):
 
     os.makedirs(t.root + "/config/jane")
     with open(t.root + "/config/jane/config.toml", "w") as f:
-        f.write('[keys]\nprefix = "backtick"\nnew_tab = ["prefix+t", "ctrl+alt+t"]\nfly = "prefix+f"\n')
+        f.write('[ui]\nprompt_new_tab_name = false\n[keys]\nprefix = "backtick"\nnew_tab = ["prefix+t", "ctrl+alt+t"]\nfly = "prefix+f"\n')
     t.start()
-    t.see("there is no action fly")
+    t.see("jane does not know keys.fly")
     t.see(r"[$#%]$", 15)
     t.send("`t")
     t.see(r"^.{27,40} 2 ")
     t.send("\x1b\x14")
     t.see(r"^.{35,50} 3 ")
     t.send("`?")
+    t.see("keybinds")
+    t.send("/new tab")
     t.see("t / ctrl\\+alt\\+t")
 
 
@@ -73,4 +77,4 @@ def test_a_home_behind_a_link_is_still_home(t):
     t.start(home=t.root + "/link")
     t.see(r"[$#%]$", 15)
     t.send("cd -P " + t.root + "/link\r")
-    t.see(r"^ . ~$")
+    t.see(r"^ . ~ +│")

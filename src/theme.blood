@@ -1,13 +1,15 @@
 /// The colors. Everything that draws takes them from `App.config.theme`, by the names that Herdr's themes use.
 namespace jane
 
-@derive(Copy)
+@derive(Copy, Eq)
 struct Theme {
     accent: terminal.Color
     panel_bg: terminal.Color
     sidebar_bg: terminal.Color
     active_row_bg: terminal.Color
+    selection_bg: terminal.Color
     surface0: terminal.Color
+    surface1: terminal.Color
     surface_dim: terminal.Color
     overlay0: terminal.Color
     overlay1: terminal.Color
@@ -19,24 +21,7 @@ struct Theme {
     red: terminal.Color
     blue: terminal.Color
     teal: terminal.Color
-}
-
-/// The colors of the terminal that jane runs in, whatever those are.
-fn Theme.terminal() -> Theme {
-    let none = terminal.Color.Default
-    Theme {
-        accent: terminal.ansi(4), panel_bg: none, sidebar_bg: none, active_row_bg: terminal.ansi(8), surface0: none, surface_dim: terminal.ansi(0)
-        overlay0: terminal.ansi(7), overlay1: terminal.ansi(15), text: none, subtext0: terminal.ansi(7), mauve: terminal.ansi(5)
-        green: terminal.ansi(2), yellow: terminal.ansi(3), red: terminal.ansi(9), blue: terminal.ansi(4), teal: terminal.ansi(6)
-    }
-}
-
-/// The theme of this name.
-fn Theme.named(name: str) -> Option<Theme> {
-    match name {
-        "terminal" => .Some(Theme.terminal())
-        _ => .None
-    }
+    peach: terminal.Color
 }
 
 /// Changes one color. False when there is none of that name.
@@ -46,7 +31,9 @@ fn Theme.set(mut t: Theme, name: str, color: terminal.Color) -> bool {
         "panel_bg" => { t.panel_bg = color }
         "sidebar_bg" => { t.sidebar_bg = color }
         "active_row_bg" => { t.active_row_bg = color }
+        "selection_bg" => { t.selection_bg = color }
         "surface0" => { t.surface0 = color }
+        "surface1" => { t.surface1 = color }
         "surface_dim" => { t.surface_dim = color }
         "overlay0" => { t.overlay0 = color }
         "overlay1" => { t.overlay1 = color }
@@ -58,12 +45,96 @@ fn Theme.set(mut t: Theme, name: str, color: terminal.Color) -> bool {
         "red" => { t.red = color }
         "blue" => { t.blue = color }
         "teal" => { t.teal = color }
+        "peach" => { t.peach = color }
         _ => return false
     }
     true
 }
 
-/// A color as the config writes it: `#rrggbb`, `#rgb`, or a name such as `blue`, `lightblue` or `default`.
+/// What `[theme]` says: one theme, or one for a dark and one for a light terminal.
+struct ThemeChoice {
+    /// Empty: not in the file.
+    name: str = ""
+    auto_switch: bool = false
+    dark_name: str = ""
+    light_name: str = ""
+    custom: Vec<(str, terminal.Color)> = []
+    /// On top of `custom`, while `auto_switch` shows that mode.
+    dark: Vec<(str, terminal.Color)> = []
+    light: Vec<(str, terminal.Color)> = []
+}
+
+const DARK_THEME: str = "catppuccin"
+const LIGHT_THEME: str = "catppuccin-latte"
+
+fn ThemeChoice.read(mut s: Section) -> ThemeChoice {
+    let t = ThemeChoice { auto_switch: s.flag("auto_switch", false) }
+    t.name = s.theme_name("name", DARK_THEME)
+    t.dark_name = s.theme_name("dark_name", DARK_THEME)
+    t.light_name = s.theme_name("light_name", LIGHT_THEME)
+    let custom = s.table("custom")
+    for mode in ["light", "dark"] {
+        let own = custom.table(mode)
+        let colors = own.colors()
+        if mode == "light" { t.light = move colors } else { t.dark = move colors }
+        custom.join(move own)
+    }
+    t.custom = custom.colors()
+    s.join(move custom)
+    t
+}
+
+priv fn Section.theme_name(mut s: Section, key: str, fallback: str) -> str {
+    let name = s.text(key, "")
+    if name != "" && real_name(name) == "" {
+        let all = theme_names()
+        s.note(key, "is \"$name\", and there is no such theme; jane shows $fallback. There are ${std.text.join(all, ", ")}")
+    }
+    name
+}
+
+/// The colors of one table, in its order. What is no color becomes cyan, as in Herdr, and is told.
+priv fn Section.colors(mut s: Section) -> Vec<(str, terminal.Color)> {
+    let out: Vec<(str, terminal.Color)> = []
+    for role in color_roles() {
+        let .Some(v) = s.value(role) else { continue }
+        let .Str { v: text } = v else { s.fail(role, "must be a text in quotes"); continue }
+        let color = read_color(text)
+        if color is .None { s.note(role, "is \"$text\", which is no color; jane shows cyan") }
+        out.push((role.clone(), color ?? terminal.ansi(6)))
+    }
+    out
+}
+
+fn color_roles() -> Vec<str> {
+    [
+        "accent", "panel_bg", "sidebar_bg", "active_row_bg", "selection_bg", "surface0", "surface1", "surface_dim", "overlay0", "overlay1"
+        "text", "subtext0", "mauve", "green", "yellow", "red", "blue", "teal", "peach"
+    ]
+}
+
+/// The name that counts in a dark or a light terminal.
+fn ThemeChoice.shown(t: ThemeChoice, light: bool) -> str {
+    let one = if t.name == "" { DARK_THEME } else { t.name.clone() }
+    if !t.auto_switch { return one }
+    let (dark, bright) = both_forms(one)
+    if light { if t.light_name == "" { bright } else { t.light_name.clone() } } else { if t.dark_name == "" { dark } else { t.dark_name.clone() } }
+}
+
+/// Takes another theme for the terminal as it is now. The colors of the config stay.
+fn ThemeChoice.pick(mut t: ThemeChoice, name: str, light: bool) { if !t.auto_switch { t.name = name.clone() } else if light { t.light_name = name.clone() } else { t.dark_name = name.clone() } }
+
+/// The colors in a dark or a light terminal. `accent` is the old setting in `[ui]`.
+fn ThemeChoice.theme(t: ThemeChoice, accent: str, light: bool) -> Theme {
+    let fallback = if t.auto_switch && light { LIGHT_THEME } else { DARK_THEME }
+    let out = Theme.named(t.shown(light)) ?? Theme.named(fallback) ?? Theme.terminal()
+    for c in t.custom { let _ = out.set(c.0, c.1) }
+    if accent != "cyan" && !t.custom.any({ c => c.0 == "accent" }) { out.accent = read_color(accent) ?? terminal.ansi(6) }
+    if t.auto_switch { for c in if light { t.light.clone() } else { t.dark.clone() } { let _ = out.set(c.0, c.1) } }
+    out
+}
+
+/// A color as the config writes it: `#rrggbb`, `#rgb`, `rgb(r, g, b)`, or a name such as `blue`, `lightblue` or `default`.
 fn read_color(text: str) -> Option<terminal.Color> {
     let s = std.text.ascii_lower_str(text.trim())
     let names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "gray", "darkgray", "lightred", "lightgreen", "lightyellow", "lightblue", "lightmagenta", "lightcyan", "white"]
@@ -75,6 +146,16 @@ fn read_color(text: str) -> Option<terminal.Color> {
         "darkgrey" => return .Some(terminal.ansi(8))
         _ => ()
     }
+    if s.starts_with("rgb(") && s.ends_with(")") {
+        let parts: Vec<u8> = []
+        let inner = s[4..s.len() - 1].clone()
+        for p in inner.split(",") {
+            let n = p.trim().parse_u64() ?? 256
+            if n > 255 { return .None }
+            parts.push(n.to_u8())
+        }
+        return if parts.len() == 3 { .Some(terminal.rgb(parts[0], parts[1], parts[2])) } else { .None }
+    }
     if (s.len() != 4 && s.len() != 7) || s.byte(0) != '#' { return .None }
     let digits: Vec<u8> = []
     for i in 1..s.len() {
@@ -85,5 +166,17 @@ fn read_color(text: str) -> Option<terminal.Color> {
     .Some(terminal.rgb(digits[0] * 16 + digits[1], digits[2] * 16 + digits[3], digits[4] * 16 + digits[5]))
 }
 
-/// Dark text on a colored ground, for what must stand out.
-fn Theme.badge(t: Theme, bg: terminal.Color) -> terminal.Style { terminal.style_full(t.surface_dim, bg, terminal.ATTR_BOLD) }
+/// Brings the colors in line with a terminal that is light or dark. One that has said neither counts as dark.
+fn App.recolor(mut a: App) {
+    let next = a.config.themes.theme(a.config.ui.accent, a.light == .Some(true))
+    if next == a.config.theme { return }
+    a.config.theme = next
+    a.pictures_old()
+    a.dirty = true
+}
+
+/// What reads well on a colored ground.
+fn Theme.contrast(t: Theme) -> terminal.Color { if t.panel_bg == terminal.Color.Default { t.surface_dim } else { t.panel_bg } }
+
+/// Text on a colored ground, for what must stand out.
+fn Theme.badge(t: Theme, bg: terminal.Color) -> terminal.Style { terminal.style_full(t.contrast(), bg, terminal.ATTR_BOLD) }

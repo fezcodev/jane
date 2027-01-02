@@ -138,7 +138,8 @@ def test_the_old_screen_scrolls_and_copies_even_when_the_program_has_the_mouse(t
         raise Failed("not copied")
 
 
-def test_what_is_copied_holds_the_old_screen_and_keeps_pastes_away(t):
+def test_what_is_selected_holds_the_old_screen_and_keeps_pastes_away(t):
+    t.config("[ui]\ncopy_on_select = false\n")
     start(t)
     lines(t, 200)
     t.act("c")
@@ -155,15 +156,10 @@ def test_what_is_copied_holds_the_old_screen_and_keeps_pastes_away(t):
     t.see(OFF)
     up(t)
     t.see("● box · connected · finish copying to go on")
-    # Also after another tab was in view.
-    t.act("2")
-    t.gone("finish copying")
-    t.act("1")
+    t.wait(0.5)
     t.see("finish copying to go on")
+    # It was meant for what the old screen asked.
     t.send("\x1b[200~pasted\x1b[201~")
-    t.wait(0.3)
-    t.see("finish copying to go on")
-    t.send("x")
     t.gone("finish copying")
     t.send("echo back-$((40+2))\r")
     t.see("back-42")

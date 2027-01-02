@@ -1,0 +1,101 @@
+/// Places in a terminal that stay where they are while its text moves, and colors over the text between two of them.
+namespace jane
+
+/// A cell of a terminal. Rows count from the oldest line.
+@derive(Copy, Eq)
+struct Point { x: u16 = 0, y: u64 = 0 }
+
+fn Point.before(p: Point, o: Point) -> bool { p.y < o.y || (p.y == o.y && p.x < o.x) }
+
+fn first_of(a: Point, b: Point) -> Point { if b.before(a) { b } else { a } }
+
+fn last_of(a: Point, b: Point) -> Point { if a.before(b) { b } else { a } }
+
+/// The places that a `Vt` remembers. Where a selection began has two, as it can be a word, and so has where it is now.
+const PIN_MARK: u64 = 0
+const PIN_MARK_END: u64 = 1
+/// In copy mode this is the cursor.
+const PIN_HEAD: u64 = 2
+const PIN_HEAD_END: u64 = 3
+/// The match that the last search went to.
+const PIN_HIT: u64 = 4
+const PIN_HIT_END: u64 = 5
+
+/// Remembers a place. Ghostty moves it along when old lines go away or lines wrap anew.
+fn Vt.pin(mut v: Vt, n: u64, p: Point) needs { Gh } {
+    if v.term == 0 { return }
+    let at = v.inside(p)
+    let (to, pin) = (GridPoint { tag: 2, x: at.x, y: at.y.to_u32() }, v.pins[n])
+    if pin != 0 { let _ = Gh.pin_set(pin, v.term, move to) } else {
+        let _ = Gh.pin_new(v.term, move to, mut pin)
+        v.pins[n] = pin
+    }
+}
+
+/// Where that place is now. One whose line is gone is at the oldest.
+fn Vt.pinned(v: Vt, n: u64) -> Point needs { Gh } {
+    let at = PinPoint {}
+    if v.pins[n] == 0 || Gh.pin_point(v.pins[n], 2, mut at) != 0 { Point {} } else { v.inside(Point { x: at.x, y: at.y.to_u64() }) }
+}
+
+fn Vt.unpin(mut v: Vt) needs { Gh } {
+    for n in 0..v.pins.len() {
+        if v.pins[n] != 0 { Gh.pin_free(v.pins[n]) }
+        v.pins[n] = 0
+    }
+}
+
+/// The nearest cell that there is.
+fn Vt.inside(v: Vt, p: Point) -> Point needs { Gh } {
+    let total = v.bar().total
+    Point { x: std.num.min<u16>(p.x, less(v.cols, 1)), y: std.num.min<u64>(p.y, if total > 0 { total - 1 } else { 0 }) }
+}
+
+/// How a mark changes the cells: their colors and attributes, their colors with more attributes, or a line under them.
+@derive(Copy, Eq)
+enum Coat { Solid, Over, Line }
+
+@derive(Copy)
+struct Stroke { from: Point, to: Point, style: terminal.Style, coat: Coat }
+
+priv const ATTR_SHIFT: u64 = 32
+
+/// Puts the marks on the row `y`, which the lanes hold. Later ones lie over earlier ones.
+fn Lanes.paint(mut l: Lanes, marks: [Stroke], y: u64) {
+    let n = l.a.len()
+    for m in marks {
+        if n == 0 || y < m.from.y || y > m.to.y { continue }
+        let from: u64 = if y == m.from.y { m.from.x.to_u64() } else { 0 }
+        let to: u64 = if y == m.to.y { std.num.min<u64>(m.to.x.to_u64(), n - 1) } else { n - 1 }
+        if from > to { continue }
+        // Never half of a wide character.
+        if from > 0 && terminal.unpack_width(l.a[from]) == 0 { from -= 1 }
+        if to + 1 < n && terminal.unpack_width(l.a[to]) == 2 { to += 1 }
+        let (colors, bits) = (terminal.pack_cell_b(m.style.fg, m.style.bg), m.style.attr.bits.to_u64() << ATTR_SHIFT)
+        for x in from..to + 1 {
+            l.a[x] = (if m.coat == Coat.Solid { l.a[x] & ~(0xffff << ATTR_SHIFT) } else { l.a[x] }) | bits
+            if m.coat != Coat.Line { l.b[x] = colors }
+        }
+    }
+}
+
+/// Text that is selected: a ground between the host's own and black or white, and the one of those two that reads better.
+fn App.selected_style(a: App) -> terminal.Style {
+    let base = if a.bg != "" { read_color(a.bg) ?? a.config.theme.contrast() } else { a.config.theme.contrast() }
+    let .Rgb { r, g, b } = base else { return terminal.style_full(terminal.Color.Default, terminal.Color.Default, terminal.ATTR_REVERSE) }
+    let toward: f64 = if luminance(r, g, b) < 0.5 { 255.0 } else { 0.0 }
+    let (r, g, b) = (blend(r, toward), blend(g, toward), blend(b, toward))
+    let l = luminance(r, g, b)
+    let dark = (l + 0.05) / 0.05 > 1.05 / (l + 0.05)
+    terminal.style_fg_bg(if dark { terminal.rgb(0, 0, 0) } else { terminal.rgb(255, 255, 255) }, terminal.rgb(r, g, b))
+}
+
+priv fn blend(c: u8, toward: f64) -> u8 { (c.to_f64() + (toward - c.to_f64()) * 0.28 + 0.5).to_u8() }
+
+/// How bright a color is for the eye, from 0 to 1.
+priv fn luminance(r: u8, g: u8, b: u8) -> f64 { 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) }
+
+priv fn linear(c: u8) -> f64 {
+    let part = c.to_f64() / 255.0
+    if part <= 0.03928 { part / 12.92 } else { std.f64.pow((part + 0.055) / 1.055, 2.4) }
+}

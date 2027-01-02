@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 394 600" font-family="ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace" font-size="14">
+<title>The list of agents and workspaces in a narrow window</title>
+<rect width="100%" height="100%" rx="8" fill="#15181b"/>
+<g transform="translate(12 12)">
+<text x="8.4" y="13.5" textLength="50.4" fill="#d0d0d0" font-weight="bold" xml:space="preserve">switch</text>
+<path d="M289.8 9.0v-9.0M289.8 9.0v9.0" stroke="#3a3f45" stroke-width="1.3" fill="none"/>
+<text x="310.8" y="13.5" textLength="42.0" fill="#e6e6e6" font-weight="bold" xml:space="preserve">close</text>
+<path d="M289.8 27.0v-9.0M289.8 27.0v9.0" stroke="#3a3f45" stroke-width="1.3" fill="none"/>
+<text x="327.6" y="31.5" textLength="8.4" fill="#d0d0d0" font-weight="bold" xml:space="preserve">×</text>
+<path d="M4.2 45.0h-4.2M4.2 45.0h4.2M12.6 45.0h-4.2M12.6 45.0h4.2M21.0 45.0h-4.2M21.0 45.0h4.2M29.4 45.0h-4.2M29.4 45.0h4.2M37.8 45.0h-4.2M37.8 45.0h4.2M46.2 45.0h-4.2M46.2 45.0h4.2M54.6 45.0h-4.2M54.6 45.0h4.2M63.0 45.0h-4.2M63.0 45.0h4.2M71.4 45.0h-4.2M71.4 45.0h4.2M79.8 45.0h-4.2M79.8 45.0h4.2M88.2 45.0h-4.2M88.2 45.0h4.2M96.6 45.0h-4.2M96.6 45.0h4.2M105.0 45.0h-4.2M105.0 45.0h4.2M113.4 45.0h-4.2M113.4 45.0h4.2M121.8 45.0h-4.2M121.8 45.0h4.2M130.2 45.0h-4.2M130.2 45.0h4.2M138.6 45.0h-4.2M138.6 45.0h4.2M147.0 45.0h-4.2M147.0 45.0h4.2M155.4 45.0h-4.2M155.4 45.0h4.2M163.8 45.0h-4.2M163.8 45.0h4.2M172.2 45.0h-4.2M172.2 45.0h4.2M180.6 45.0h-4.2M180.6 45.0h4.2M189.0 45.0h-4.2M189.0 45.0h4.2M197.4 45.0h-4.2M197.4 45.0h4.2M205.8 45.0h-4.2M205.8 45.0h4.2M214.2 45.0h-4.2M214.2 45.0h4.2M222.6 45.0h-4.2M222.6 45.0h4.2M231.0 45.0h-4.2M231.0 45.0h4.2M239.4 45.0h-4.2M239.4 45.0h4.2M247.8 45.0h-4.2M247.8 45.0h4.2M256.2 45.0h-4.2M256.2 45.0h4.2M264.6 45.0h-4.2M264.6 45.0h4.2M273.0 45.0h-4.2M273.0 45.0h4.2M281.4 45.0h-4.2M281.4 45.0h4.2M289.8 45.0h-4.2M289.8 45.0h4.2M298.2 45.0h-4.2M298.2 45.0h4.2M306.6 45.0h-4.2M306.6 45.0h4.2M315.0 45.0h-4.2M315.0 45.0h4.2M323.4 45.0h-4.2M323.4 45.0h4.2M331.8 45.0h-4.2M331.8 45.0h4.2M340.2 45.0h-4.2M340.2 45.0h4.2M348.6 45.0h-4.2M348.6 45.0h4.2M357.0 45.0h-4.2M357.0 45.0h4.2M365.4 45.0h-4.2M365.4 45.0h4.2" stroke="#3a3f45" stroke-width="1.3" fill="none"/>
+<text x="16.8" y="67.5" textLength="50.4" fill="#e6e6e6" font-weight="bold" xml:space="preserve">agents</text>
+<rect x="8.4" y="72" width="16.8" height="18" fill="#3a3f45"/>
+<rect x="25.2" y="72" width="16.8" height="18" fill="#3a3f45"/>
+<text x="25.2" y="85.5" textLength="8.4" fill="#d8a657" xml:space="preserve">●</text>
+<rect x="42.0" y="72" width="100.8" height="18" fill="#3a3f45"/>
+<text x="42.0" y="85.5" textLength="100.8" fill="#d0d0d0" font-weight="bold" xml:space="preserve">Local · shop</text>
+<rect x="142.8" y="72" width="226.8" height="18" fill="#3a3f45"/>
+<rect x="8.4" y="90" width="168.0" height="18" fill="#3a3f45"/>
+<text x="25.2" y="103.5" textLength="151.2" fill="#a8a8a8" xml:space="preserve">fix · working · pi</text>
+<rect x="176.4" y="90" width="193.2" height="18" fill="#3a3f45"/>
+<text x="33.6" y="121.5" textLength="8.4" fill="#a8a8a8" xml:space="preserve">├</text>
+<path d="M46.2 117.0h-4.2M46.2 117.0h4.2" stroke="#a8a8a8" stroke-width="1.3" fill="none"/>
+<text x="58.8" y="121.5" textLength="8.4" fill="#d8a657" xml:space="preserve">●</text>
+<text x="75.6" y="121.5" textLength="67.2" fill="#a8a8a8" xml:space="preserve">reviewer</text>
+<path d="M37.8 135.0h4.2M37.8 135.0v-9.0M46.2 135.0h-4.2M46.2 135.0h4.2" stroke="#a8a8a8" stroke-width="1.3" fill="none"/>
+<text x="58.8" y="139.5" textLength="8.4" fill="#8fb573" xml:space="preserve">○</text>
+<text x="75.6" y="139.5" textLength="92.4" fill="#a8a8a8" xml:space="preserve">test-runner</text>
+<text x="25.2" y="157.5" textLength="8.4" fill="#e06c75" xml:space="preserve">●</text>
+<text x="42.0" y="157.5" textLength="100.8" fill="#d0d0d0" font-weight="bold" xml:space="preserve">Local · blog</text>
+<text x="25.2" y="175.5" textLength="134.4" fill="#a8a8a8" xml:space="preserve">blocked · claude</text>
+<text x="16.8" y="193.5" textLength="50.4" fill="#e6e6e6" font-weight="bold" xml:space="preserve">spaces</text>
+<text x="25.2" y="211.5" textLength="126.0" fill="#7aa2c9" font-weight="bold" xml:space="preserve">+ new workspace</text>
+<rect x="8.4" y="216" width="16.8" height="18" fill="#3a3f45"/>
+<rect x="25.2" y="216" width="16.8" height="18" fill="#3a3f45"/>
+<text x="25.2" y="229.5" textLength="8.4" fill="#d8a657" xml:space="preserve">●</text>
+<rect x="42.0" y="216" width="100.8" height="18" fill="#3a3f45"/>
+<text x="42.0" y="229.5" textLength="100.8" fill="#d0d0d0" font-weight="bold" xml:space="preserve">Local · shop</text>
+<rect x="142.8" y="216" width="226.8" height="18" fill="#3a3f45"/>
+<rect x="8.4" y="234" width="168.0" height="18" fill="#3a3f45"/>
+<text x="25.2" y="247.5" textLength="151.2" fill="#a8a8a8" xml:space="preserve">fix-cart · tab fix</text>
+<rect x="176.4" y="234" width="193.2" height="18" fill="#3a3f45"/>
+<text x="25.2" y="265.5" textLength="8.4" fill="#e06c75" xml:space="preserve">●</text>
+<text x="42.0" y="265.5" textLength="100.8" fill="#d0d0d0" font-weight="bold" xml:space="preserve">Local · blog</text>
+<text x="25.2" y="283.5" textLength="100.8" fill="#a8a8a8" xml:space="preserve">main · tab 1</text>
+<text x="16.8" y="301.5" textLength="33.6" fill="#e6e6e6" font-weight="bold" xml:space="preserve">tabs</text>
+<text x="25.2" y="319.5" textLength="75.6" fill="#7aa2c9" font-weight="bold" xml:space="preserve">+ new tab</text>
+<rect x="8.4" y="324" width="75.6" height="18" fill="#3a3f45"/>
+<text x="25.2" y="337.5" textLength="58.8" fill="#d0d0d0" font-weight="bold" xml:space="preserve">1 · fix</text>
+<rect x="84.0" y="324" width="285.6" height="18" fill="#3a3f45"/>
+<text x="16.8" y="355.5" textLength="33.6" fill="#e6e6e6" font-weight="bold" xml:space="preserve">menu</text>
+<text x="25.2" y="373.5" textLength="109.2" fill="#e6e6e6" xml:space="preserve">all terminals</text>
+<text x="25.2" y="391.5" textLength="67.2" fill="#e6e6e6" xml:space="preserve">settings</text>
+<text x="25.2" y="409.5" textLength="67.2" fill="#e6e6e6" xml:space="preserve">keybinds</text>
+<text x="25.2" y="427.5" textLength="50.4" fill="#e6e6e6" xml:space="preserve">detach</text>
+</g></svg>

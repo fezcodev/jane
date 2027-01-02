@@ -68,7 +68,7 @@ class Screen:
                 os._exit(127)
         self.winsize()
         os.set_blocking(self.fd, False)
-        self.started = time.monotonic()
+        self.started = time.perf_counter()
         os.write(go, b"x")
         os.close(go)
         os.close(ready)
@@ -96,16 +96,21 @@ class Screen:
         lib.ghostty_terminal_vt_write(self.term, data, C.c_size_t(len(data)))
 
     def pump(self, seconds=0.3, until=None):
-        """Reads output for `seconds`, or until `until()` holds. False means that it never did, or that the program ended."""
+        """Reads output for `seconds`, or until `until()` holds. False means that it never did, or that the program ended.
+        It asks only between two frames: macOS hands out a large one in pieces."""
         end = time.monotonic() + seconds
         while True:
-            if until and until():
+            if until and self.whole() and until():
                 return True
             left = end - time.monotonic()
             if left <= 0 or self.ended:
                 return until is None and not self.ended
             if select.select([self.fd], [], [], min(left, 0.05))[0]:
                 self.take()
+
+    def whole(self):
+        """Whether the last frame is there to its end."""
+        return self.raw.rfind(b"\x1b[?2026h") <= self.raw.rfind(b"\x1b[?2026l")
 
     def take(self):
         """Reads the output that is there."""
@@ -125,7 +130,7 @@ class Screen:
     def step(self, seconds=0.5):
         """Reads the next frame, if one comes in time: all that the program writes in one go."""
         before = self.bytes
-        self.pump(seconds, lambda: self.bytes > before and self.raw.rfind(b"\x1b[?2026h") <= self.raw.rfind(b"\x1b[?2026l"))
+        self.pump(seconds, lambda: self.bytes > before)
 
     def send(self, data):
         data = data.encode() if isinstance(data, str) else data
@@ -139,6 +144,24 @@ class Screen:
             except OSError:
                 self.ended = True
 
+    def fill(self):
+        """Prints dots until the terminal's buffer is full. It stays full until the next `pump`, as when a terminal
+        stands still for a moment."""
+        libc = C.CDLL(None)
+        libc.ptsname.restype = C.c_char_p
+        tty = os.open(libc.ptsname(self.fd), os.O_RDWR | os.O_NONBLOCK | os.O_NOCTTY)
+        was = termios.tcgetattr(tty)
+        # Linux keeps some room back from a terminal that is not in raw mode.
+        termios.tcsetattr(tty, termios.TCSANOW, [was[0], was[1] & ~termios.OPOST, *was[2:]])
+        for size in (100, 1) * 20:
+            try:
+                while True:
+                    os.write(tty, b"." * size)
+            except BlockingIOError:
+                time.sleep(0.002)
+        termios.tcsetattr(tty, termios.TCSANOW, was)
+        os.close(tty)
+
     def mouse(self, button, x, y, up=False):
         if self.pixels:
             x, y = x * CELL_W + CELL_W // 2, y * CELL_H + CELL_H // 2
@@ -149,9 +172,16 @@ class Screen:
         lib.ghostty_render_state_get(self.state, C.c_int(key), C.byref(out))
         return out.value
 
+    def look(self):
+        """A new render state each time: one that is updated can keep old rows when the scrollback is erased."""
+        lib.ghostty_render_state_free(self.state)
+        self.state = P()
+        assert lib.ghostty_render_state_new(None, C.byref(self.state)) == 0
+        lib.ghostty_render_state_update(self.state, self.term)
+
     def cells(self):
         """The rows, each a list of (text, style, background)."""
-        lib.ghostty_render_state_update(self.state, self.term)
+        self.look()
         lib.ghostty_render_state_get(self.state, C.c_int(4), C.byref(self.row_it))
         rows, room = [], C.create_string_buffer(1024)
         while lib.ghostty_render_state_row_iterator_next(self.row_it):
@@ -175,7 +205,7 @@ class Screen:
         return "\n".join(self.lines())
 
     def cursor(self):
-        lib.ghostty_render_state_update(self.state, self.term)
+        self.look()
         if not (self.get(11, C.c_bool) and self.get(14, C.c_bool)):
             return None
         return self.get(15, C.c_uint16), self.get(16, C.c_uint16)

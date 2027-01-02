@@ -1,0 +1,134 @@
+/// Text that moved inside a pane moves on the host terminal too, and is not sent again.
+///
+/// The terminal package scrolls only whole lines of the screen, which seldom helps beside a sidebar or another pane.
+/// This looks at one pane at a time. It works on the cells of the last frame and the next, so it does not matter why
+/// something moved. It tells the host to scroll a part of the pane (DECSTBM and DECSLRM, then SU or SD), does the same
+/// to the cells of the last frame, and leaves the rest to the package, which writes what still differs.
+namespace jane
+
+const MODE_MARGINS: u32 = 69
+/// What a scroll costs, about: its margins, and finding the cursor and the colors again.
+priv const MOVE_COST: i64 = 60
+
+/// The rows of a pane that move: `top` to `end` of it, by `n` lines.
+@derive(Copy)
+priv struct Move { top: u64, end: u64, n: u64, up: bool }
+
+/// Room for one pane.
+struct Moves { priv old: Vec<u64> = [], priv new: Vec<u64> = [], priv size: Vec<i64> = [], priv apart: Vec<i64> = [], priv votes: Vec<i64> = [] }
+
+/// Scrolls `area` on the host where that saves something, and adds what does it to `out`.
+fn Moves.scroll(mut m: Moves, mut g: terminal.Grid, mut e: terminal.Encoder, area: Box4, mut out: Vec<u8>) {
+    if !e.has_frame || e.pal_dirty || e.depth_dirty || area.w < 2 || area.h < 3 || area.w.to_u64() == g.cols { return }
+    if area.right().to_u64() > g.cols || area.bottom().to_u64() > g.rows { return }
+    let .Some(v) = m.find(g, area) else { return }
+    let (x, w, top, end) = (area.x.to_u64(), area.w.to_u64(), area.y.to_u64() + v.top, area.y.to_u64() + v.end)
+    for y in top..end {
+        // Half a wide character at the edge is anybody's guess.
+        let row = y * g.cols
+        if terminal.unpack_width(g.front_a.get(row + x)) == 0 || terminal.unpack_width(g.front_a.get(row + x + w - 1)) == 2 { return }
+    }
+    out.push_str("\x1b[0m\x1b[?69h\x1b[${top + 1};${end}r\x1b[${x + 1};${x + w}s\x1b[${v.n}${if v.up { "S" } else { "T" }}\x1b[r\x1b[?69l")
+    e.pen_known = false
+    e.pos_known = false
+    for i in 0..end - top {
+        let y = if v.up { top + i } else { end - 1 - i }
+        let to = y * g.cols + x
+        if i + v.n < end - top {
+            let from = (if v.up { y + v.n } else { y - v.n }) * g.cols + x
+            std.buf.copy_within<u64>(mut g.front_a, to, from, w)
+            std.buf.copy_within<u64>(mut g.front_b, to, from, w)
+        } else {
+            for k in to..to + w {
+                g.front_a.set(k, terminal.BLANK_A)
+                g.front_b.set(k, terminal.BLANK_B)
+            }
+        }
+        g.front_hashes.set(y, 0)
+        terminal.mark_row_damaged(mut g, y)
+    }
+}
+
+/// What moved in this pane, if moving it on the host is worth it.
+priv fn Moves.find(mut m: Moves, g: terminal.Grid, area: Box4) -> Option<Move> {
+    let (x, w, y0, h) = (area.x.to_u64(), area.w.to_u64(), area.y.to_u64(), area.h.to_u64())
+    let changed: u64 = 0
+    for r in 0..h { if terminal.is_row_damaged(g, y0 + r) { changed += 1 } }
+    if changed < 3 { return .None }
+    m.old.clear()
+    m.new.clear()
+    m.size.clear()
+    m.apart.clear()
+    changed = 0
+    for r in 0..h {
+        let at = (y0 + r) * g.cols + x
+        let (old, _) = sum_of(std.buf.slice<u64>(g.front_a, at, at + w), std.buf.slice<u64>(g.front_b, at, at + w))
+        let (new, size) = sum_of(std.buf.slice<u64>(g.next_a, at, at + w), std.buf.slice<u64>(g.next_b, at, at + w))
+        // What it takes to write this row over the old one: the cells that differ.
+        let apart: i64 = 0
+        if old != new {
+            changed += 1
+            for k in at..at + w { if g.front_a.get(k) != g.next_a.get(k) || g.front_b.get(k) != g.next_b.get(k) { apart += 1 } }
+        }
+        m.apart.push(apart)
+        m.old.push(old)
+        m.new.push(new)
+        m.size.push(size)
+    }
+    if changed < 3 { return .None }
+    // Each row that is elsewhere now votes for how far it went. Up by n is h - n, down by n is h + n.
+    m.votes.clear()
+    for _i in 0..h * 2 { m.votes.push(0) }
+    for r in 0..h {
+        if m.size[r] == 0 || m.new[r] == m.old[r] { continue }
+        for f in 0..h { if m.old[f] == m.new[r] { m.votes[h + r - f] += m.apart[r] } }
+    }
+    let best = h
+    for i in 1..h * 2 { if m.votes[i] > m.votes[best] { best = i } }
+    if m.votes[best] <= MOVE_COST { return .None }
+    let up = best < h
+    let n = if up { h - best } else { best - h }
+    // The stretch of rows that gains the most. What stood right already and moves away must be written again.
+    let (sum, from, most): (i64, u64, i64) = (0, 0, 0)
+    let found = Move { top: 0, end: 0, n, up }
+    for i in 0..h - n {
+        let r = if up { i } else { h - 1 - i }
+        let f = if up { r + n } else { r - n }
+        let gain = (if m.old[f] == m.new[r] { m.apart[r] } else { 0 }) - (if m.old[r] == m.new[r] { m.size[r] } else { 0 })
+        if sum <= 0 {
+            sum = 0
+            from = i
+        }
+        sum += gain
+        // The rows at the far end come in empty.
+        let lost: i64 = 0
+        for k in i + 1..i + 1 + n {
+            let q = if up { k } else { h - 1 - k }
+            if m.old[q] == m.new[q] { lost += m.size[q] }
+        }
+        if sum - lost > most {
+            most = sum - lost
+            if up {
+                found.top = from
+                found.end = i + 1 + n
+            } else {
+                found.top = h - 1 - i - n
+                found.end = h - from
+            }
+        }
+    }
+    if most > MOVE_COST { .Some(found) } else { .None }
+}
+
+/// A sum that differs for different rows, and about how many bytes the row takes to write.
+priv fn sum_of(a: [u64], b: [u64]) -> (u64, i64) {
+    let (sum, size): (u64, i64) = (0x9e37_79b9_7f4a_7c15, 0)
+    for i in 0..std.num.min<u64>(a.len(), b.len()) {
+        sum = (sum ^ a[i]).wrapping_mul(0xff51_afd7_ed55_8ccd)
+        sum ^= sum >> 32
+        sum = (sum ^ b[i]).wrapping_mul(0xc4ce_b9fe_1a85_ec53)
+        sum ^= sum >> 29
+        if a[i] != terminal.BLANK_A || b[i] != terminal.BLANK_B { size += 1 }
+    }
+    (sum, size)
+}

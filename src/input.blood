@@ -7,6 +7,8 @@ fn App.host_event(mut a: App, ev: terminal.Event) needs { Gh, std.sys.Random } {
         .Mouse { kind, button, col, row, mods, .. } => { if kind != terminal.MOUSE_LEAVE { a.mouse(kind, button, mods, col.to_u16(), row.to_u16()) } }
         .Focus { gained } => {
             a.host_focused = gained
+            a.hover = .None
+            if !gained && (a.drag is .Program { .. } | .Select { .. } | .Held) { a.drag = .None }
             a.stale = true
             a.dirty = true
         }
@@ -15,20 +17,25 @@ fn App.host_event(mut a: App, ev: terminal.Event) needs { Gh, std.sys.Random } {
             // What the host says about its mode counts more than what its background looks like.
             if rgb is .Some(c) { a.colored(a.fg.clone(), hex(c)) } else { a.mode_told = true }
             if rgb is .None || !a.mode_told { a.light = .Some(light) }
+            a.recolor()
         }
         .Foreground { rgb } => a.colored(hex(rgb), a.bg.clone())
+        .Mode { mode, value } => { if mode == MODE_MARGINS { a.margins = value >= 1 && value <= 3 } }
         _ => ()
     }
 }
 
 fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
     if p.kind == terminal.KEY_RELEASE {
-        if a.mode == Mode.Terminal && !a.covered() && types_text(p.code) == false { a.forward(p) }
+        if types_text(p.code) { return }
+        if a.overlays.len() == 0 && a.popup_key(p) { return }
+        if a.mode == Mode.Terminal && !a.covered() { a.forward(p) }
         return
     }
     // Shift, ctrl and such on their own.
     if p.code >= 57441 && p.code <= 57454 { return }
-    if a.away.paused && a.mode == Mode.Terminal && !a.covered() && (p.code == 'r' || p.code == terminal.KEY_ENTER) && p.mods == 0 {
+    a.homing = ""
+    if a.away.paused && a.mode == Mode.Terminal && a.overlays.len() == 0 && (p.code == 'r' || p.code == terminal.KEY_ENTER) && p.mods == 0 {
         a.away.again = true
         return
     }
@@ -36,11 +43,12 @@ fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
         a.error = ""
         a.dirty = true
     }
-    if a.covered() {
+    if a.overlays.len() > 0 {
         a.overlay_key(p)
-        a.dirty = true
         return
     }
+    a.hover_link(false, 0, 0, 0)
+    if a.picked_key(p) || a.popup_key(p) { return }
     match a.mode {
         .Terminal => {
             if a.config.is_prefix(p) {
@@ -52,7 +60,7 @@ fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
             if act == Act.PasteImage { a.paste_key(p) } else if act != Act.None { a.run(act) } else { a.forward(p) }
         }
         .Prefix => {
-            a.mode = .Terminal
+            a.mode = a.rest()
             a.dirty = true
             if a.config.is_prefix(p) { a.forward(p) } else if p.code != terminal.KEY_ESCAPE { a.run(a.config.act(p, true)) }
         }
@@ -63,97 +71,68 @@ fn App.key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
 }
 
 /// Sends a key to the program in the focused pane.
-fn App.forward(mut a: App, p: Press) needs { Gh } {
-    let address = a.focused()
+fn App.forward(mut a: App, p: Press) needs { Gh } { a.forward_to(a.focused(), p) }
+
+fn App.forward_to(mut a: App, address: str, p: Press) needs { Gh } {
     let .Some(i) = a.pane_at(address) else { return }
     if !a.panes[i].vt.is_open() { return }
     let bytes = a.keys.encode(a.panes[i].vt, p)
     if bytes.len() == 0 { return }
     a.pulse.typed = now()
     if p.kind != terminal.KEY_RELEASE && a.picked.address != "" { a.unpick() }
-    if a.drops(i) { return }
+    if a.refuses(i) { return }
     if p.kind != terminal.KEY_RELEASE {
         if a.panes[i].vt.scrolled_back() {
             a.panes[i].vt.to_bottom()
-            a.dirty = true
+            a.soak(i)
         }
+        a.panes[i].asked = true
     }
     a.input(address, bytes)
 }
 
-fn App.paste(mut a: App, text: [u8]) needs { Gh, std.sys.Random } {
-    if a.covered() {
-        // Only a window with a field takes text.
-        if !a.has_field() { return }
-        let s = std.text.from_utf8_lossy(text)
-        for c in s.chars() { if types_text(scalar(c)) { a.overlay_key(Press { code: scalar(c), mods: 0, kind: terminal.KEY_PRESS, key: 0 }) } }
-        a.dirty = true
+fn App.paste(mut a: App, text: [u8]) needs { Gh } {
+    a.homing = ""
+    if a.overlays.len() > 0 {
+        a.overlay_paste(std.text.from_utf8_lossy(text))
+        return
+    }
+    if a.picked.copying {
+        if a.found.typing {
+            a.found.field.insert(std.text.from_utf8_lossy(text))
+            a.dirty = true
+        }
         return
     }
     if a.mode != Mode.Terminal && a.mode != Mode.Prefix { return }
-    let address = a.focused()
+    a.unpick()
+    let address = a.typed_to()
     // Terminals paste nothing when the clipboard holds an image.
-    if text.len() == 0 && a.pane_at(address) is .Some(i) && a.panes[i].vt.is_open() { a.paste_image(a.panes[i].vt.paste(text)) } else { a.paste_into(address, text) }
+    if text.len() == 0 && a.pane_at(address) is .Some(i) && a.panes[i].vt.is_open() { a.paste_image(address, a.panes[i].vt.paste(text)) } else { a.paste_into(address, text) }
 }
+
+/// The terminal that gets keys and pastes: that of the popup, or else of the focused pane.
+fn App.typed_to(a: App) -> str { if a.has_popup() { a.popup.term.clone() } else { a.focused() } }
 
 /// Pastes text into a terminal as its program wants it.
 fn App.paste_into(mut a: App, address: str, text: [u8]) needs { Gh } {
     let .Some(i) = a.pane_at(address) else { return }
     if !a.panes[i].vt.is_open() { return }
     a.pulse.typed = now()
-    if a.drops(i) { return }
+    if a.refuses(i) { return }
     let bytes = a.panes[i].vt.paste(text)
     a.panes[i].vt.to_bottom()
-    a.dirty = true
+    a.soak(i)
     a.input(address, bytes)
 }
 
-fn App.navigate_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
-    a.dirty = true
-    let n = a.slot.doc.spaces.len()
-    let at = a.slot.doc.space_index(a.nav) ?? 0
-    if n > 0 && (p.code == terminal.KEY_DOWN || p.code == 'j') { a.nav = a.slot.doc.spaces[(at + 1) % n].id.clone(); return }
-    if n > 0 && (p.code == terminal.KEY_UP || p.code == 'k') { a.nav = a.slot.doc.spaces[(at + n - 1) % n].id.clone(); return }
-    if p.code == terminal.KEY_TAB { a.step_pane(if (p.mods & 1) != 0 { -1 } else { 1 }); return }
-    a.mode = .Terminal
-    if p.code == terminal.KEY_ENTER && n > 0 { a.show_space(a.nav.clone()); return }
-    if p.code != terminal.KEY_ESCAPE && !a.config.is_prefix(p) { a.run(a.config.act(p, true)) }
-}
-
-fn App.resize_key(mut a: App, p: Press) needs { Gh } {
-    a.dirty = true
-    if p.code == 'l' || p.code == terminal.KEY_RIGHT { a.push_seam(false, 2) }
-    else if p.code == 'h' || p.code == terminal.KEY_LEFT { a.push_seam(false, -2) }
-    else if p.code == 'j' || p.code == terminal.KEY_DOWN { a.push_seam(true, 1) }
-    else if p.code == 'k' || p.code == terminal.KEY_UP { a.push_seam(true, -1) }
-    else if (p.code == terminal.KEY_ESCAPE || p.code == terminal.KEY_ENTER || p.code == 'q') { a.mode = .Terminal }
-}
-
-/// Moves the border beside the focused pane: the one after it, or else the one before it.
-fn App.push_seam(mut a: App, column: bool, by: i64) needs { Gh } {
-    let id = a.pane()
-    let .Some(t) = a.tiles.tiles.find_index({ x => x.id == id }) else { return }
-    let r = a.tiles.tiles[t].rect
-    let near: u16 = if column { r.y } else { r.x }
-    let far: u16 = if column { r.bottom() } else { r.right() }
-    for want in [far, near] {
-        for i in 0..a.tiles.seams.len() {
-            let s = a.tiles.seams[i]
-            let line = if column { s.hit.y + 1 } else { s.hit.x + 1 }
-            let touches = if column { overlap(s.hit.x, s.hit.w, r.x, r.w) > 0 } else { overlap(s.hit.y, s.hit.h, r.y, r.h) > 0 }
-            if s.column == column && line == want && touches {
-                let first = line.to_i64() - s.start.to_i64() + by
-                a.set_seam(s.node.clone(), s.index, first, s.len, s.first + s.second)
-                return
-            }
+fn App.resize_key(mut a: App, p: Press) needs { Gh, std.sys.Random } {
+    match a.config.resize_step(p) {
+        .Leave => {
+            a.mode = a.rest()
+            a.dirty = true
         }
+        .Stay { act } => a.run(act)
+        _ => ()
     }
-}
-
-fn App.set_seam(mut a: App, node: str, index: u64, first: i64, len: u16, weight: f64) needs { Gh } {
-    let least: i64 = 4
-    if len.to_i64() < least * 2 { return }
-    let cells = std.num.min<i64>(std.num.max<i64>(first, least), len.to_i64() - least)
-    let share = cells.to_f64() / len.to_f64() * weight
-    a.edit(.Weigh { node: node.clone(), index, first: share, second: weight - share })
 }

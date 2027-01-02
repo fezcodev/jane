@@ -1,0 +1,325 @@
+/// A terminal over the panes: for a command of the config, for a program that jane asks something of, and to look
+/// into an agent that has no pane. Every key goes to it, and none to the pane behind.
+///
+/// `App.start_popup(Popup { argv: [..], .. })` runs a program in one. What its exit code means to the caller goes
+/// into a variant of `After`.
+namespace jane
+
+/// What happens when the program in a popup has ended.
+@derive(Copy, std.Default)
+enum After { @std.Default(default) Nothing }
+
+@derive(std.Default)
+struct Popup {
+    argv: Vec<str> = []
+    env: Vec<(str, str)> = []
+    /// The machine where it runs. Empty is this one.
+    machine: str = ""
+    /// Empty is the folder of the focused pane, if that is on the same machine.
+    cwd: str = ""
+    title: str = ""
+    /// Without a size it is half of the room for panes.
+    width: Option<PopupSize> = .None
+    height: Option<PopupSize> = .None
+    after: After = .Nothing
+    /// It only shows a terminal that runs anyway. Closing it ends nothing.
+    peek: bool = false
+
+    /// 0 without a popup.
+    priv number: u64 = 0
+    priv asked_ns: u64 = 0
+    /// The terminal. Until hc has started it, a name in its place, whose pane keeps what is typed.
+    term: str = ""
+    /// Where it is, when there is room for it.
+    tile: Option<Tile> = .None
+}
+
+/// A program that has not started after this long may never do so.
+priv const STUCK_NS: u64 = 1_000_000_000
+priv const OWNER_LABEL: str = "jane.owner"
+
+fn PopupSize.of(s: PopupSize, room: u16) -> u16 {
+    match s { .Cells { n } => n, .Percent { n } => (room.to_u32() * n.to_u32() / 100).to_u16() }
+}
+
+/// The frame of a popup in the middle of `area`, or nothing when that is too small.
+fn popup_box(width: Option<PopupSize>, height: Option<PopupSize>, area: Box4) -> Option<Box4> {
+    if area.w < 6 || area.h < 4 { return .None }
+    let w = std.num.min<u16>(std.num.max<u16>(if width is .Some(s) { s.of(area.w) } else { area.w / 2 }, 6), area.w)
+    let h = std.num.min<u16>(std.num.max<u16>(if height is .Some(s) { s.of(area.h) } else { area.h / 2 }, 4), area.h)
+    .Some(Box4 { x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2, w, h })
+}
+
+/// Where the popup is now. `App.relayout` asks for it, and gives its terminal that size.
+fn App.popup_tile(a: App) -> Option<Tile> {
+    let p = a.popup
+    if !a.has_popup() { return .None }
+    let .Some(b) = popup_box(p.width, p.height, a.regions.surface) else { return .None }
+    let plain = a.pane_at(p.term) is .Some(i) && a.panes[i].alternate
+    let t = tile(Framed { id: "", term: p.term.clone(), title: p.title.clone(), rect: b }, b, ALL_EDGES, plain, a.config.chrome)
+    .Some(t)
+}
+
+fn App.has_popup(a: App) -> bool { a.popup.number != 0 }
+
+/// Runs a program over the panes.
+fn App.start_popup(mut a: App, move p: Popup) needs { Gh } {
+    if a.has_popup() { a.fail_with("there is a popup already"); return }
+    if !a.online { a.fail_with("${a.place()} is not connected"); return }
+    let .Some(b) = popup_box(p.width, p.height, a.regions.surface) else { a.fail_with("the window is too small for a popup"); return }
+    let params = "{\"argv\":${json_list(p.argv)},\"env\":${json_map(p.env)},\"rm\":true,\"no_parent\":true,\"display\":${a.display()}"
+    params.push(",\"labels\":{\"$POPUP_LABEL\":\"1\",\"$OWNER_LABEL\":${quote(a.popup_owner)}}")
+    params.push(",\"size\":{\"cols\":${std.num.max<u16>(less(b.w, 3), 2)},\"rows\":${std.num.max<u16>(less(b.h, 2), 1)}}")
+    let folder = if p.cwd == "" { a.new_folder(p.machine) } else { p.cwd.clone() }
+    params.push("${in_folder(folder)}${on_machine(p.machine)}}")
+    a.show_popup(move p)
+    a.ask("terminal.run", params, .Popup { number: a.popup.number })
+}
+
+priv fn App.show_popup(mut a: App, move p: Popup) needs { Gh } {
+    a.overlays.clear()
+    a.unpick()
+    a.mode = .Terminal
+    a.drop_drag()
+    a.next_serial += 1
+    a.popup = move p
+    a.popup.number = a.next_serial
+    a.popup.asked_ns = now()
+    if a.popup.term == "" { a.popup.term = "pending:popup${a.next_serial}" }
+    a.laid_out()
+    a.stale = true
+    a.dirty = true
+}
+
+/// The parts of a request that say where something runs. Without a folder hc takes the home folder there.
+priv fn in_folder(folder: str) -> str { if folder == "" { "" } else { ",\"cwd\":${quote(folder)}" } }
+
+fn on_machine(machine: str) -> str { if machine == "" { "" } else { ",\"on\":${quote(machine)}" } }
+
+fn json_list(items: [str]) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push(quote(items[i]))
+    }
+    out.push("]")
+    out
+}
+
+fn json_map(items: [(str, str)]) -> str {
+    let out = "{"
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push("${quote(items[i].0)}:${quote(items[i].1)}")
+    }
+    out.push("}")
+    out
+}
+
+/// hc's answer to the start of a popup.
+fn App.popup_started(mut a: App, number: u64, term: str, why: str) needs { Gh } {
+    if a.popup.number != number {
+        a.kill(term)
+        return
+    }
+    if why != "" || term == "" {
+        a.popup_over(.None)
+        a.fail_with("cannot start the popup: $why")
+        return
+    }
+    a.term_came(a.popup.term.clone(), term)
+    a.popup.term = term.clone()
+    a.laid_out()
+}
+
+/// Shows a running terminal in a popup, such as a child agent without a pane.
+fn App.peek(mut a: App, address: str) needs { Gh } {
+    if a.has_popup() { a.fail_with("there is a popup already"); return }
+    if popup_box(.Some(.Percent { n: 80 }), .Some(.Percent { n: 80 }), a.regions.surface) is .None { a.fail_with("the window is too small for a popup"); return }
+    let name = if a.term_at(address) is .Some(i) { a.terms[i].kid_name() } else { base_name(address) }
+    a.show_popup(Popup {
+        title: "$name · ${a.closes()} close", width: .Some(.Percent { n: 80 }), height: .Some(.Percent { n: 80 })
+        peek: true, term: address.clone()
+    })
+}
+
+/// The popup is gone. `code` is how its program ended, when that is known.
+fn App.popup_over(mut a: App, _code: Option<i64>) needs { Gh } {
+    let old = std.mem.take(mut a.popup)
+    if old.number == 0 { return }
+    if a.mode == Mode.Prefix { a.mode = .Terminal }
+    a.drop_drag()
+    a.laid_out()
+    match old.after { .Nothing => () }
+}
+
+/// A program ended by itself, or hc does not know its terminal any more.
+fn App.term_gone(mut a: App, term: str, code: Option<i64>) needs { Gh } {
+    if term != "" && a.popup.term == term { a.popup_over(code) }
+    if a.doc.pane_of(term) != "" { let _ = a.try_edit(.Gone { term: term.clone() }) }
+}
+
+/// The connection is gone. A popup whose start hc never answered goes with it. Others come back with the connection.
+fn App.popup_lost(mut a: App) { if is_pending(a.popup.term) { a.popup = Popup {} } }
+
+/// Ends the program of the popup, because jane ends.
+fn App.end_popup(mut a: App) { if !a.popup.peek && !is_pending(a.popup.term) { a.kill(a.popup.term.clone()) } }
+
+/// Ends popups that a jane on this machine left behind when it was killed.
+fn App.sweep_popups(mut a: App) {
+    let host = a.popup_owner[0..a.popup_owner.rfind(":") ?? 0].clone()
+    let left: Vec<(str, str)> = []
+    for t in a.terms {
+        let owner = t.tag(OWNER_LABEL)
+        if t.is_live() && owner != a.popup_owner && owner.starts_with("$host:") { left.push((t.address.clone(), owner[host.len() + 1..owner.len()].clone())) }
+    }
+    // Only the word `gone` counts: a check that could not run says nothing about the other jane, and neither does a
+    // signal that is refused. Small systems have a `ps` without `-p`, but then they have /proc.
+    for x in left { a.start(.Owner { popup: x.0.clone() }, "/bin/sh", ["-c", "kill -0 \"$$1\" 2>/dev/null || [ -d \"/proc/$$1\" ] || ps -p \"$$1\" >/dev/null 2>&1 || echo gone", "sh", x.1.clone()], 5) }
+}
+
+/// A key while a popup is open. False when it is not for the popup.
+fn App.popup_key(mut a: App, p: Press) -> bool needs { Gh } {
+    if !a.has_popup() { return false }
+    // Without hc nobody can answer. The user must still be able to leave.
+    if !a.online { return false }
+    let term = a.popup.term.clone()
+    // A program that no key reaches must not keep the user in.
+    let stuck = a.why_stuck()
+    let peek = a.popup.peek || stuck != ""
+    if !peek && a.mode == Mode.Prefix {
+        a.mode = .Terminal
+        a.dirty = true
+    }
+    if peek && p.kind != terminal.KEY_RELEASE {
+        if a.mode == Mode.Prefix {
+            a.mode = .Terminal
+            a.dirty = true
+            if a.config.act(p, true) == Act.Detach || (p.code == 'q' && p.mods == 0 && a.close_key() == "q") {
+                a.leave_popup()
+                return true
+            }
+            if !a.config.is_prefix(p) { return true }
+        } else if a.config.is_prefix(p) {
+            a.mode = .Prefix
+            a.dirty = true
+            return true
+        }
+    }
+    if stuck == "" && a.config.act(p, false) == Act.PasteImage { a.paste_key(p) } else { a.forward_to(term, p) }
+    if stuck != "" && p.kind != terminal.KEY_RELEASE { a.fail_with("$stuck. ${a.closes()} closes the popup") }
+    true
+}
+
+/// Why the program of a popup that jane started gets no keys, or empty.
+priv fn App.why_stuck(a: App) -> str {
+    let p = a.popup
+    if p.peek { return "" }
+    if a.is_cut_off(p.term) { return "${machine_of(p.term)} is not connected" }
+    if is_pending(p.term) && now() > p.asked_ns + STUCK_NS { "${if p.machine == "" { "hc" } else { p.machine.clone() }} does not answer" } else { "" }
+}
+
+/// The keys that leave a popup which does not take every key.
+priv fn App.closes(a: App) -> str { "${a.config.keys.prefix.label()} ${a.close_key()}" }
+
+/// The same without the prefix: those that detach after it, or else q.
+fn App.close_key(a: App) -> str {
+    let keys = a.config.keys.binds.filter({ b => b.act == Act.Detach && b.chord.prefixed }).map({ b => b.says.clone() })
+    if keys.len() == 0 { "q" } else { std.text.join(keys, " / ") }
+}
+
+/// The user leaves a popup whose program goes on. One that jane started is ended, if hc still can.
+fn App.leave_popup(mut a: App) needs { Gh } {
+    a.end_popup()
+    a.popup_over(.None)
+}
+
+/// Draws it over the panes, with its cursor in place of theirs.
+fn App.draw_popup(mut a: App, mut g: terminal.Grid, mut l: Lanes) needs { Gh } {
+    let look = a.config.theme
+    a.cursor = HostCursor {}
+    let .Some(t) = a.popup.tile.clone() else { return }
+    fill(mut g, t.rect, look.panel_bg)
+    a.cover(t.rect)
+    let _ = frame(mut g, t.rect, on(ink(look.accent), look.panel_bg))
+    if t.title != "" { let _ = put(mut g, t.rect.x + 1, t.rect.y, less(t.rect.w, 2), " ${t.title} ", on(ink(look.accent), look.panel_bg)) }
+    if a.pane_at(t.term) is .Some(i) { a.draw_content(mut g, mut l, t, i, true) }
+}
+
+// --- Commands of the config ---
+
+/// What a command of the user can know about the place where it was called.
+fn App.active_env(a: App) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for x in [("HERDR_ACTIVE_WORKSPACE_ID", a.space.clone()), ("HERDR_ACTIVE_TAB_ID", a.tab()), ("HERDR_ACTIVE_PANE_ID", a.pane())] { if x.1 != "" { out.push((x.0.clone(), x.1.clone())) } }
+    if a.term_at(a.focused()) is .Some(i) && a.terms[i].folder() != "" { out.push(("HERDR_ACTIVE_PANE_CWD", a.terms[i].folder())) }
+    out
+}
+
+/// Clears the screen and the scrollback, here only: hc keeps its own copy. The line with the cursor goes to the top.
+fn App.clear_pane(mut a: App) needs { Gh } {
+    let .Some(i) = a.pane_at(a.focused()) else { return }
+    if !a.panes[i].vt.is_open() || a.panes[i].vt.alternate() { return }
+    a.unpick()
+    let (x, y) = a.panes[i].vt.cursor_at()
+    a.panes[i].vt.feed(std.bytes.of_str("${if y > 0 { "\u{1b}[${y}S" } else { "" }}\u{1b}[3J\u{1b}[1;${x + 1}H"))
+    a.panes[i].vt.to_bottom()
+    a.dirty = true
+}
+
+fn App.run_command(mut a: App, n: u64) needs { Gh, std.sys.Random } {
+    if n >= a.config.keys.commands.len() { return }
+    let c = a.config.keys.commands[n].clone()
+    let machine = a.active_machine()
+    match c.kind {
+        .Shell => {
+            let params = "{\"argv\":${json_list(["/bin/sh", "-lc", c.command.clone()])},\"env\":${json_map(a.active_env())},\"timeout\":600${in_folder(a.new_folder(machine))}${on_machine(machine)}}"
+            a.ask("machine.exec", params, .Exec { command: c.command.clone() })
+        }
+        .Pane => a.split_with(false, ["/bin/sh", "-c", c.command.clone()])
+        .Popup => a.start_popup(Popup { argv: ["/bin/sh", "-c", c.command.clone()], env: a.active_env(), machine, title: c.description.clone(), width: c.width, height: c.height })
+    }
+}
+
+fn App.ran_command(mut a: App, command: str, r: std.json.Value, why: str) {
+    if why != "" { a.fail_with("$command: $why"); return }
+    let code: Option<i64> = if r.get_view("code") is .Some(x) { x.as_i64() } else { .None }
+    if code is .Some(n) && n == 0 { return }
+    let how = if flag_of(r, "timed_out") { "took longer than 10 minutes" } else if code is .Some(n) { "exit $n" } else { "ended by a signal" }
+    a.card(Card { title: "Command failed", body: "$command: $how", dot: .Red, seconds: 8 })
+}
+
+// --- The scrollback in an editor ---
+
+priv const EDIT_TEXT: str = "f=$$1; eval \"$${EDITOR:-vi} \\\"\\$$f\\\"\"; s=$$?; rm -f \"$$f\"; exit $$s"
+
+fn App.edit_scrollback(mut a: App) needs { Gh, std.sys.Random } {
+    let address = a.focused()
+    let .Some(i) = a.pane_at(address) else { return }
+    let text = a.panes[i].vt.whole_text()
+    if text.len() == 0 || text[text.len() - 1] != '\n' { text.push('\n') }
+    // The hc at the other end of a line takes no pieces for the machines that it links to.
+    if a.away.remote && machine_of(address) != "" && text.len() > WHOLE {
+        let from = text.len() - WHOLE
+        while from < text.len() && text[from - 1] != '\n' { from += 1 }
+        text = text[from..text.len()].to_vec()
+        a.note("only the end of the scrollback: the line takes no more at once")
+    }
+    a.put(Put { address, name: "scrollback.txt", data: move text, edit: true })
+}
+
+/// A scrollback that waits for its editor. Without a path there is none.
+@derive(std.Default)
+struct ToEdit { machine: str = "", path: str = "" }
+
+/// Opens the editor once the scrollback is a file on the machine of its terminal. What the user has opened meanwhile
+/// comes first, and keeps its keys.
+fn App.open_editor(mut a: App) needs { Gh } {
+    if a.to_edit.path == "" || a.covered() || a.mode != Mode.Terminal || !a.online { return }
+    let ToEdit { machine, path } = std.mem.take(mut a.to_edit)
+    let env = a.active_env()
+    // Another machine has an editor of its own, which its profile may name.
+    let here = machine == "" && !a.away.remote
+    if here && a.editor != "" { env.push(("EDITOR", a.editor.clone())) }
+    a.start_popup(Popup { argv: ["/bin/sh", if here { "-c" } else { "-lc" }, EDIT_TEXT.clone(), "sh", path.clone()], env, machine: machine.clone(), title: "scrollback", width: .Some(.Percent { n: 100 }), height: .Some(.Percent { n: 100 }) })
+}

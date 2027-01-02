@@ -1,0 +1,103 @@
+/// The lines around the panes, with their titles.
+namespace jane
+
+const LINE_UP: u8 = 1
+const LINE_DOWN: u8 = 2
+const LINE_LEFT: u8 = 4
+const LINE_RIGHT: u8 = 8
+
+const LINES: [str; 16] = ["", "│", "│", "│", "─", "┘", "┐", "┤", "─", "└", "┌", "├", "─", "┴", "┬", "┼"]
+
+/// Which way the lines go in each cell of an area.
+struct Lines { area: Box4, priv cells: Vec<u8> }
+
+fn Lines.new(area: Box4) -> Lines { Lines { area, cells: Vec.filled(area.w.to_u64() * area.h.to_u64(), 0) } }
+
+priv fn Lines.slot(l: Lines, x: u16, y: u16) -> u64 { (y - l.area.y).to_u64() * l.area.w.to_u64() + (x - l.area.x).to_u64() }
+
+fn Lines.at(l: Lines, x: u16, y: u16) -> u8 { if l.area.has(x, y) { l.cells[l.slot(x, y)] } else { 0 } }
+
+priv fn Lines.add(mut l: Lines, x: u16, y: u16, bits: u8) {
+    if !l.area.has(x, y) { return }
+    let i = l.slot(x, y)
+    l.cells[i] = l.cells[i] | bits
+}
+
+fn Lines.box(mut l: Lines, b: Box4, edges: Edges) {
+    if b.w == 0 || b.h == 0 { return }
+    let (right, bottom) = (b.right() - 1, b.bottom() - 1)
+    for side in [(edges.top, b.y), (edges.bottom, bottom)] {
+        if !side.0 { continue }
+        for x in b.x..b.right() { l.add(x, side.1, (if x > b.x { LINE_LEFT } else { 0 }) | (if x < right { LINE_RIGHT } else { 0 })) }
+    }
+    for side in [(edges.left, b.x), (edges.right, right)] {
+        if !side.0 { continue }
+        for y in b.y..b.bottom() { l.add(side.1, y, (if y > b.y { LINE_UP } else { 0 }) | (if y < bottom { LINE_DOWN } else { 0 })) }
+    }
+}
+
+/// Panes without gaps share their lines. Where one ends at the line between two others, they join.
+fn Lines.join(mut l: Lines, s: Seam) {
+    if s.column {
+        for x in s.area.x..s.area.right() + 1 {
+            if l.at(x, s.pos) == 0 { continue }
+            let up = s.pos > 0 && (l.at(x, s.pos - 1) & (LINE_UP | LINE_DOWN)) != 0
+            let down = (l.at(x, s.pos + 1) & (LINE_UP | LINE_DOWN)) != 0
+            l.add(x, s.pos, (if x > s.area.x { LINE_LEFT } else { 0 }) | (if x + 1 < s.area.right() { LINE_RIGHT } else { 0 }) | (if up { LINE_UP } else { 0 }) | (if down { LINE_DOWN } else { 0 }))
+        }
+        return
+    }
+    for y in s.area.y..s.area.bottom() + 1 {
+        if l.at(s.pos, y) == 0 { continue }
+        let left = s.pos > 0 && (l.at(s.pos - 1, y) & (LINE_LEFT | LINE_RIGHT)) != 0
+        let right = (l.at(s.pos + 1, y) & (LINE_LEFT | LINE_RIGHT)) != 0
+        l.add(s.pos, y, (if y > s.area.y { LINE_UP } else { 0 }) | (if y + 1 < s.area.bottom() { LINE_DOWN } else { 0 }) | (if left { LINE_LEFT } else { 0 }) | (if right { LINE_RIGHT } else { 0 }))
+    }
+}
+
+/// Whether the line in this cell belongs to the pane there. Without gaps its right and lower ones are its neighbours'.
+priv fn touches(x: u16, y: u16, b: Box4, gaps: bool) -> bool {
+    if b.w == 0 || b.h == 0 { return false }
+    let (rows, columns) = (y >= b.y && y < b.bottom(), x >= b.x && x < b.right())
+    if (rows && (x == b.x || x == b.right() - 1)) || (columns && (y == b.y || y == b.bottom() - 1)) { return true }
+    !gaps && ((rows && x == b.right()) || (columns && y == b.bottom()) || (x == b.right() && y == b.bottom()))
+}
+
+fn App.paint_borders(a: App) -> Picture {
+    let p = Picture {}
+    if !a.tiles.tiles.any({ t => t.edges != Edges {} }) { return p }
+    let look = a.config.theme
+    let c = a.config.chrome
+    let focused = a.pane()
+    let l = Lines.new(a.regions.surface)
+    let here = Box4 {}
+    for t in a.tiles.tiles {
+        l.box(t.rect, t.edges)
+        if t.id == focused { here = t.rect }
+    }
+    if !c.gaps { for s in a.tiles.seams { l.join(s) } }
+    let area = l.area
+    for y in area.y..area.bottom() {
+        let (from, lit, text) = (area.x, false, "")
+        for x in area.x..area.right() + 1 {
+            let bits = l.at(x, y)
+            let on = bits != 0 && touches(x, y, here, c.gaps)
+            if text != "" && (bits == 0 || on != lit) {
+                let _ = p.write(from, y, x - from, text, ink(if lit { look.accent } else { look.overlay0 }))
+                text = ""
+            }
+            if bits == 0 { continue }
+            if text == "" { from = x }
+            lit = on
+            text.push(LINES[bits.to_u64()])
+        }
+    }
+    for t in a.tiles.tiles {
+        if !t.edges.top || t.rect.w <= 4 || t.rect.h == 0 { continue }
+        let name = t.title.trim().clone()
+        if name == "" && c.agent_titles && a.model.at.get_cloned(t.term) is .Some(k) { name = a.terms[k].agent() }
+        if name == "" { continue }
+        let _ = p.write(t.rect.x + 1, t.rect.y, t.rect.w - 2, " ${shorten(clean_line(name), t.rect.w - 4)} ", if t.id == focused { bold(look.accent) } else { ink(look.overlay0) })
+    }
+    p
+}

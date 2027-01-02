@@ -50,6 +50,28 @@ def test_the_path_of_an_image_is_pasted(t):
     same(content(paths(t, 2)[1]), large)
 
 
+def test_an_image_goes_to_a_linked_machine_and_into_a_popup(t):
+    far, image = t.link("box"), noise(300, 200).png() + os.urandom(200_000)
+    term = t.client("box").call("terminal.run", argv=["sh", "-c", "stty raw -echo; echo far-away; cat -v"], cwd="/usr", keep=True, size={"cols": 80, "rows": 24})["address"]
+    t.client("box").change(lambda d: d["spaces"].append({"id": "sp1", "name": "far-work", "folder": "/usr", "tabs": [{"id": "tb1", "name": "", "root": {"id": "tb1", "type": "row", "children": [
+        {"id": "p1", "type": "block", "content": {"terminal": term}}]}}]}))
+    t.config('[[keys.command]]\nkey = "prefix+y"\ntype = "popup"\ncommand = "stty raw -echo; echo popup-here; cat -v"\nwidth = "100%"\n')
+    clipboard(t, image, image)
+    t.see("far-work", 15)
+    t.click(*t.find("far-work"))
+    t.see("far-away")
+    t.send(CTRL_V)
+    path = paths(t, 1)[0]
+    same(path.startswith(far), True)
+    same(content(path), image)
+    t.act("N")
+    t.click(*t.find("~"))
+    t.act("y")
+    t.see("popup-here")
+    t.send(CTRL_V)
+    t.see(r"│ */\S*clipboard")
+
+
 def test_without_an_image_the_key_goes_to_the_program_before_later_ones(t):
     clipboard(t, look=0.3)
     plain(t)

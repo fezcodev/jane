@@ -5,7 +5,7 @@
 namespace jane
 
 /// What a program was run for, so that its answer finds its way.
-enum Errand { Branch { folder: str }, Looked, GotImage, Forget, JaneNews, HcNews, HcUpdate }
+enum Errand { Forget, Host, Owner { popup: str }, Looked, GotImage, JaneNews, HcNews, HcUpdate }
 
 /// With a `limit` it is run for bytes, and ended when it prints more.
 struct Job { id: u64, cmd: std.sys.Command, limit: u64 = 0 }
@@ -29,32 +29,20 @@ fn App.start_bytes(mut a: App, move what: Errand, program: str, args: [str], sec
     a.jobs.todo.push(Job { id, cmd: move cmd, limit })
 }
 
-/// The same on the machine where hc is, for what concerns its files. hc does that when it is another one.
-fn App.start_there(mut a: App, move what: Errand, program: str, args: [str], seconds: u64) {
-    if !a.away.remote {
-        a.start(move what, program, args, seconds)
-        return
-    }
-    let argv = quote(program)
-    for x in args { argv.push(",${quote(x)}") }
-    a.ask("machine.exec", "{\"argv\":[$argv],\"timeout\":$seconds}", .Ran { what: move what })
-}
-
 /// What `machine.exec` answered.
 fn App.ran(mut a: App, move what: Errand, r: std.json.Value) needs { std.sys.Random } {
-    let out = std.enc.base64_decode_vec(std.bytes.of_str(text_of(r, "stdout")), .Standard) ?? []
-    let ok = r.get_view("code") is .Some(c) && c.as_i64() is .Some(0)
-    a.over(move what, Done { id: 0, ok, out: std.text.from_utf8_lossy(out) })
+    a.over(move what, Done { id: 0, ok: r.get_view("code") is .Some(c) && c.as_i64() is .Some(0), out: exec_out(r) })
 }
 
 fn App.finished(mut a: App, move d: Done) needs { std.sys.Random } { if a.jobs.errands.remove(d.id) is .Some(what) { a.over(what, d) } }
 
 priv fn App.over(mut a: App, move what: Errand, move d: Done) needs { std.sys.Random } {
     match what {
-        .Branch { folder } => a.got_branch(folder, d)
         .Looked => a.looked(d.bytes)
         .GotImage => a.got_image(move d)
         .Forget => ()
+        .Host => { if d.ok && d.out.trim() != "" { a.popup_owner = "${d.out.trim()}:${std.os.current_pid()}" } }
+        .Owner { popup } => { if d.ok && d.out.trim() == "gone" { a.kill(popup) } }
         .JaneNews => a.got_news(false, d)
         .HcNews => a.got_news(true, d)
         .HcUpdate => a.hc_updated(d)

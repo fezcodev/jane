@@ -7,17 +7,21 @@ const SET_USERDATA: i32 = 1
 const SET_WRITE_PTY: i32 = 2
 const SET_BELL: i32 = 3
 const SET_IMAGE_LIMIT: i32 = 16
-const SET_SELECTION: i32 = 22
 const SET_SCROLLBACK_BYTES: i32 = 28
 const SET_MODE_DEFAULT: i32 = 34
 const SET_MODE: i32 = 35
 
 // Keys of ghostty_terminal_get.
+const GET_CURSOR_X: i32 = 3
+const GET_CURSOR_Y: i32 = 4
 const GET_SCREEN: i32 = 6
 const GET_SCROLLBAR: i32 = 9
 const GET_MOUSE_TRACKING: i32 = 11
+const GET_FG: i32 = 18
+const GET_BG: i32 = 19
+const GET_PALETTE: i32 = 21
+const GET_PALETTE_DEFAULT: i32 = 25
 const GET_IMAGES: i32 = 30
-const GET_SELECTION: i32 = 31
 const GET_MODE: i32 = 37
 
 // Keys of ghostty_render_state_get, of its rows, and of the cells in a row.
@@ -30,8 +34,7 @@ const STATE_CURSOR_X: i32 = 15
 const STATE_CURSOR_Y: i32 = 16
 const STATE_IMAGES: i32 = 22
 const ROW_CELLS: i32 = 3
-const ROW_SELECTION: i32 = 4
-const CELLS_RAW: i32 = 1
+const ROW_CELLS_RAW: i32 = 5
 const CELLS_STYLE: i32 = 2
 
 // Keys of ghostty_render_state_image_get, for one image on the screen.
@@ -52,7 +55,7 @@ const SHOWN_SOURCE_WIDTH: i32 = 16
 const SHOWN_SOURCE_HEIGHT: i32 = 17
 
 // Keys of ghostty_kitty_graphics_get and ghostty_kitty_graphics_image_get.
-const IMAGES_GENERATION: i32 = 2
+const IMAGES_PLACED: i32 = 1
 const IMAGE_WIDTH: i32 = 3
 const IMAGE_HEIGHT: i32 = 4
 const IMAGE_FORMAT: i32 = 5
@@ -62,13 +65,9 @@ const IMAGE_GENERATION: i32 = 9
 // Keys of ghostty_sys_set.
 const SYS_DECODE_PNG: i32 = 2
 
-// Keys of ghostty_cell_get.
-const CELL_CODEPOINT: i32 = 1
-const CELL_CONTENT: i32 = 2
-const CELL_WIDE: i32 = 3
-const CELL_STYLE_ID: i32 = 6
-const CELL_PALETTE: i32 = 10
-const CELL_RGB: i32 = 11
+// Keys of ghostty_row_get.
+const ROW_WRAP: i32 = 1
+const ROW_CLUSTERS: i32 = 3
 
 // Keys of ghostty_formatter_set.
 const FORMAT_UNWRAP: i32 = 2
@@ -84,6 +83,10 @@ struct StyleColor { tag: u8 = 0, r: u8 = 0, g: u8 = 0, b: u8 = 0 }
 /// `flags`, from bit 0: bold, italic, faint, blink, inverse, invisible, strikethrough, overline, then 3 bits for the underline.
 @repr(C) @derive(Copy)
 struct CellStyle { fg: StyleColor = StyleColor {}, bg: StyleColor = StyleColor {}, line: StyleColor = StyleColor {}, flags: u16 = 0, reserved: u16 = 0 }
+
+/// Cells of a row in Ghostty's own memory, until the next update of the render state.
+@repr(C) @derive(Copy)
+struct CellsView { at: u64 = 0, len: u64 = 0 }
 
 @repr(C) @derive(Copy)
 struct ModeValue { mode: u16, on: bool }
@@ -106,10 +109,7 @@ struct GridRef { node: u64 = 0, x: u16 = 0, y: u16 = 0, gap: u32 = 0 }
 struct GridSelection { start: GridRef = GridRef {}, end: GridRef = GridRef {}, rectangle: bool = false }
 
 @repr(C) @derive(Copy)
-struct RowSelection { size: u64 = 16, from: u16 = 0, to: u16 = 0, gap: u32 = 0 }
-
-@repr(C) @derive(Copy)
-struct WordOptions { size: u64 = 40, at: GridRef, breaks: u64 = 0, count: u64 = 0 }
+struct PinPoint { x: u16 = 0, gap: u16 = 0, y: u32 = 0 }
 
 @repr(C) @derive(Copy)
 struct MouseSize {
@@ -143,19 +143,28 @@ extern service Gh {
     fn term_scroll(t: u64, move to: ScrollTo) -> i32 = "ghostty_terminal_scroll_viewport"
     fn term_compress(t: u64, mode: i32, mut out: i32) -> i32 = "ghostty_terminal_compress"
     fn get_i32(t: u64, key: i32, mut out: i32) -> i32 = "ghostty_terminal_get"
+    fn get_u16(t: u64, key: i32, mut out: u16) -> i32 = "ghostty_terminal_get"
     fn get_bool(t: u64, key: i32, mut out: bool) -> i32 = "ghostty_terminal_get"
+    fn get_color(t: u64, key: i32, @ptr mut out: [u8]) -> i32 = "ghostty_terminal_get"
     fn get_bar(t: u64, key: i32, mut out: Scrollbar) -> i32 = "ghostty_terminal_get"
     fn get_mode(t: u64, key: i32, mut out: ModeValue) -> i32 = "ghostty_terminal_get"
-    fn get_selection(t: u64, key: i32, mut out: GridSelection) -> i32 = "ghostty_terminal_get"
     fn set_raw(t: u64, key: i32, value: u64) -> i32 = "ghostty_terminal_set"
     fn set_u64(t: u64, key: i32, mut value: u64) -> i32 = "ghostty_terminal_set"
     fn set_mode(t: u64, key: i32, value: ModeValue) -> i32 = "ghostty_terminal_set"
     fn set_pty(t: u64, key: i32, value: std.ffi.CFn<fn(u64, u64, [u8]) -> ()>) -> i32 = "ghostty_terminal_set"
     fn set_bell(t: u64, key: i32, value: std.ffi.CFn<fn(u64, u64) -> ()>) -> i32 = "ghostty_terminal_set"
-    fn set_selection(t: u64, key: i32, value: GridSelection) -> i32 = "ghostty_terminal_set"
     fn grid_ref(t: u64, move at: GridPoint, mut out: GridRef) -> i32 = "ghostty_terminal_grid_ref"
     fn grid_text(at: GridRef, mut out: [u32], mut written: u64) -> i32 = "ghostty_grid_ref_graphemes"
-    fn select_word(t: u64, o: WordOptions, mut out: GridSelection) -> i32 = "ghostty_terminal_select_word"
+    fn grid_link(at: GridRef, mut out: [u8], mut written: u64) -> i32 = "ghostty_grid_ref_hyperlink_uri"
+    fn ref_cell(at: GridRef, mut out: u64) -> i32 = "ghostty_grid_ref_cell"
+    fn ref_row(at: GridRef, mut out: u64) -> i32 = "ghostty_grid_ref_row"
+    fn row_flag(row: u64, key: i32, mut out: bool) -> i32 = "ghostty_row_get"
+
+    /// A place that moves with its text. It may outlive the terminal, and somebody must free it.
+    fn pin_new(t: u64, move at: GridPoint, mut out: u64) -> i32 = "ghostty_terminal_grid_ref_track"
+    fn pin_free(pin: u64) = "ghostty_tracked_grid_ref_free"
+    fn pin_set(pin: u64, t: u64, move at: GridPoint) -> i32 = "ghostty_tracked_grid_ref_set"
+    fn pin_point(pin: u64, tag: i32, mut out: PinPoint) -> i32 = "ghostty_tracked_grid_ref_point"
 
     fn format_new(alloc: u64, mut out: u64, t: u64) -> i32 = "ghostty_formatter_terminal_new"
     fn format_free(f: u64) = "ghostty_formatter_free"
@@ -178,6 +187,9 @@ extern service Gh {
     fn shown_u64(it: u64, key: i32, mut out: u64) -> i32 = "ghostty_render_state_image_get"
     fn images(t: u64, key: i32, mut out: u64) -> i32 = "ghostty_terminal_get"
     fn images_u64(images: u64, key: i32, mut out: u64) -> i32 = "ghostty_kitty_graphics_get"
+    fn placed_new(alloc: u64, mut out: u64) -> i32 = "ghostty_kitty_graphics_placement_iterator_new"
+    fn placed_free(it: u64) = "ghostty_kitty_graphics_placement_iterator_free"
+    fn placed_next(it: u64) -> bool = "ghostty_kitty_graphics_placement_next"
     /// 0 when there is no such image.
     fn image(images: u64, id: u32) -> u64 = "ghostty_kitty_graphics_image"
     fn image_u32(image: u64, key: i32, mut out: u32) -> i32 = "ghostty_kitty_graphics_image_get"
@@ -190,14 +202,13 @@ extern service Gh {
     fn rows_free(it: u64) = "ghostty_render_state_row_iterator_free"
     fn rows_next(it: u64) -> bool = "ghostty_render_state_row_iterator_next"
     fn row_cells(it: u64, key: i32, mut out: u64) -> i32 = "ghostty_render_state_row_get"
-    fn row_selection(it: u64, key: i32, mut out: RowSelection) -> i32 = "ghostty_render_state_row_get"
     fn cells_new(alloc: u64, mut out: u64) -> i32 = "ghostty_render_state_row_cells_new"
     fn cells_free(c: u64) = "ghostty_render_state_row_cells_free"
-    fn cells_next(c: u64) -> bool = "ghostty_render_state_row_cells_next"
-    fn cells_raw(c: u64, key: i32, mut out: u64) -> i32 = "ghostty_render_state_row_cells_get"
+    fn cells_select(c: u64, x: u16) -> i32 = "ghostty_render_state_row_cells_select"
     fn cells_style(c: u64, key: i32, mut out: CellStyle) -> i32 = "ghostty_render_state_row_cells_get"
-    fn cell_u32(cell: u64, key: i32, mut out: u32) -> i32 = "ghostty_cell_get"
-    fn cell_u16(cell: u64, key: i32, mut out: u16) -> i32 = "ghostty_cell_get"
+    fn row_raw(it: u64, key: i32, mut out: CellsView) -> i32 = "ghostty_render_state_row_get"
+    /// C's memcpy, for reading a `CellsView`. The third argument counts bytes.
+    fn copy_cells(@ptr mut to: [u64], from: u64, bytes: u64) -> u64 = "memcpy"
 
     fn keys_new(alloc: u64, mut out: u64) -> i32 = "ghostty_key_encoder_new"
     fn keys_free(e: u64) = "ghostty_key_encoder_free"

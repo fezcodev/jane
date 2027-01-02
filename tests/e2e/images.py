@@ -150,10 +150,62 @@ def test_windows_bars_and_selections_cut_images(t):
     check(t, text, marked)
     t.app.mouse(0, 50, 7, True)
     t.see("copied")
-    area = box(t)
-    check(t, text, [*marked, area], 1.5)
+    check(t, text, [box(t)], 1.5)
     t.gone("copied")
-    check(t, text, marked)
+    check(t, text)
+    # A menu, and then copy mode: the selection stays, and the cursor and the bar of the mode are over the image, too.
+    t.click(40, 5, 2)
+    t.see("Split right")
+    check(t, text, [box(t)])
+    t.send("\x1b")
+    t.gone("Split right")
+    t.act("[")
+    t.see("COPY")
+    t.send("Vj")
+    check(t, text, [(26, 1, 93, 2), (26, 33, 93, 1)])
+
+
+def test_a_popup_covers_images_and_has_its_own(t):
+    text, inside = noise(900, 640).command("a=T,C=1"), "in the popup\r\n" + noise(200, 100, 3).command("a=T,C=1")
+    with open(t.root + "/inside", "w") as f:
+        f.write("\x1b[H\x1b[2J" + inside)
+    t.config(f'[[keys.command]]\nkey = "prefix+y"\ntype = "popup"\ncommand = "stty -echo; read x; cat {t.root}/inside; read x"\nwidth = "50%"\nheight = 12\n')
+    t.ready()
+    show(t, text)
+    check(t, text)
+    t.act("y")
+    t.wait(0.5)
+    x, y, w, h = box(t)
+    check(t, text, [(x, y, w, h)])
+    t.send("\r")
+    t.see("in the popup")
+    check(t, inside, pane=(x + 1, y + 1, w - 3, h - 2))
+    check(t, text, pane=(26, 1, 93, y - 1))
+    t.send("\r")
+    t.gone("in the popup")
+    check(t, text)
+
+
+def test_text_beside_an_image_leaves_it_where_it_is(t):
+    """A frame that draws only the pane with new text, and scrolls it on the host."""
+    t.ready()
+    text = noise(300, 200).command("a=T,C=1")
+    show(t, text)
+    check(t, text)
+    t.act("v")
+    t.see(r"[┌╭].*[┌╭]")
+    t.see(r"[$#%] *│$")
+    x, y = t.find("[┌╭]")
+    line = t.app.lines()[y]
+    pane = (x + 1, y + 1, re.search("[┐╮]", line).end() - x - 2, 20)
+    check(t, text, pane=pane)
+    t.app.raw = b""
+    t.send("for i in $(seq 200 299); do echo $i $((i * 7919 * 104729)); sleep .01; done\r")
+    t.see("299 ")
+    check(t, text, pane=pane)
+    same(re.findall(rb"\x1b_Ga=[^;]*", t.app.raw), [])
+    # It did scroll that pane, and never the one with the image.
+    same({int(m) > pane[0] + pane[2] for m in re.findall(rb"\x1b\[(\d+);\d+s\x1b\[\d+[ST]", t.app.raw)}, {True})
 
 
 def test_programs_replace_and_delete_images(t):

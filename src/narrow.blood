@@ -1,0 +1,233 @@
+/// The layout for windows as narrow as a phone: two lines at the top, and a list over the whole screen to go elsewhere.
+namespace jane
+
+const SWITCH: u16 = 10
+
+priv fn switch_button(area: Box4) -> Box4 {
+    let w = std.num.min<u16>(SWITCH, area.w)
+    Box4 { x: area.right() - w, w, ..area }
+}
+
+/// The tab that a workspace shows, and how many there are.
+priv fn App.tab_place(a: App, i: u64) -> str {
+    let s = a.doc.spaces[i]
+    let shown = a.tabs.get_cloned(s.id) ?? ""
+    let at = s.tabs.find_index({ t => t.id == shown }) ?? 0
+    let label = if at < s.tabs.len() { clean_line(a.tab_name(i, at)) } else { "1" }
+    if s.tabs.len() <= 1 { "tab $label" } else { "tab $label · ${at + 1}/${s.tabs.len()}" }
+}
+
+fn App.paint_header(a: App) -> Picture {
+    let look = a.config.theme
+    let area = a.regions.header
+    let p = Picture {}
+    p.stand(area, look.panel_bg)
+    let button = switch_button(area)
+    let left = Box4 { w: less(button.x - area.x, 1), ..area }
+    if a.space == "" || a.space_at >= a.model.spaces.len() { let _ = p.write(left.x, left.y, left.w, " no workspace", ink(look.text)) } else {
+        let r = a.model.spaces[a.space_at].clone()
+        let tab = a.tab_place(a.space_at)
+        let wide = std.num.min<u16>(width_of(tab) + 1, left.w)
+        let name = left.w - wide
+        let _ = p.write(left.x, left.y, std.num.min<u16>(name, 3), " ${a.glyph(r.mood)} ", ink(r.mood.color(look)))
+        let _ = p.write(left.x + 3, left.y, less(name, 3), shorten(r.name, less(name, 4)), bold(look.text))
+        let _ = p.write(left.right() - wide + 1, left.y, less(wide, 1), tab, ink(look.overlay1))
+        if left.h > 1 { a.paint_counts(mut p, Box4 { y: left.y + 1, h: 1, ..left }) }
+    }
+    p.stand(button, look.surface0)
+    p.pillar(button.x, button.y, button.h, "│", ink(look.surface_dim))
+    let _ = p.write(button.x + 1 + less(button.w, 7) / 2, button.bottom() - 1, less(button.w, 1), "switch", bold(look.text))
+    if a.model.agents.any({ x => x.mood == Mood.Blocked }) { let _ = p.write(button.right() - 1, button.y, 1, a.glyph(.Blocked), ink(look.red)) }
+    if area.w > SWITCH + 4 { p.hit(button, .Switch) }
+    p
+}
+
+/// How many agents are in each state, those that need somebody first.
+priv fn App.paint_counts(a: App, mut p: Picture, row: Box4) {
+    let look = a.config.theme
+    let quiet = ink(look.overlay1)
+    let moods: [Mood; 4] = [.Blocked, .Done, .Working, .Idle]
+    let counts: [u64; 4] = [0, 0, 0, 0]
+    for x in a.model.agents { for i in 0..4 { if x.mood == moods[i] { counts[i] += 1 } } }
+    if counts[0] + counts[1] + counts[2] == 0 {
+        let _ = p.write(row.x, row.y, row.w, if counts[3] == 0 { " no agents" } else { " all idle" }, quiet)
+        return
+    }
+    let x = row.x + 1
+    let first = true
+    for i in 0..4 {
+        if counts[i] == 0 { continue }
+        // Dots all look the same without their color, so here the two that matter have a shape.
+        let glyph = if a.config.chrome.symbols { moods[i].icon() } else if i == 0 { "◉" } else if i == 1 { "●" } else { "" }
+        let text = if glyph == "" { "${counts[i]} ${moods[i].word()}" } else { "$glyph ${counts[i]} ${moods[i].word()}" }
+        let gap = if first { "" } else { " · " }
+        if less(row.right(), x) < width_of(gap) + width_of(text) {
+            if less(row.right(), x) >= 2 { let _ = p.write(x, row.y, 2, " …", ink(look.overlay0)) }
+            return
+        }
+        x = p.write(x, row.y, row.right() - x, gap, ink(look.overlay0))
+        x = p.write(x, row.y, row.right() - x, text, if first { bold(if i == 1 { look.blue } else { moods[i].color(look) }) } else { quiet })
+        first = false
+    }
+}
+
+// ---- The list over the whole screen ----
+
+/// A line of text in an item: its parts from left to right, each with its look.
+priv struct Item { lines: Vec<Vec<(str, terminal.Style)>>, bg: terminal.Color, click: Option<Click> = .None }
+
+priv fn heading(label: str, look: Theme) -> Item {
+    Item { lines: [[(" $label ", terminal.style_full(look.overlay1, terminal.Color.Default, terminal.Attr { bits: terminal.ATTR_BOLD.bits | terminal.ATTR_UNDERLINE.bits }))]], bg: look.panel_bg }
+}
+
+priv fn offer(label: str, look: Theme, move click: Click) -> Item { Item { lines: [[("  + $label", bold(look.accent))]], bg: look.panel_bg, click: .Some(click) } }
+
+priv fn dimmed(style: terminal.Style, away: bool, look: Theme) -> terminal.Style {
+    if away { terminal.style_full(look.overlay0, style.bg, terminal.Attr { bits: style.attr.bits | terminal.ATTR_DIM.bits }) } else { style }
+}
+
+/// Why the machine of a row is away, or nothing.
+priv fn App.absence(a: App, machine: str) -> str {
+    for m in a.model.machines { if m.name == machine && m.status != MachineStatus.Online { let (_, word, _) = m.status.look(a.config.theme); return word } }
+    ""
+}
+
+priv fn App.switcher_items(a: App, w: u16) -> Vec<Item> {
+    let look = a.config.theme
+    let quiet = ink(look.overlay0)
+    let out: Vec<Item> = []
+    if a.model.machines.len() > 1 {
+        out.push(heading("machines", look))
+        for m in a.model.machines {
+            let (glyph, word, color) = m.status.look(look)
+            out.push(Item { lines: [[("  ", quiet), (glyph, ink(color)), (" ${m.label}", bold(look.text))], [("    $word", quiet)]], bg: look.panel_bg, click: .Some(.Machine { name: m.name.clone() }) })
+        }
+    }
+    let focused = a.pane()
+    if a.model.agent_lines.len() > 0 { out.push(heading("agents", look)) }
+    for l in a.model.agent_lines {
+        let r = a.model.agents[l.agent]
+        let gone = a.absence(r.machine)
+        if l.kid != NOWHERE {
+            if gone != "" { continue }
+            let k = a.model.kids[l.kid]
+            let text = if k.title == "" || k.title == k.name { k.name.clone() } else { "${k.name} · ${k.title}" }
+            out.push(Item {
+                lines: [[("   ${k.lead}", quiet), (a.glyph(k.mood), ink(k.mood.color(look))), (" ", quiet), (shorten(text, less(w, 7)), ink(look.subtext0))]]
+                bg: look.panel_bg, click: .Some(.Agent { pane: r.pane.clone(), child: k.address.clone() })
+            })
+            continue
+        }
+        let label = if r.agent == "" { "agent" } else { r.agent.clone() }
+        let detail = if r.tab == "" { "" } else { "${r.tab} · " }
+        detail.push("${if r.mood == Mood.Unknown { "idle" } else { r.mood.word() }} · $label")
+        if gone != "" { detail.push(" · $gone") }
+        out.push(Item {
+            lines: [
+                [("  ", quiet), (a.glyph(r.mood), dimmed(ink(r.mood.color(look)), gone != "", look)), (" ", quiet), (shorten("${a.machine_name(r.machine)} · ${if r.workspace == "" { label } else { r.workspace }}", less(w, 5)), dimmed(bold(look.text), gone != "", look))]
+                [(shorten("  $detail", w), dimmed(quiet, gone != "", look))]
+            ]
+            bg: if r.pane == focused { look.surface_dim } else { look.panel_bg }, click: .Some(.Agent { pane: r.pane.clone(), child: "" })
+        })
+    }
+    out.push(heading("spaces", look))
+    out.push(offer("new workspace", look, .NewSpace))
+    let at = if a.nav is .Some(.Space { id }) { id.clone() } else { "" }
+    for i in 0..a.model.spaces.len() {
+        let r = a.model.spaces[i]
+        let gone = a.absence(r.machine)
+        let bg = look.panel_bg
+        if r.id == at { bg = if look.surface0 == terminal.Color.Default { look.active_row_bg } else { look.surface0 } }
+        else if r.id == a.space && (at == "" || look.surface0 != terminal.Color.Default) { bg = look.surface_dim }
+        let detail = "  ${if r.branch == "" { "shell" } else { r.branch }} · ${a.tab_place(i)}"
+        if gone != "" { detail.push(" · $gone") }
+        out.push(Item {
+            lines: [
+                [("  ", quiet), (a.glyph(r.mood), dimmed(ink(r.mood.color(look)), gone != "", look)), (" ", quiet), (shorten("${a.machine_name(r.machine)} · ${r.name}", less(w, 5)), dimmed(bold(look.text), gone != "", look))]
+                [(shorten(detail, w), dimmed(quiet, gone != "", look))]
+            ]
+            bg, click: .Some(.Space { id: r.id.clone() })
+        })
+    }
+    if a.space != "" {
+        out.push(heading("tabs", look))
+        out.push(offer("new tab", look, .NewTab))
+        let tabs = a.tab_rows()
+        for j in 0..tabs.len() {
+            let label = if tabs[j].custom { "${j + 1} · ${tabs[j].label}" } else { "tab ${tabs[j].label}" }
+            out.push(Item { lines: [[("  ${shorten(label, less(w, 3))}", bold(look.text))]], bg: if tabs[j].id == a.tab() { look.surface_dim } else { look.panel_bg }, click: .Some(.Tab { id: tabs[j].id.clone() }) })
+        }
+    }
+    out.push(heading("menu", look))
+    for x in a.menu_rows() {
+        if a.update_ready() && x.1 == Act.Detach { out.push(Item { lines: [[("  ", ink(look.overlay1)), ("● ", bold(look.accent)), ("update ready", ink(look.overlay1))]], bg: look.panel_bg, click: .Some(.Notice) }) }
+        out.push(Item { lines: [[("  ${x.0}", ink(look.overlay1))]], bg: look.panel_bg, click: .Some(.Do { act: x.1 }) })
+    }
+    out
+}
+
+/// How much the list must scroll so that lines `from` to `to` show.
+fn scrolled_to(from: u64, to: u64, start: u64, room: u64) -> u64 { if from < start { from } else if to > start + room { to - room } else { start } }
+
+fn App.paint_switcher(mut a: App) -> Picture {
+    let look = a.config.theme
+    let screen = Box4 { w: a.cols, h: a.rows }
+    let p = Picture {}
+    p.stand(screen, look.panel_bg)
+    a.side.switcher = Listing { start: a.side.switcher.start }
+    let line = "─".repeat(screen.w.to_u64())
+    if screen.h <= 2 {
+        let _ = p.write(0, 0, screen.w, line, ink(look.surface_dim))
+        return p
+    }
+    let button = switch_button(Box4 { h: 2, ..screen })
+    let _ = p.write(0, 0, button.x, " switch", bold(look.text))
+    p.stand(button, look.surface0)
+    p.pillar(button.x, 0, 2, "│", ink(look.surface_dim))
+    let _ = p.write(button.x + 1 + less(button.w, 6) / 2, 0, less(button.w, 1), "close", bold(look.overlay1))
+    let _ = p.write(button.x + button.w / 2, 1, 1, "×", bold(look.text))
+    p.hit(button, .Switch)
+    p.stand(Box4 {}, look.panel_bg)
+    let _ = p.write(0, 2, screen.w, line, ink(look.surface_dim))
+    let body = Box4 { x: 1, y: 3, w: less(screen.w, 1), h: screen.h - 3 }
+    if body.h == 0 { return p }
+    let items = a.switcher_items(less(body.w, 0))
+    let room = body.h.to_u64()
+    let total: u64 = 0
+    for it in items { total += it.lines.len() }
+    let most = if total > room { total - room } else { 0 }
+    let start = std.num.min<u64>(a.side.switcher.start, most)
+    if a.side.reveal && a.nav is .Some(.Space { id: at }) {
+        let row: u64 = 0
+        for it in items {
+            if it.click is .Some(.Space { id }) && id == at { start = std.num.min<u64>(scrolled_to(row, row + it.lines.len(), start, room), most) }
+            row += it.lines.len()
+        }
+    }
+    a.side.reveal = false
+    let m = Metrics { start, most, visible: std.num.min<u64>(room, total) }
+    let bar = if most > 0 { Box4 { x: 0, w: 1, ..body } } else { Box4 {} }
+    a.side.switcher = Listing { start, body, bar, m }
+    if most > 0 {
+        let (top, len) = m.thumb(bar)
+        p.pillar(bar.x, bar.y, bar.h, "│", ink(look.surface_dim))
+        p.pillar(bar.x, top, len, "▌", ink(look.accent))
+    }
+    let row: u64 = 0
+    for it in items {
+        let (from, to) = (std.num.max<u64>(row, start), std.num.min<u64>(row + it.lines.len(), start + room))
+        if from < to {
+            let area = Box4 { y: body.y + (from - start).to_u16(), h: (to - from).to_u16(), ..body }
+            if it.bg != look.panel_bg { p.stand(area, it.bg) }
+            for n in from..to {
+                let x = area.x
+                let y = body.y + (n - start).to_u16()
+                for part in it.lines[n - row] { x = p.write(x, y, less(area.right(), x), part.0, part.1) }
+            }
+            p.stand(Box4 {}, look.panel_bg)
+            if it.click is .Some(c) { p.hit(area, c.clone()) }
+        }
+        row += it.lines.len()
+    }
+    p
+}

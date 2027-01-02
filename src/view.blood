@@ -1,34 +1,11 @@
 /// What is shown: which workspace, tab and pane, and where each goes on the screen.
 namespace jane
 
-fn App.edit(mut a: App, move e: Edit) needs { Gh } {
-    if !a.online {
-        a.fail_with("${a.place()} is not connected")
-        return
-    }
-    a.slot.edit(move e)
-    a.laid_out()
-}
-
-/// Sends the next step of the layout's sync, one at a time.
-fn App.sync(mut a: App) {
-    if !a.online || a.slot.reading || a.slot.sent > 0 { return }
-    if a.slot.stale {
-        a.slot.stale = false
-        a.slot.reading = true
-        a.ask("doc.get", "{\"name\":\"herdr-app\"}", .DocGet)
-        return
-    }
-    if a.slot.queue.len() == 0 || !a.slot.ready { return }
-    let text = a.slot.doc.write()
-    a.slot.sent = a.slot.queue.len()
-    a.slot.sent_text = text.clone()
-    a.ask("doc.set", "{\"name\":\"herdr-app\",\"value\":$text,\"version\":${a.slot.version}}", .DocSet)
-}
-
 /// Brings the panes in line with a changed layout.
 fn App.laid_out(mut a: App) needs { Gh } {
-    let wanted = a.slot.doc.panes()
+    let wanted = a.doc.panes()
+    let popup = a.popup.term.clone()
+    if popup != "" && !wanted.any({ w => w.1 == popup }) { wanted.push(("", popup)) }
     let i: u64 = 0
     while i < a.panes.len() {
         let address = a.panes[i].address.clone()
@@ -48,10 +25,7 @@ fn App.laid_out(mut a: App) needs { Gh } {
         a.panes[i].vt.free()
         a.panes[i].next.free()
         let _ = a.panes.try_remove(i)
-        if a.picked.address == address {
-            a.picked = Picked {}
-            if a.mode == Mode.Copy { a.mode = .Terminal }
-        }
+        if a.picked.address == address { a.unpick() }
     }
     for w in wanted {
         if a.pane_at(w.1) is .Some(_) { continue }
@@ -63,36 +37,48 @@ fn App.laid_out(mut a: App) needs { Gh } {
         a.panes.push(move p)
     }
     a.fix_view()
+    for z in std.mem.take(mut a.zoomed_for) { if a.doc.place(z.1) is .Some(_) { a.zoomed_for.push(z.clone()) } else { a.zoomed.retain { t => t != z.0 } } }
+    for z in std.mem.take(mut a.zoomed) { if a.doc.tab_place(z) is .Some(_) || a.is_to_come(machine_of(z)) { a.zoomed.push(z.clone()) } }
+    a.rows_old()
     a.stale = true
     a.dirty = true
 }
 
 /// Keeps the shown space, tab and pane among those that exist.
 fn App.fix_view(mut a: App) {
-    let n = a.slot.doc.spaces.len()
+    let n = a.doc.spaces.len()
     if n == 0 {
         a.space = ""
+        a.space_at = 0
         return
     }
-    if a.slot.doc.space_index(a.space) is .Some(i) { a.space_at = i } else {
+    a.go_back()
+    if a.doc.space_index(a.space) is .Some(i) { a.space_at = i } else {
         a.space_at = std.num.min<u64>(a.space_at, n - 1)
-        a.space = a.slot.doc.spaces[a.space_at].id.clone()
+        a.space = a.doc.spaces[a.space_at].id.clone()
     }
-    let tabs = a.slot.doc.spaces[a.space_at].tabs.len()
+    a.machines.last.insert(a.doc.spaces[a.space_at].machine.clone(), a.space.clone())
+    let tabs = a.doc.spaces[a.space_at].tabs.len()
     if tabs == 0 { return }
     let chosen = a.tabs.get_cloned(a.space) ?? ""
-    if a.slot.doc.spaces[a.space_at].tabs.find_index({ t => t.id == chosen }) is .Some(j) { a.tab_at = j } else {
+    if a.doc.spaces[a.space_at].tabs.find_index({ t => t.id == chosen }) is .Some(j) { a.tab_at = j } else {
         a.tab_at = std.num.min<u64>(a.tab_at, tabs - 1)
-        a.tabs.insert(a.space.clone(), a.slot.doc.spaces[a.space_at].tabs[a.tab_at].id.clone())
+        a.tabs.insert(a.space.clone(), a.doc.spaces[a.space_at].tabs[a.tab_at].id.clone())
     }
     let tab = a.tabs.get_cloned(a.space) ?? ""
     let pane = a.focus.get_cloned(tab) ?? ""
-    let root = a.slot.doc.spaces[a.space_at].tabs[a.tab_at].root.clone()
+    let root = a.doc.spaces[a.space_at].tabs[a.tab_at].root.clone()
     if pane == "" || !root.holds(pane) {
-        let next = if a.last_pane != "" && root.holds(a.last_pane) { a.last_pane.clone() } else { root.first_pane() }
+        // Another program can have put the terminal of that pane into another one.
+        let term = if a.tiles.tiles.find_index({ t => t.id == pane }) is .Some(i) { a.tiles.tiles[i].term.clone() } else { "" }
+        let other = if term == "" { "" } else { a.doc.pane_of(term) }
+        let next = if other != "" && root.holds(other) { other } else if a.last_pane != "" && root.holds(a.last_pane) { a.last_pane.clone() } else { root.first_pane() }
         a.focus.insert(tab, next)
     }
 }
+
+/// Whether the shown workspace has a tab. Another program can have made one without.
+fn App.has_tab(a: App) -> bool { a.space != "" && a.doc.spaces[a.space_at].tabs.len() > 0 }
 
 fn App.tab(a: App) -> str { a.tabs.get_cloned(a.space) ?? "" }
 
@@ -105,53 +91,63 @@ fn App.focused(a: App) -> str {
 }
 
 fn App.show_pane(mut a: App, id: str) {
-    let .Some(at) = a.slot.doc.place(id) else { return }
-    let tab = a.slot.doc.spaces[at.0].tabs[at.1].id.clone()
+    let .Some(at) = a.doc.place(id) else { return }
+    let tab = a.doc.spaces[at.0].tabs[at.1].id.clone()
     let before = a.pane()
-    a.space = a.slot.doc.spaces[at.0].id.clone()
+    a.space = a.doc.spaces[at.0].id.clone()
+    a.machines.picked = .None
     a.tabs.insert(a.space.clone(), tab.clone())
     if before != id && before != "" { a.last_pane = before }
-    let old = a.focus.get_cloned(tab) ?? ""
-    if old != id { a.zoomed.retain { z => z != old } }
     a.focus.insert(tab, id.clone())
+    a.reveal()
     a.fix_view()
     a.stale = true
     a.dirty = true
 }
 
 fn App.show_tab(mut a: App, id: str) {
-    let .Some(at) = a.slot.doc.place(id) else { return }
-    a.space = a.slot.doc.spaces[at.0].id.clone()
+    let .Some(at) = a.doc.place(id) else { return }
+    a.space = a.doc.spaces[at.0].id.clone()
+    a.machines.picked = .None
     a.tabs.insert(a.space.clone(), id.clone())
+    a.reveal()
     a.fix_view()
     a.stale = true
     a.dirty = true
+}
+
+/// Scrolls the lists to what is shown now, also when it was before.
+priv fn App.reveal(mut a: App) {
+    a.side.reveal = true
+    a.side.reveal_tab = true
 }
 
 fn App.show_space(mut a: App, id: str) {
     a.space = id.clone()
+    a.machines.picked = .None
+    a.reveal()
     a.fix_view()
     a.stale = true
     a.dirty = true
 }
 
-fn App.sidebar_width(a: App) -> u16 { if a.collapsed { COMPACT } else if a.cols <= 64 { 0 } else { a.config.sidebar } }
-
 /// Works out where everything goes, tells hc the new sizes, and attaches what is not attached yet.
 fn App.relayout(mut a: App) needs { Gh, Hooks } {
     a.stale = false
-    a.regions = regions(a.cols, a.rows, a.sidebar_width())
+    a.stirred()
+    a.pictures_old()
+    a.regions = regions(a.cols, a.rows, a.sidebar_width(), if a.space == "" { 0 } else { a.doc.spaces[a.space_at].tabs.len() }, a.config.chrome)
     let alternate: Vec<str> = []
     for p in a.panes { if p.alternate { alternate.push(p.address.clone()) } }
     for p in mut a.panes { p.shown = false }
     a.tiles = Tiles {}
     let tab = a.tab()
     let sizes: Vec<(str, u16, u16)> = []
-    for s in a.slot.doc.spaces {
+    for s in a.doc.spaces {
         for t in s.tabs {
-            let focus = a.focus.get_cloned(t.id) ?? ""
-            let zoom = if focus != "" && a.zoomed.contains(focus) { focus } else { "" }
-            let laid = lay_out(t, a.regions.surface, zoom, alternate)
+            let zoom = if !a.zoomed.contains(t.id) { "" } else if a.focus.get_cloned(t.id) is .Some(pane) { pane } else { t.root.first_pane() }
+            let moved = a.preview(t)
+            let laid = if moved is .Some(own) { lay_out(own, a.regions.surface, zoom, alternate, a.config.chrome) } else { lay_out(t, a.regions.surface, zoom, alternate, a.config.chrome) }
             for x in laid.tiles { sizes.push((x.term.clone(), x.content.w, x.content.h)) }
             if s.id == a.space && t.id == tab { a.tiles = move laid }
         }
@@ -164,7 +160,15 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
         }
     }
     for x in a.tiles.tiles { if a.pane_at(x.term) is .Some(i) { a.panes[i].shown = true } }
-    let focused = if a.host_focused { a.focused() } else { "" }
+    let popup = a.popup_tile()
+    if popup is .Some(t) && a.pane_at(t.term) is .Some(i) {
+        a.panes[i].want_cols = t.content.w
+        a.panes[i].want_rows = t.content.h
+        a.panes[i].shown = true
+    }
+    let focused = if !a.host_focused { "" } else if a.has_popup() { a.popup.term.clone() } else { a.focused() }
+    a.popup.tile = popup
+    a.keep_picked()
     for i in 0..a.panes.len() {
         let want = a.panes[i].want_cols.to_u64() * 65536 + a.panes[i].want_rows.to_u64()
         let (cols, rows) = (a.panes[i].want_cols, a.panes[i].want_rows)
@@ -173,9 +177,12 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
             a.panes[i].vt.resize(cols, rows, a.cell_w, a.cell_h)
             a.panes[i].load.resize(cols, rows, a.cell_w, a.cell_h)
             a.panes[i].next.resize(cols, rows, a.cell_w, a.cell_h)
+            a.loosen(i)
         }
+        // An empty screen until hc has the terminal, so that keys have a form from the start.
+        if is_pending(a.panes[i].address) && !a.panes[i].vt.is_open() { a.panes[i].vt.become(Vt.open(std.num.max<u16>(cols, 2), std.num.max<u16>(rows, 1))) }
         if !a.online || !a.terms_ready { continue }
-        if a.panes[i].link == Link.Idle { a.attach(i, false) }
+        if a.panes[i].link == Link.Idle && !is_pending(a.panes[i].address) { a.attach(i, false) }
         if a.panes[i].link != Link.Attached { continue }
         let channel = a.panes[i].channel
         if a.panes[i].shown {
@@ -192,7 +199,7 @@ fn App.relayout(mut a: App) needs { Gh, Hooks } {
             a.frame(channel, KIND_FOCUS, [focus - 1])
         }
         // hc paints a screen without its images, so a pane that has some stays as it is.
-        if a.panes[i].partial && a.panes[i].shown && !a.panes[i].alternate && a.panes[i].load_serial == 0 && a.panes[i].vt.images_generation() == 0 { a.attach(i, true) }
+        if a.panes[i].partial && a.panes[i].shown && !a.panes[i].alternate && a.panes[i].load_serial == 0 && a.is_up(machine_of(a.panes[i].address)) && !a.panes[i].vt.has_images() { a.attach(i, true) }
     }
 }
 
@@ -208,34 +215,31 @@ fn App.resized(mut a: App, cols: u16, rows: u16, w: u32, h: u32) {
     a.dirty = true
 }
 
-fn App.step_space(mut a: App, by: i64) {
-    let n = a.slot.doc.spaces.len()
-    if n == 0 { return }
-    let to = if by > 0 { (a.space_at + 1) % n } else { (a.space_at + n - 1) % n }
-    a.show_space(a.slot.doc.spaces[to].id.clone())
+/// The next one in a list, around its ends. From nowhere it is the first or the last.
+priv fn step(order: Vec<str>, from: str, by: i64) -> Option<str> {
+    let n = order.len()
+    if n == 0 { return .None }
+    let to = if order.find_index({ x => x == from }) is .Some(i) { if by > 0 { (i + 1) % n } else { (i + n - 1) % n } } else if by > 0 { 0 } else { n - 1 }
+    .Some(order[to].clone())
 }
 
-fn App.step_agent(mut a: App, by: i64) {
-    let list = a.agents()
-    let n = list.len()
-    if n == 0 { return }
-    let to = if list.find_index({ x => x.focused }) is .Some(i) { if by > 0 { (i + 1) % n } else { (i + n - 1) % n } } else { 0 }
-    a.show_pane(list[to].pane)
-}
+fn App.step_space(mut a: App, by: i64) { if step(a.space_order(), a.space, by) is .Some(id) { a.show_space(id) } }
+
+/// Goes through the agents as the list shows them.
+fn App.step_agent(mut a: App, by: i64) { if step(a.agent_order().map({ i => a.model.agents[i].pane.clone() }), a.pane(), by) is .Some(id) { a.show_pane(id) } }
 
 fn App.step_tab(mut a: App, by: i64) {
-    if a.space == "" { return }
-    let n = a.slot.doc.spaces[a.space_at].tabs.len()
+    if !a.has_tab() { return }
+    let n = a.doc.spaces[a.space_at].tabs.len()
     let to = if by > 0 { (a.tab_at + 1) % n } else { (a.tab_at + n - 1) % n }
-    a.show_tab(a.slot.doc.spaces[a.space_at].tabs[to].id.clone())
+    a.show_tab(a.doc.spaces[a.space_at].tabs[to].id.clone())
 }
 
 fn App.step_pane(mut a: App, by: i64) {
-    let n = a.tiles.tiles.len()
-    let id = a.pane()
-    let .Some(i) = a.tiles.tiles.find_index({ t => t.id == id }) else { return }
-    let to = if by > 0 { (i + 1) % n } else { (i + n - 1) % n }
-    a.show_pane(a.tiles.tiles[to].id.clone())
+    if !a.has_tab() { return }
+    let all: Vec<str> = []
+    a.doc.spaces[a.space_at].tabs[a.tab_at].root.in_view(mut all)
+    if step(all, a.pane(), by) is .Some(id) { a.show_pane(id) }
 }
 
 fn App.focus_side(mut a: App, side: Side) {
@@ -246,5 +250,22 @@ fn App.focus_side(mut a: App, side: Side) {
 fn App.swap_side(mut a: App, side: Side) needs { Gh } {
     let from = a.pane()
     let next = a.tiles.neighbor(from, side)
-    if next != "" { a.edit(.Swap { tab: a.tab(), a: from, b: next }) }
+    if next == "" || a.space == "" || a.tiles.zoomed { return }
+    a.swap(next)
+}
+
+/// Moves the shown tab, around the ends.
+fn App.move_tab(mut a: App, by: i64) needs { Gh } {
+    if !a.has_tab() { return }
+    let n = a.doc.spaces[a.space_at].tabs.len()
+    a.side.reveal_tab = true
+    a.edit(.MoveTab { tab: a.tab(), to: if by > 0 { (a.tab_at + 1) % n } else { (a.tab_at + n - 1) % n } })
+}
+
+/// Puts two panes of the shown tab in each other's place.
+fn App.swap(mut a: App, other: str) needs { Gh } {
+    if !a.has_tab() { return }
+    let from = a.pane()
+    let ahead = a.doc.spaces[a.space_at].tabs[a.tab_at].root.ahead(from, other)
+    a.edit(.Swap { tab: a.tab(), a: from, b: other.clone(), ahead })
 }

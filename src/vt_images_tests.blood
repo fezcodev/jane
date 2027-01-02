@@ -7,8 +7,7 @@ priv fn with_image(keys: str, data: str) -> Vt needs { Gh, Hooks } {
     let v = Vt.open(20, 5)
     v.resize(20, 5, 10, 20)
     v.feed(std.bytes.of_str("\u{1b}_G$keys;$data\u{1b}\\"))
-    v.ready()
-    let _ = Gh.state_update(v.state, v.term)
+    v.look()
     v
 }
 
@@ -56,8 +55,12 @@ test "gray images and RGB arrive, and say what they are" {
         assert s.image == 3 && s.col == 0 && s.row == 0 && s.cols == 1 && s.rows == 1 && s.w == 2 && s.h == 1 && s.sw == 2
         assert v.image_generation(3) == s.generation
         assert v.image_generation(4) == 0
+        assert v.has_images()
         v.feed(b"\x1b_Ga=d,d=I,i=3\x1b\\")
         assert v.image_generation(3) == 0
+        // What hc sends before it paints a screen anew counts as no image.
+        v.feed(b"\x18\x1b[!p\x1b[2J")
+        assert !v.has_images()
         assert v.pixels(3) is .None
         v.free()
     }
@@ -92,10 +95,10 @@ test "hundreds of accents on each letter do no harm" {
         for _i in 0..50 { v.feed(std.bytes.of_str(line)) }
         let g = terminal.new_grid(80, 24)
         let lanes = Lanes {}
-        let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, 80, 24), mut lanes, terminal.default_style(), 0)
+        let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, 80, 24), mut lanes, [], 0)
         assert terminal.cell_width(g, 0, 0) == 1
         v.resize(40, 10, 10, 20)
-        let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, 40, 10), mut lanes, terminal.default_style(), 0)
+        let _ = v.draw(mut g, ui.tokens.Area.new(0, 0, 40, 10), mut lanes, [], 0)
         while v.compress() {}
         v.feed(b"\x1b[3J")
         v.free()
