@@ -1,0 +1,6 @@
+namespace jane
+
+test "agents are known by all of their names" {
+    for x in [("Claude", "claude"), ("claude-code", "claude"), ("Qwen Code", "qwen"), ("/usr/bin/codex", "codex"), ("github-copilot", "copilot"), ("vim", "")] { assert known_agent(x.0) == x.1 }
+    for n in AGENT_NAMES { assert known_agent(n) == n }
+}

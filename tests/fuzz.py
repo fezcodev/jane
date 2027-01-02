@@ -9,15 +9,16 @@ KEYS += ["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[5~", "\x1b[6~", "\x1b", "
 KEYS += ["seq 1 300\r", "ls --color /usr\r", "\x1b[200~pasted\ntext\x1b[201~", "clear\r", "exit\r", "less /etc/services\r"]
 KEYS += ["printf '\\033]7501;state=blocked:app=pi\\033\\\\'\r", "printf '\\033]7501;state=working:app=pi\\033\\\\'\r", "printf '\\033[3J'\r"]
 KEYS += ["printf '\\a\\033]9;%3000s\\a\\033]777;notify;x\\a\\033]52;c;eA==\\a\\033]99;i=1:d=0;x\\a'\r", "sleep 2; printf '\\033]9;later\\a'\r"]
+KEYS += ["\x1b[I", "\x1b[O", "printf '\\033[?25l'\r"]
 KEYS += ["/a\r", "?漢\x7f1\r", "n", "N", "/", "/a", "\t", "\x04", "\x04", "sbid"]
 KEYS += [PREFIX + "m", PREFIX + "m", PREFIX + "mh", PREFIX + "G\r", PREFIX + "ma", "/", "h", "u", "c", "box\r"]
 KEYS += [PREFIX + "[", PREFIX + "[?e\r", "V", "W", "B", "{", "}", "^", "printf '\\033]8;;https://a.dev/\\007%2000s\\033]8;;\\007'\r"]
 COMMANDS = "".join(f'[[keys.command]]\nkey = "prefix+{k}"\ntype = "{kind}"\ncommand = "{line}"\n' for k, kind, line in (("y", "popup", "ls; cat"), ("u", "pane", "read x"), ("i", "shell", "exit 3")))
 EDITOR = ["EDITOR=head -3"]
-CONFIGS = ['[theme]\nname = "nord"\n', '[theme]\nname = "terminal"\nauto_switch = true\n', '[keys]\nprefix = 1\n[ui]\nsidebar_width = 40\n', "[keys", ""]
+CONFIGS = ['[theme]\nname = "nord"\n', '[theme]\nname = "terminal"\nauto_switch = true\n', '[keys]\nprefix = 1\n[ui]\nsidebar_width = 40\n', "[keys", "", '[terminal]\ndefault_shell = "/bin/sh"\nnew_cwd = "current"\n[advanced]\nscrollback_limit_bytes = 0\n[experimental]\nreveal_hidden_cursor_for_cjk_ime = true\n']
 SIZES = [(1, 1), (2, 2), (10, 3), (27, 20), (30, 8), (65, 5), (80, 24), (100, 30), (200, 60)]
 AROUND = ['tab_bar_position = "bottom"', 'tab_bar_right = [{ type = "zoom" }, { type = "command", command = "date", interval_seconds = 1 }]', "pane_gaps = false", "pane_outer_borders = false",
-          "hide_tab_bar_when_single_tab = true", 'sidebar_collapsed_mode = "hidden"', "sidebar_width = 36", 'agent_panel_sort = "priority"', 'status_indicators = "symbols"']
+          "hide_tab_bar_when_single_tab = true", 'sidebar_collapsed_mode = "hidden"', "sidebar_width = 36", 'agent_panel_sort = "priority"', 'status_indicators = "symbols"', 'host_cursor = "drawn"']
 
 
 def hurt(t, rng):

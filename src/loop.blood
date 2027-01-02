@@ -11,7 +11,7 @@ const EMPTY_NS: u64 = 1_000_000
 enum Draw { Nothing, Text, Whole }
 
 /// What the host terminal shows now.
-priv struct Shown { rev: u64 = 0, next: u64 = 0, shape: terminal.CursorShape = .Default, lanes: Lanes = Lanes {}, moves: Moves = Moves {} }
+priv struct Shown { rev: u64 = 0, next: u64 = 0, shape: terminal.CursorShape = .Default, lanes: Lanes = Lanes {}, moves: Moves = Moves {}, swapped: Option<(u64, u64)> = .None }
 
 /// Runs until the user leaves. Returns the exit code.
 fn run(mut a: App, mut w: Wire) -> u8 needs { Gh, Hooks, Mem, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys } {
@@ -193,11 +193,21 @@ fn App.to_draw(a: App, held: bool) -> Draw {
 priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Shown, mut sink: Sink, what: Draw) -> bool needs { Gh, Mem, std.os.Libc, std.os.ExitCleanup, terminal.HostSys } {
     a.answered = false
     s.rev += 1
+    // A frame with only the text keeps the cells of the last one.
+    if what == Draw.Text && s.swapped is .Some(at) { swap_cell(mut u.grid, at.0, at.1) }
+    s.swapped = .None
     let c = if what == Draw.Text { a.draw_text(mut u.grid, mut s.lanes) } else {
         a.dirty = false
         a.draw(mut u.grid, mut s.lanes)
     }
-    if c.shown {
+    if a.anew && what == Draw.Whole {
+        a.anew = false
+        terminal.redraw(mut u.grid, mut u.enc)
+    }
+    if c.shown && a.config.ui.host_cursor == HostCursorMode.Drawn {
+        s.swapped = .Some((c.x.to_u64(), c.y.to_u64()))
+        swap_cell(mut u.grid, c.x.to_u64(), c.y.to_u64())
+    } else if c.shown {
         terminal.set_cursor(mut u.grid, c.x.to_u64(), c.y.to_u64(), true)
         if c.shape != s.shape {
             s.shape = c.shape

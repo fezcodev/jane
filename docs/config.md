@@ -29,7 +29,7 @@ Every line in there is commented out. Take away the `# ` in front of a setting t
 - **At the start** it is all or nothing. One value of the wrong kind, such as `confirm_close = "no"`, and jane uses its defaults for everything. A line at the top right says which value it was, for as long as it is wrong.
 - **`ctrl+b R`** (`prefix+shift+r`) reads the file again. Now each section counts by itself: one with a wrong value stays as it was, and the others change. When the file is no TOML at all, everything stays as it was.
 - A name that jane does not know, a color that is none, or a key that cannot be used is told too, and the rest of the file counts.
-- A change of `terminal.kitty_graphics` counts from the next start.
+- A change of `terminal.kitty_graphics` counts from the next start, and one of `advanced.scrollback_limit_bytes` for terminals that open after it.
 
 What you pick in jane's settings is written into the file. Your comments, the order and everything else in it stay.
 

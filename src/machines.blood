@@ -319,7 +319,7 @@ fn App.got_layout(mut a: App, machine: str, turn: u64, why: str, kind: str, r: s
     if !a.machines.list[i].slot.read(machine, move value, num_of(r, "version")) { return }
     if a.machines.list[i].slot.trouble != "" { a.fail_with(a.refusal(machine)) }
     a.gather()
-    if first && machine == "" && a.machines.list[i].slot.ready && a.doc.spaces.len() == 0 && !a.hides("") { a.new_space_on("", a.home_on(""), "") }
+    if first && machine == "" && a.machines.list[i].slot.ready && a.doc.spaces.len() == 0 && !a.hides("") { a.new_space_on("", if a.started_in != "" { a.started_in.clone() } else { a.folder_by_config("", a.home_on("")) }, "") }
 }
 
 fn App.wrote_layout(mut a: App, machine: str, turn: u64, why: str, kind: str, r: std.json.Value) needs { Gh } {

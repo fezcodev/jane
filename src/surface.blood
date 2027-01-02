@@ -75,7 +75,11 @@ fn App.draw_content(mut a: App, mut g: terminal.Grid, mut l: Lanes, x: Tile, i: 
         a.picked.row = if head >= bar.offset && head < bar.offset + x.content.h.to_u64() { .Some(x.content.y + (head - bar.offset).to_u16()) } else { .None }
         return
     }
-    if here && c.shown && c.x < x.content.w && c.y < x.content.h && bar.offset >= bar.most() && !a.drops(i) {
+    if !here || bar.offset < bar.most() || a.drops(i) { return }
+    if a.reveals_cursor(x.term) {
+        let at = if c.shown { (c.x, c.y) } else { a.panes[i].vt.cursor_at() }
+        a.cursor = HostCursor { x: x.content.x + std.num.min<u16>(at.0, x.content.w - 1), y: x.content.y + std.num.min<u16>(at.1, x.content.h - 1), shown: true, shape: a.config.experimental.cjk_ime_cursor_shape }
+    } else if c.shown && c.x < x.content.w && c.y < x.content.h {
         a.cursor = HostCursor { x: x.content.x + c.x, y: x.content.y + c.y, shown: true, shape: cursor_shape(c) }
     }
 }

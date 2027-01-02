@@ -10,6 +10,7 @@ fn App.host_event(mut a: App, ev: terminal.Event) needs { Gh, std.sys.Random } {
         .Focus { gained } => {
             a.host_focused = gained
             a.hover = .None
+            if gained && a.config.ui.redraw_on_focus_gained { a.anew = true }
             if !gained && (a.drag is .Program { .. } | .Select { .. } | .Held) { a.drag = .None }
             a.stale = true
             a.dirty = true

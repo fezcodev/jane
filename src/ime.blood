@@ -1,0 +1,40 @@
+/// The cursor for an input method, which shows its window where the host's cursor is. Agents often hide theirs and
+/// draw one of their own, so `experimental.reveal_hidden_cursor_for_cjk_ime` shows it all the same.
+namespace jane
+
+/// The name of an agent in the config, for each name that it goes by, or empty.
+priv fn known_agent(name: str) -> str {
+    let short = base_name(std.text.ascii_lower_str(name.trim()))
+    let one = match short {
+        "claude-code" => "claude"
+        "cursor-agent" => "cursor"
+        "devin-cli" | "devin cli" => "devin"
+        "antigravity" | "antigravity-cli" => "agy"
+        ".cline" => "cline"
+        "mastra-code" | "mastra code" => "mastracode"
+        "opencode2" | "open-code" => "opencode"
+        "github-copilot" | "ghcs" | "copilot-cli" => "copilot"
+        "kimi-code" | "kimi code" => "kimi"
+        "kiro-cli" => "kiro"
+        "amp-local" => "amp"
+        "grok-build" => "grok"
+        "hermes-agent" => "hermes"
+        "kilo-code" | "kilo code" => "kilo"
+        "qoderclicn" | "qoder" | "qodercn" => "qodercli"
+        "qwen-code" | "qwen code" => "qwen"
+        "letta-code" | "letta code" => "letta"
+        "muse-code" | "muse-cli" => "muse"
+        _ => short
+    }
+    if AGENT_NAMES.any({ n => n == one }) { one } else { "" }
+}
+
+/// Whether the cursor of a terminal shows even when its program hides it.
+fn App.reveals_cursor(a: App, address: str) -> bool {
+    let e = a.config.experimental
+    if !e.reveal_hidden_cursor_for_cjk_ime { return false }
+    if e.cjk_ime_agents.len() == 0 { return true }
+    let .Some(i) = a.term_at(address) else { return false }
+    let agent = known_agent(a.terms[i].agent())
+    agent != "" && e.cjk_ime_agents.any({ n => known_agent(n) == agent })
+}

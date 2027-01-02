@@ -20,7 +20,8 @@ priv fn App.launch(mut a: App, folder: str, run: Program, move l: Launch, move e
     let (cols, rows) = a.room_of(l.pane)
     let labels = "{\"herdr.space\":${quote(bare(l.machine, l.space))},\"herdr.tab\":${quote(bare(l.machine, l.tab))},\"herdr.seen\":\"0\"}"
     let cwd = if folder == "" { "" } else { ",\"cwd\":${quote(folder)}" }
-    let params = "{\"size\":{\"cols\":$cols,\"rows\":$rows},\"display\":${a.display()},\"labels\":$labels,\"keep\":${run.argv.len() == 0},\"argv\":${json_list(run.argv)},\"env\":${json_map(run.env)}$cwd${on_machine(l.machine)}}"
+    let argv = if run.argv.len() == 0 { a.config.terminal.shell() } else { run.argv.clone() }
+    let params = "{\"size\":{\"cols\":$cols,\"rows\":$rows},\"display\":${a.display()},\"labels\":$labels,\"keep\":${run.argv.len() == 0},\"argv\":${json_list(argv)},\"env\":${json_map(run.env)}$cwd${on_machine(l.machine)}}"
     a.launching.push(l.tab.clone())
     a.ask("terminal.run", params, .Run { launch: move l })
 }
@@ -50,9 +51,35 @@ fn App.launched(mut a: App, l: Launch, why: str, r: std.json.Value) needs { Gh }
     if a.machine_at(l.machine) is .Some(i) && a.machines.list[i].slot.doc.pane_of(term) == "" { a.kill(term) }
 }
 
-/// The folder a new terminal on a machine starts in: the one the focused program is in, then the space's. Without one
-/// hc takes the home folder there.
-fn App.new_folder(a: App, machine: str) -> str {
+/// The shell of new terminals and its arguments. Without one in the config hc takes its own.
+fn TerminalSettings.shell(t: TerminalSettings) -> Vec<str> {
+    let shell = t.default_shell.trim()
+    if shell == "" { return [] }
+    let login = match t.shell_mode { .Login => true, .NonLogin => false, .Auto => std.os.target() is .MacOs }
+    if login { [shell, "-l"] } else { [shell] }
+}
+
+/// The folder a new terminal on a machine starts in, by `terminal.new_cwd`. Without one hc takes the home folder there.
+fn App.new_folder(a: App, machine: str) -> str { a.folder_by_config(machine, a.folder_here(machine)) }
+
+/// The same with what `follow` stands for.
+fn App.folder_by_config(a: App, machine: str, follow: str) -> str {
+    let here = machine == "" && !a.away.remote
+    match a.config.terminal.new_cwd {
+        .Follow => follow.clone()
+        .Home => a.home_on(machine)
+        .Current => if here && a.started_in != "" { a.started_in.clone() } else { a.home_on(machine) }
+        .Path { path } => if here { a.expand(path.trim()) } else { path.clone() }
+    }
+}
+
+priv fn App.expand(a: App, path: str) -> str {
+    let home = if a.home.ends_with("/") { a.home[0..a.home.len() - 1].clone() } else { a.home.clone() }
+    if path == "~" { a.home.clone() } else if path.starts_with("~/") { "$home/${path[2..path.len()]}" } else { path.clone() }
+}
+
+/// The folder the focused program is in, then the space's.
+fn App.folder_here(a: App, machine: str) -> str {
     if a.active_machine() == machine {
         if a.term_at(a.focused()) is .Some(i) && a.terms[i].live_cwd != "" { return a.terms[i].live_cwd.clone() }
         if a.doc.space_index(a.space) is .Some(s) && a.doc.spaces[s].folder != "" { return a.doc.spaces[s].folder.clone() }
@@ -120,7 +147,7 @@ fn App.close(mut a: App, move e: Edit) needs { Gh, std.sys.Random } {
     for t in a.helpers_of(gone.filter { t => a.term_at(t) is .Some(i) && a.terms[i].has_status }) { gone.push(t.clone()) }
     for t in gone { if !a.killing.contains(t) { a.kill(t) } }
     // Here there is always one. On a linked machine there need not be.
-    if a.doc.spaces.len() == 0 || (machine == "" && !a.doc.spaces.any({ s => s.machine == "" })) { a.new_space_on(machine, a.home_on(machine), "") }
+    if a.doc.spaces.len() == 0 || (machine == "" && !a.doc.spaces.any({ s => s.machine == "" })) { a.new_space_on(machine, a.folder_by_config(machine, a.home_on(machine)), "") }
 }
 
 fn terms_in(n: Node) -> Vec<str> {

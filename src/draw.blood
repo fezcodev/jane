@@ -23,6 +23,17 @@ fn App.draw(mut a: App, mut g: terminal.Grid, mut l: Lanes) -> HostCursor needs 
     if a.overlays.len() > 0 { a.draw_overlays(mut g, mut l) } else if a.switching() { HostCursor {} } else { a.cursor }
 }
 
+/// Swaps the colors of a cell, which is the cursor that jane draws in place of that of the host. The same again takes it away.
+fn swap_cell(mut g: terminal.Grid, x: u64, y: u64) {
+    if x >= g.cols || y >= g.rows { return }
+    let i = y * g.cols + x
+    let mark = terminal.pack_cell_a(0, terminal.ATTR_REVERSE, 0)
+    g.next_a.set(i, g.next_a.get(i) ^ mark)
+    // The second half of a wide character looks like the first.
+    if x + 1 < g.cols && terminal.cell_width(g, x + 1, y) == 0 { g.next_a.set(i + 1, g.next_a.get(i + 1) ^ mark) }
+    terminal.mark_row_damaged(mut g, y)
+}
+
 /// Where the line with the mode and its keys is, or an error: over the tabs when they are at the bottom.
 fn App.bar_area(a: App) -> Box4 {
     if a.mode == Mode.Terminal && a.error == "" { return Box4 {} }
