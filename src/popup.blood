@@ -284,6 +284,7 @@ fn App.run_command(mut a: App, n: u64) needs { Gh, std.sys.Random } {
     let machine = a.active_machine()
     match c.kind {
         .Shell => {
+            if !a.online { a.fail_with("${c.command}: ${a.place()} is not connected"); return }
             let params = "{\"argv\":${json_list(["/bin/sh", "-lc", c.command.clone()])},\"env\":${json_map(a.active_env())},\"timeout\":600${in_folder(a.new_folder(machine))}${on_machine(machine)}}"
             a.ask("machine.exec", params, .Exec { command: c.command.clone() })
         }
