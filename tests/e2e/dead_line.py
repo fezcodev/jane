@@ -1,5 +1,5 @@
 """`jane --remote` over a stand-in for ssh that is stopped and continued, as a line that dies, or stalls and comes back."""
-import os, signal, sys, time
+import os, signal, subprocess, sys, time
 from bed import HERE, Failed, same
 
 UNSURE = "what you typed last may not have arrived"
@@ -20,6 +20,20 @@ def watched(t):
     text = t.app.text()
     if "sum-42" not in text or OFF in text or t.app.ended:
         raise Failed("the screen went away:\n" + text)
+
+
+def stop(pid):
+    """Stops the line. A thread of it may run on for a moment after the signal, and would still pass on a key."""
+    os.kill(pid, signal.SIGSTOP)
+    end = time.monotonic() + 2
+    while time.monotonic() < end:
+        # On macOS this is one state for the whole program, which counts all of its threads.
+        threads = ["-L"] if sys.platform == "linux" else []
+        states = subprocess.run(["ps", *threads, "-o", "state=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
+        if states and all(s[0] == "T" for s in states):
+            return
+        time.sleep(0.005)
+    raise Failed("the line does not stop")
 
 
 def alive(pid):
@@ -43,7 +57,7 @@ def until_switched(t, seconds=9, dials=2):
 
 def test_a_dead_line_is_replaced_soon_after_a_key(t):
     first = start(t)
-    os.kill(first, signal.SIGSTOP)
+    stop(first)
     t.send("gone")
     took = until_switched(t)
     if not 2.2 < took < 3.2:
@@ -57,7 +71,7 @@ def test_a_dead_line_is_replaced_soon_after_a_key(t):
 
 def test_a_machine_that_woke_leaves_a_dead_line_at_once(t):
     first = start(t)
-    os.kill(first, signal.SIGSTOP)
+    stop(first)
     jane = t.app.pid
     os.kill(jane, signal.SIGSTOP)
     time.sleep(3.4)
@@ -86,7 +100,7 @@ def test_a_program_that_prints_nothing_costs_no_second_line(t):
 
 def test_a_stalled_line_stays_when_it_answers_before_the_second_one(t):
     first = start(t, "[ $n = 1 ] || sleep 1.6")
-    os.kill(first, signal.SIGSTOP)
+    stop(first)
     t.send("late")
     t.until("a second dial", lambda: watched(t) or len(t.dials()) == 2, 3)
     # It takes over 1 s more than usual, as in a break of the whole line, so the first has longer.
@@ -104,7 +118,7 @@ def test_a_stalled_line_stays_when_it_answers_before_the_second_one(t):
 
 def stalls(t, before, dials):
     first = start(t, before)
-    os.kill(first, signal.SIGSTOP)
+    stop(first)
     t.send("late")
     t.until("the last dial", lambda: watched(t) or len(t.dials()) == dials, 5)
     t.wait(0.3)
@@ -126,7 +140,7 @@ def test_a_short_break_that_ends_after_a_dial_that_failed(t):
 
 def test_a_refused_second_login_is_not_repeated(t):
     first = start(t, "[ $n = 1 ] || { echo 'box: Permission denied (publickey).' >&2; exit 255; }")
-    os.kill(first, signal.SIGSTOP)
+    stop(first)
     for _ in range(40):
         t.send("x")
         t.wait(0.1)
@@ -138,7 +152,7 @@ def test_a_refused_second_login_is_not_repeated(t):
 
 def test_a_second_dial_that_fails_is_tried_again(t):
     first = start(t, "[ $n != 2 ] || { echo 'connect: Network is unreachable' >&2; exit 255; }")
-    os.kill(first, signal.SIGSTOP)
+    stop(first)
     t.send("x")
     took = until_switched(t, dials=3)
     if not 4.5 < took < 6:
@@ -149,7 +163,7 @@ def test_a_large_paste_on_its_way_keeps_the_line(t):
     first = start(t)
     t.send("stty -echo; head -n 4000 | wc -c; stty echo\r")
     t.wait(0.5)
-    os.kill(first, signal.SIGSTOP)
+    stop(first)
     t.send("\x1b[200~" + ("p" * 99 + "\n") * 4000 + "\x1b[201~")
     t.send("k")
     t.wait(4.5)
@@ -166,7 +180,7 @@ def test_a_pane_closed_on_a_dead_line_ends_its_program(t):
     t.see(r"^.{27,40} 2 ")
     t.until("two terminals", lambda: sum(x["state"] == "live" for x in t.terminals()) == 2)
     t.see(r"^.{26}.*[$#%]$")
-    os.kill(first, signal.SIGSTOP)
+    stop(first)
     t.act("x")
     t.see("sum-42")
     t.send("gone")

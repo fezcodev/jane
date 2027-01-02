@@ -25,6 +25,10 @@ test "the window gets its title once" {
     provide { std.Unsafe, Gh, Hooks, std.sys.Host } {
         let a = App.new(Config.standard(), "/me")
         a.core = "a\u{1b}]0;b\u{7}c"
+        // Not before there is a layout.
+        a.tell_title()
+        assert a.host_out.len() == 0
+        a.machines.list[0].slot.ready = true
         a.tell_title()
         assert a.host_out.clone().into_str_lossy() == "\u{1b}]0;ac:\u{7}"
         a.host_out.clear()

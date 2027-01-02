@@ -18,6 +18,10 @@ def test_the_core_goes_away_and_comes_back(t):
     t.see("reconnecting", 10)
     t.core("start", t.root)
     t.gone("reconnecting", 15)
+    # hc started the shell again, and its pane takes keys.
+    t.see(r"^.{26}[^│]*[$#%]$")
+    t.send("echo sum-$((40+2))\r")
+    t.see(r"^.{26}sum-42")
     t.act("c")
     t.see(r"^.{26}.*[$#%]$")
 

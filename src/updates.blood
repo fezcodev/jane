@@ -80,6 +80,12 @@ priv fn latest_of(u: Option<Update>) -> str { if u is .Some(x) { x.latest.clone(
 priv fn App.set_updates(mut a: App, move jane: Option<Update>, move hc: Option<Update>) {
     if latest_of(jane) == latest_of(a.updates.jane) && latest_of(hc) == latest_of(a.updates.hc) { return }
     if latest_of(hc) != latest_of(a.updates.hc) { a.updates.why = "" }
+    // Once for each release. It stays in the menu.
+    if a.config.toasts.delivery == Delivery.Herdr {
+        for x in [("jane", latest_of(jane), latest_of(a.updates.jane)), ("hc", latest_of(hc), latest_of(a.updates.hc))] {
+            if x.1 != "" && x.1 != x.2 { a.card(Card { title: "${x.0} ${x.1} is ready", body: "see \"update ready\" in the menu", seconds: 5 }) }
+        }
+    }
     a.updates.jane = move jane
     a.updates.hc = move hc
     a.pictures_old()

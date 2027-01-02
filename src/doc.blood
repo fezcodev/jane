@@ -40,7 +40,7 @@ enum Side { Left, Right, Up, Down }
 /// already, when the answer to a write was lost, so doing it twice must be the same as once.
 enum Edit {
     NewSpace { space: str, name: str, folder: str, tab: str, pane: str, term: str }
-    NewTab { space: str, tab: str, pane: str, term: str, after: str }
+    NewTab { space: str, tab: str, pane: str, term: str }
     Split { target: str, column: bool, pane: str, term: str, wrap: str }
     ClosePane { pane: str }
     CloseTab { tab: str }
@@ -574,11 +574,9 @@ fn Doc.apply(mut d: Doc, machine: str, e: Edit) {
             s.tabs.push(new_tab(tab, pane, term))
             d.spaces.push(move s)
         }
-        .NewTab { space, tab, pane, term, after } => {
+        .NewTab { space, tab, pane, term } => {
             let .Some(i) = d.space_index(space) else { return }
-            if d.pane_of(term) != "" { return }
-            let at = if d.spaces[i].tabs.find_index({ t => t.id == after }) is .Some(j) { j + 1 } else { d.spaces[i].tabs.len() }
-            d.spaces[i].tabs.insert(at, new_tab(tab, pane, term)) ?? ()
+            if d.pane_of(term) == "" { d.spaces[i].tabs.push(new_tab(tab, pane, term)) }
         }
         .Split { target, column, pane, term, wrap } => {
             if d.pane_of(term) == "" { d.split(target, column, pane, term, wrap) }
@@ -666,7 +664,7 @@ fn Edit.brings(e: Edit) -> str {
 fn Edit.with(e: Edit, term: str) -> Edit {
     match e {
         .NewSpace { space, name, folder, tab, pane, .. } => .NewSpace { space: space.clone(), name: name.clone(), folder: folder.clone(), tab: tab.clone(), pane: pane.clone(), term: term.clone() }
-        .NewTab { space, tab, pane, after, .. } => .NewTab { space: space.clone(), tab: tab.clone(), pane: pane.clone(), term: term.clone(), after: after.clone() }
+        .NewTab { space, tab, pane, .. } => .NewTab { space: space.clone(), tab: tab.clone(), pane: pane.clone(), term: term.clone() }
         .Split { target, column, pane, wrap, .. } => .Split { target: target.clone(), column, pane: pane.clone(), term: term.clone(), wrap: wrap.clone() }
         _ => e.clone()
     }

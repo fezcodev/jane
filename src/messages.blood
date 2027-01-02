@@ -216,7 +216,9 @@ fn App.draw_messages(mut a: App, mut g: terminal.Grid) {
     let screen = Box4 { x: 0, y: 0, w: a.cols, h: a.rows }
     if screen.w == 0 || screen.h == 0 { return }
     let look = a.config.theme
-    let top: u16 = 0
+    // The header of the narrow layout stays free: it has the way to everything else.
+    let head = if a.regions.header.h < screen.h { a.regions.header.h } else { 0u16 }
+    let top = head
     for b in a.messages.banners {
         if top >= screen.h { break }
         let w = std.num.min<u16>(width_of(b.text) + 2, screen.w)
@@ -231,7 +233,7 @@ fn App.draw_messages(mut a: App, mut g: terminal.Grid) {
         top += 1
     }
     if a.messages.card is .Some(c) {
-        let area = if a.regions.narrow { draw_card_line(mut g, screen, top, c, look) } else { draw_card(mut g, screen, top, if c.pane == "" { .TopRight } else { a.config.toasts.corner }, c, look) }
+        let area = if a.regions.narrow { draw_card_line(mut g, screen, top - head, c, look) } else { draw_card(mut g, screen, top, if c.pane == "" { .TopRight } else { a.config.toasts.corner }, c, look) }
         a.messages.card_area = area
         a.messages.areas.push(area)
     }

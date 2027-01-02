@@ -146,6 +146,10 @@ def test_copy_mode_by_words_and_lines_comes_back_after_the_prefix(t):
     t.send("\x1b")
     t.see(r" COPY ")
     t.wait(.1)
+    # The prefix twice goes to the program, and copy mode stays.
+    t.act("\x02")
+    t.wait(.3)
+    t.see(r" COPY ")
     t.send("Vy")
     same(t.copied(), "alpha beta.gamma delta")
 
@@ -270,8 +274,8 @@ def test_a_match_in_the_last_row_shows(t):
 
 def test_a_terminal_that_stands_still_while_the_cursor_changes(t):
     t.ready()
-    t.send("sleep 0.5; printf '\\033[6 q'\r")
-    t.wait(0.2)
+    t.send("sleep 2; printf '\\033[6 q'\r")
+    t.wait(1.8)
     t.app.fill()
     time.sleep(1)
     t.send("echo sum-$((40+2))\r")

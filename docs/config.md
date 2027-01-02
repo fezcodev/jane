@@ -8,7 +8,7 @@ jane config check           # what is wrong in your file
 jane config reset-keys      # takes [keys] out of your file, and keeps the old one beside it
 ```
 
-[parity.md](parity.md) says which settings do nothing yet.
+[parity.md](parity.md) says which settings do nothing.
 
 ## The file
 

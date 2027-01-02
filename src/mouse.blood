@@ -123,7 +123,8 @@ priv fn App.right_down(mut a: App, mods: u8, x: u16, y: u16) needs { Gh } {
         let _ = a.right_click(.Pane { id: t.id.clone() }, x, y)
         return
     }
-    if a.hits.find_index({ h => h.area.has(x, y) }) is .Some(h) { let _ = a.right_click(a.hits[h].click.clone(), x, y) }
+    // The arrow that folds a group lies on the row of its workspace, whose menu opens there too.
+    if a.hits.find_index({ h => h.area.has(x, y) && !(h.click is .Fold { .. }) }) is .Some(h) { let _ = a.right_click(a.hits[h].click.clone(), x, y) }
 }
 
 /// The mouse while a popup is open. Nothing of it reaches what lies behind.

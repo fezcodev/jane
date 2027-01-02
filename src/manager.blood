@@ -232,6 +232,13 @@ fn App.manager_mouse(mut a: App, move w: Manager, m: Poke) -> bool needs { Gh, s
 
 // ---- drawing ----
 
+/// There is room for the word here, also for a machine that is well.
+priv fn MachineRow.health(m: MachineRow, look: Theme) -> str {
+    if m.name != "" && m.status != MachineStatus.Online { return m.signal(look) }
+    let (glyph, word, _) = m.status.look(look)
+    "$glyph $word"
+}
+
 priv fn MachineRow.tag(m: MachineRow) -> str { if m.temporary { "  temp" } else if m.hidden { "  hidden" } else { "" } }
 
 priv fn MachineRow.reach(m: MachineRow) -> str { if m.via { "via ${m.target}" } else if m.target == m.label { "" } else { m.target.clone() } }
@@ -262,7 +269,7 @@ fn App.draw_manager(mut a: App, mut g: terminal.Grid, mut w: Manager) -> HostCur
         names = std.num.max<u16>(names, width_of(m.label) + width_of(m.tag()))
         reach = std.num.max<u16>(reach, width_of(m.reach()))
         runs = std.num.max<u16>(runs, width_of(m.runs()))
-        states = std.num.max<u16>(states, width_of(m.signal(look)))
+        states = std.num.max<u16>(states, width_of(m.health(look)))
     }
     let (said, color) = a.manager_says(rows[w.at])
     let wide = names + 6 + states + if reach > 0 { reach + 2 } else { 0u16 } + if runs > 0 { runs + 2 } else { 0u16 }
@@ -290,7 +297,7 @@ fn App.draw_manager(mut a: App, mut g: terminal.Grid, mut w: Manager) -> HostCur
         let _ = put(mut g, x, row.y, less(row.right(), x), m.tag(), if chosen { base } else { on(ink(if m.temporary { look.yellow } else { look.overlay0 }), bg) })
         let (_, _, light) = m.status.look(look)
         let state_x = less(row.right(), states + 1)
-        let _ = put(mut g, state_x, row.y, states, m.signal(look), if chosen { base } else { on(ink(light), bg) })
+        let _ = put(mut g, state_x, row.y, states, m.health(look), if chosen { base } else { on(ink(light), bg) })
         let end = if runs > 0 { less(state_x, runs + 2) } else { state_x }
         let from = row.x + names + 3
         if runs > 0 && end > from { let _ = put(mut g, end, row.y, runs, m.runs(), if chosen { base } else if m.update { on(bold(look.accent), bg) } else { quiet }) }

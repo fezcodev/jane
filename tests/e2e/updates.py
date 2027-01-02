@@ -17,7 +17,9 @@ def open_notice(t):
 
 
 def test_a_new_release_shows_with_its_notes(t):
+    t.config('[ui.toast]\ndelivery = "herdr"\n')
     start(t, jane="99.0.0")
+    t.see("● jane 99.0.0 is ready", 15)
     open_notice(t)
     t.see(r"jane  \d+\.\d+\.\d+ → 99\.0\.0")
     t.see(r"run `jane update`")

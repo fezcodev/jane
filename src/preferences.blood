@@ -36,18 +36,17 @@ fn App.open_settings(mut a: App) { a.open(.Settings { w: Settings { at: a.curren
 
 /// The window closed: colors that were only tried go back.
 fn App.settings_left(mut a: App, w: Settings) {
-    a.config.theme = w.before
-    a.dirty = true
+    a.wear(w.before)
 }
 
 priv fn App.choose(mut a: App, mut w: Settings, at: u64) {
     w.at = std.num.min<u64>(at, choices(w.section).len() - 1)
     w.scroll.show(w.at)
-    if w.section == 0 { a.config.theme = a.theme_preview(theme_names()[w.at]) }
+    if w.section == 0 { a.wear(a.theme_preview(theme_names()[w.at])) }
 }
 
 priv fn App.show_section(mut a: App, mut w: Settings, n: u64) {
-    a.config.theme = w.before
+    a.wear(w.before)
     w.section = n
     w.at = a.current_choice(n)
     w.scroll = Scroll {}
@@ -59,7 +58,7 @@ priv fn App.apply_choice(mut a: App, mut w: Settings) {
         0 => {
             let name = theme_names()[w.at].clone()
             w.before = a.theme_preview(name)
-            a.config.theme = w.before
+            a.wear(w.before)
             a.save_theme(name)
         }
         1 => a.save_setting("ui", "status_indicators", if w.at == 1 { "\"symbols\"" } else { "\"dots\"" })

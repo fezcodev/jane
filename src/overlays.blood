@@ -91,6 +91,7 @@ fn App.overlay_paste(mut a: App, text: str) {
 fn App.overlay_mouse(mut a: App, kind: u8, button: u8, x: u16, y: u16) needs { Gh, std.sys.Random } {
     let m = Poke { kind, button, x, y, inside: a.window.has(x, y), on: if a.hits.find_index({ h => h.area.has(x, y) }) is .Some(h) { a.hits[h].click.clone() } else { .Nothing } }
     if kind == terminal.MOUSE_PRESS {
+        if button == 0 && m.on is .Close && a.overlays[a.overlays.len() - 1] is .Question { .. } { a.shut(); return }
         if button == 0 && m.on is .Close { a.overlay_key(Press { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS, key: 0 }); return }
         if !m.inside { a.shut(); return }
     }

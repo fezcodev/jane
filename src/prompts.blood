@@ -170,6 +170,8 @@ priv fn App.agreed(mut a: App, y: Yes) needs { Gh, std.sys.Random } {
 fn App.question_key(mut a: App, move w: Question, p: Press) needs { Gh, std.sys.Random } {
     if p.code == terminal.KEY_ENTER || p.code == 'y' { a.said_yes(w) }
     else if p.code != terminal.KEY_ESCAPE && p.code != 'n' && p.code != 'q' { a.keep(.Question { w }) }
+    // As in Herdr, a no leads to the list of workspaces, to choose another one.
+    else if a.overlays.len() == 0 { a.navigate() }
 }
 
 fn App.question_mouse(mut a: App, move w: Question, m: Poke) -> bool needs { Gh, std.sys.Random } {

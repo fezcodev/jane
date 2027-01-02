@@ -249,6 +249,11 @@ priv fn hear(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut keys:
             a.images_answered(u.rx.view_span(span))
         } else {
             if ev is terminal.Event.TermVersion { .. } { a.images.packs = inflates(host_name(u.rx.view_of())) }
+            // Terminals without the newer keyboard protocol send ctrl+h as the byte 8, which Blood takes for backspace.
+            let raw = u.rx.view_span(u.keys.last_span)
+            if ev is terminal.Event.Key { code, mods, kind, .. } && code == terminal.KEY_BACKSPACE && raw.len > 0 && raw[raw.len - 1] == 8 {
+                ev = .Key { code: 'h', mods: mods | terminal.MOD_CTRL, kind, key: 'h' }
+            }
             a.host_event(ev)
         }
     }

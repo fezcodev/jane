@@ -51,6 +51,11 @@ def test_keys_follow_the_order_of_the_list_in_a_narrow_window(t):
     # The sidebar puts the worktree under its repository. The list does not.
     t.start()
     t.see("└─ . ")
+    # The arrow that folds them lies on the row of the workspace, and a right click there opens its menu, too.
+    x, y = t.find("▾")
+    t.click(x, y, 2)
+    t.see("Close group")
+    t.send("\x1b")
     t.start(cols=48, rows=40)
     t.act("w")
     t.see("fix · ")
