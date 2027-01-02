@@ -11,6 +11,8 @@ struct App {
     home: str = ""
     /// The same with its links followed, as `hc` reports it.
     real_home: str = ""
+    /// The folder where jane was started, or empty when hc is on another machine.
+    started_in: str = ""
 
     // files.blood, prefs.blood and writing.blood
     files: Files = Files {}
@@ -30,6 +32,8 @@ struct App {
     frame_out: std.bytes.Bytes
     /// The layout must be worked out again before the next frame.
     stale: bool = true
+    /// What the host shows may be wrong, so the next frame sends all of it.
+    anew: bool = false
     /// The whole screen must be drawn again.
     dirty: bool = true
     /// A shown pane has new text: only the panes must be drawn again.

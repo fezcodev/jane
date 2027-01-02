@@ -50,6 +50,12 @@ fn Vt.open(cols: u16, rows: u16) -> Vt needs { Gh, Hooks } {
     v
 }
 
+/// Sets how much of the scrollback it keeps.
+fn Vt.keep_scrollback(v: Vt, bytes: u64) needs { Gh } {
+    let limit = bytes
+    if v.term != 0 { let _ = Gh.set_u64(v.term, SET_SCROLLBACK_BYTES, mut limit) }
+}
+
 /// Takes a fresh look at the terminal, for the draw that follows.
 ///
 /// A render state can also be updated, and then tells which rows changed. But it keeps old rows when the scrollback

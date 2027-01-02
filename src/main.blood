@@ -68,6 +68,7 @@ priv fn open_jane(how: Opening) -> u8 needs { Gh, Hooks, std.sys.Env, std.sys.Fs
     let a = App.new(move config, home)
     a.updates = Updates.open(if remote { remote_update(std.sys.Env.var_non_empty("HC_SSH") ?? "", how.remote, how.session) } else { hc_call(place, home, ["update", "--json"]) })
     a.files.config = file.clone()
+    if !remote { a.started_in = std.sys.Fs.resolve(".") ?? "" }
     if copied is .Ok(from) && from != "" { a.note("copied $from to $file") }
     a.show_problems()
     a.editor = std.sys.Env.var_non_empty("EDITOR") ?? ""

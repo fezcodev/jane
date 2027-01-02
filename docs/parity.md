@@ -144,13 +144,15 @@ Names and defaults are Herdr's. "Bindable" means that the config can change the 
 | The sidebar, the tab bar, the borders and the narrow layout in `[ui]` | done | Also `[ui.sidebar]`. A color of a token may also be a name. Tokens, entries and rules with a key that jane does not know are told, and still count. |
 | `ui.accent` (an older form) | done | |
 | `ui.toast`, `ui.sound`, `ui.window_title` | done | |
+| `ui.host_cursor`, `ui.redraw_on_focus_gained` | done | |
+| `[terminal]`: shell and folder of new terminals | done | Popups, and commands of the config that have no pane, start in the folder of the focused terminal. |
 | Every other setting below | part | Read and checked, and a mistake in it is told. Missing: what it does. |
-| `[terminal]`: shell, folder of new terminals, images | missing | New terminals start in the folder of the focused one. |
+| `terminal.kitty_graphics` | missing | |
 | `[update]` | done | `version_check`. `channel` and `manifest_check` have no meaning here and are accepted. |
 | `worktrees.directory` | missing | |
-| `advanced.scrollback_limit_bytes` | missing | The scrollback holds 10 MB for each pane. |
+| `advanced.scrollback_limit_bytes` | done | For each pane. A change counts for terminals that open after it. |
 | `experimental.allow_nested` | part | For another `hc` than the one around it. In its own it never opens, because it would show itself in itself. |
-| Cursor settings for CJK input | missing | |
+| Cursor settings for CJK input | done | |
 | `experimental.switch_ascii_input_source_in_prefix` | missing | Possible through C on macOS; nobody has tried. |
 | `[session]`, `[server]`, `[remote]`, `onboarding` | not planned | They belong to `hc`. They are accepted without a complaint. |
 | Reload | done | Section by section: one with a mistake keeps what it had. |

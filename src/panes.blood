@@ -219,6 +219,7 @@ fn App.attach(mut a: App, i: u64, again: bool) needs { Gh, Hooks } {
     a.next_serial += 1
     let (cols, rows, shown, address) = (std.num.max<u16>(a.panes[i].want_cols, 2), std.num.max<u16>(a.panes[i].want_rows, 1), a.panes[i].shown, a.panes[i].address.clone())
     let fresh = Vt.open(cols, rows)
+    fresh.keep_scrollback(a.config.advanced.scrollback_limit_bytes)
     fresh.resize(cols, rows, a.cell_w, a.cell_h)
     if again {
         a.panes[i].partial = false

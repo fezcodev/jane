@@ -70,7 +70,7 @@ fn App.start_popup(mut a: App, move p: Popup) needs { Gh } {
     let params = "{\"argv\":${json_list(p.argv)},\"env\":${json_map(p.env)},\"rm\":true,\"no_parent\":true,\"display\":${a.display()}"
     params.push(",\"labels\":{\"$POPUP_LABEL\":\"1\",\"$OWNER_LABEL\":${quote(a.popup_owner)}}")
     params.push(",\"size\":{\"cols\":${std.num.max<u16>(less(b.w, 3), 2)},\"rows\":${std.num.max<u16>(less(b.h, 2), 1)}}")
-    let folder = if p.cwd == "" { a.new_folder(p.machine) } else { p.cwd.clone() }
+    let folder = if p.cwd == "" { a.folder_here(p.machine) } else { p.cwd.clone() }
     params.push("${in_folder(folder)}${on_machine(p.machine)}}")
     a.show_popup(move p)
     a.ask("terminal.run", params, .Popup { number: a.popup.number })
@@ -285,7 +285,7 @@ fn App.run_command(mut a: App, n: u64) needs { Gh, std.sys.Random } {
     match c.kind {
         .Shell => {
             if !a.online { a.fail_with("${c.command}: ${a.place()} is not connected"); return }
-            let params = "{\"argv\":${json_list(["/bin/sh", "-lc", c.command.clone()])},\"env\":${json_map(a.active_env())},\"timeout\":600${in_folder(a.new_folder(machine))}${on_machine(machine)}}"
+            let params = "{\"argv\":${json_list(["/bin/sh", "-lc", c.command.clone()])},\"env\":${json_map(a.active_env())},\"timeout\":600${in_folder(a.folder_here(machine))}${on_machine(machine)}}"
             a.ask("machine.exec", params, .Exec { command: c.command.clone() })
         }
         .Pane => a.split_with(false, ["/bin/sh", "-c", c.command.clone()])

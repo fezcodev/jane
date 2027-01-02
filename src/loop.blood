@@ -173,7 +173,11 @@ priv fn show(mut a: App, mut h: terminal.Host, mut u: terminal.Screen, mut s: Sh
         a.dirty = false
         a.draw(mut u.grid, mut s.lanes)
     }
-    if c.shown {
+    if a.anew && what == Draw.Whole {
+        a.anew = false
+        terminal.redraw(mut u.grid, mut u.enc)
+    }
+    if c.shown && a.config.ui.host_cursor == HostCursorMode.Drawn { draw_cursor(mut u.grid, c.x.to_u64(), c.y.to_u64()) } else if c.shown {
         terminal.set_cursor(mut u.grid, c.x.to_u64(), c.y.to_u64(), true)
         if c.shape != s.shape {
             s.shape = c.shape
