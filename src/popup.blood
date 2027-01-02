@@ -307,6 +307,7 @@ priv const EDIT_TEXT: str = "f=$$1; eval \"$${EDITOR:-vi} \\\"\\$$f\\\"\"; s=$$?
 fn App.edit_scrollback(mut a: App) needs { Gh, std.sys.Random } {
     let address = a.focused()
     let .Some(i) = a.pane_at(address) else { return }
+    if a.panes[i].load_serial != 0 { a.fail_with("the scrollback is still on its way: try again in a moment"); return }
     let text = a.panes[i].vt.whole_text()
     if text.len() == 0 || text[text.len() - 1] != '\n' { text.push('\n') }
     // The hc at the other end of a line takes no pieces for the machines that it links to.

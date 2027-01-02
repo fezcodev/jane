@@ -88,6 +88,14 @@ fn App.tab(a: App) -> str { a.tabs.get_cloned(a.space) ?? "" }
 
 fn App.pane(a: App) -> str { a.focus.get_cloned(a.tab()) ?? "" }
 
+/// Whether the focused pane can be seen. Another program can have hidden it, or put another one of its stack in front.
+fn App.sees_pane(a: App) -> bool {
+    if !a.has_tab() { return false }
+    let all: Vec<str> = []
+    a.doc.spaces[a.space_at].tabs[a.tab_at].root.in_view(mut all)
+    a.zoomed.contains(a.tab()) || all.contains(a.pane())
+}
+
 /// The terminal in the focused pane, or empty.
 fn App.focused(a: App) -> str {
     let id = a.pane()
